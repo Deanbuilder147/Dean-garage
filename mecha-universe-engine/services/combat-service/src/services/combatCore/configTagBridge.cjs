@@ -83,6 +83,11 @@ function compileConfigSkillsToTags(skills, opts = {}) {
     if (!entry || typeof entry !== 'object') { skipped.push(`${key}: 非对象条目`); continue; }
     if (!Array.isArray(entry.tree) || !entry.tree.length) { skipped.push(`${key}: 无六段树`); continue; }
     if (isPlaceholderTree(entry.tree)) { skipped.push(`${key}: 迁移占位树（DO 段全为 value=0 status 占位原子），跳过以防空操作覆盖内置词条`); continue; }
+    // ★ 2026-09-23：基础词条（调度用）识别——无 WHEN 段的条目不是「相位触发词条」，而是由
+    //   trigger_entry（G10 词条联动）调度的独立效果载体（如 sweep_precise / sweep_area）。
+    //   此前会被记成「编译失败（缺少 WHEN 段）」，把正常设计误报为错误；现给出准确归类。
+    const hasWhen = entry.tree.some(s => s && s.phase === 'WHEN' && (s.atoms || []).length > 0);
+    if (!hasWhen) { skipped.push(`${key}: 基础词条（无 WHEN 段）——由 trigger_entry 调度，不单独装载为相位词条`); continue; }
 
     const meta = {
       id: String(key),

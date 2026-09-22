@@ -119,8 +119,11 @@ export const atomGroups = [
     //   注：B_ENTRY 与 B_HIT_CALLBACK **共用 handlerKey 'trigger_entry'**，byHandler 会互相覆盖，
     //       故这两个原子**显式声明 semantic**，依赖回填逻辑的「硬编码优先」分支（if (a.semantic) return）。
     //       cleanup 的 handlerKey 'remove_buff' 唯一，semantic 由 atom-meta 自动回填为 B_CLEANUP。
-    { grp: 'G', key: 'trigger_entry', label: 'G10 词条联动', enLabel: 'Trigger Entry', effectType: 'trigger_entry', semantic: 'B_ENTRY', st: 'ok', fields: [{ key: 'entry_id', label: '联动词条 ID', type: 'text', default: '' }, { key: 'entry_type', label: '词条类型', type: 'select', options: ['skill', 'special', 'faction', 'status'], default: 'skill' }] },
-    { grp: 'G', key: 'hit_callback', label: 'G11 命中/击杀回调', enLabel: 'Hit Callback', effectType: 'trigger_entry', semantic: 'B_HIT_CALLBACK', st: 'ok', fields: [{ key: 'entry_id', label: '回调词条 ID', type: 'text', default: '' }, { key: 'on', label: '触发时机', type: 'select', options: ['hit', 'kill'], default: 'hit' }] },
+    // ★ 2026-09-23 字段名对齐：后端 handleTriggerEntry 读 effect.entry_key（见 effectExecutor），
+    //   原 field key 为 entry_id → 编辑器产出 entry_id 会让联动静默失败（no_entry_key）。
+    //   统一改为 entry_key（纯前端改动，零后端/核心修改）。
+    { grp: 'G', key: 'trigger_entry', label: 'G10 词条联动', enLabel: 'Trigger Entry', effectType: 'trigger_entry', semantic: 'B_ENTRY', st: 'ok', fields: [{ key: 'entry_key', label: '联动词条 ID', type: 'text', default: '' }, { key: 'entry_type', label: '词条类型', type: 'select', options: ['skill', 'special', 'faction', 'status'], default: 'skill' }] },
+    { grp: 'G', key: 'hit_callback', label: 'G11 命中/击杀回调', enLabel: 'Hit Callback', effectType: 'trigger_entry', semantic: 'B_HIT_CALLBACK', st: 'ok', fields: [{ key: 'entry_key', label: '回调词条 ID', type: 'text', default: '' }, { key: 'on', label: '触发时机', type: 'select', options: ['hit', 'kill'], default: 'hit' }] },
     { grp: 'G', key: 'cleanup', label: 'G12 驱散/结算清理', enLabel: 'Cleanup', effectType: 'remove_buff', st: 'ok', fields: [{ key: 'buff_key', label: '状态词条 key', type: 'text', default: '' }, { key: 'scope', label: '清理范围', type: 'select', options: ['self', 'target'], default: 'target' }] }
   ] },
   { grp: 'H', title: 'H · 效果·空间 DO', enTitle: 'Space', atoms: [

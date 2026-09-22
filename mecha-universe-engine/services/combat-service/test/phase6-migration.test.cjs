@@ -204,12 +204,15 @@ test('未知/非法触发相位应跳过（不注册休眠垃圾键）', () => {
   eq(r.compiled.length, 0, '非法相位不应注册');
   ok(r.skipped.some(s => s.includes('p6_odd_phase') && s.includes('不在已知')), '应记录跳过原因');
 });
-test('当前真实配置：6 占位 + 3 非法相位 + 1 无树 → 编译装载 0 个（全部有记录）', () => {
+test('当前真实配置：10 存量 + 2 基础词条（sweep_precise/sweep_area）→ 编译装载 0 个且全部有记录', () => {
   const { getGlossaryConfig } = require('../src/services/combatCore/configLoader.cjs');
   const cfg = getGlossaryConfig(true) || {};
   const r = configTagBridge.compileConfigSkillsToTags(cfg.skills || {}, { builtinIds: Object.keys(tagRegistry.builtin || {}) });
-  eq(r.compiled.length, 0, '当前配置无合法真实树，应全部跳过');
-  eq(r.skipped.length, 10, '10 个条目全部有跳过记录（绝不静默）');
+  eq(r.compiled.length, 0, '当前配置无「可直接作为相位词条」的树，应全部跳过');
+  eq(r.skipped.length, 12, '12 个条目全部有跳过记录（绝不静默）');
+  // 两个基础词条应被识别为「调度用基础词条」而非误报为编译失败
+  ok(r.skipped.some(s => s.startsWith('sweep_precise') && s.includes('基础词条')), 'sweep_precise 应识别为基础词条', r.skipped.filter(s => s.includes('sweep')));
+  ok(r.skipped.some(s => s.startsWith('sweep_area') && s.includes('基础词条')), 'sweep_area 应识别为基础词条', r.skipped.filter(s => s.includes('sweep')));
 });
 
 console.log('\n═══════════════════════════════════════════════════════════════');
