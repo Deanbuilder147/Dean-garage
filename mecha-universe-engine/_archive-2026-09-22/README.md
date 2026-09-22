@@ -17,4 +17,4 @@
 - legacy 微服务 `services/auth|map|hangar|online-battle-service/` 已移至 `services/_archive/`。经核查地形链路不依赖 `map-service`（`terrainMovement.cjs` 的 `loadTerrainTypes` 在战斗流程中未被调用，且失败回退内置 `FALLBACK_TERRAINS`），移动安全。
 - `services/combat-service` 的独立微服务外壳已废弃，但其 `combatCore/` 是活跃引擎（被 gateway 桥接），**保留未动**。
 
-权威基线见工作区根 `docs/项目总览与制作规范（权威基线）.md`。
+项目总览见工作区根 `docs/项目总览.md`（该文档为项目总览，制作规范将另行编制）。
