@@ -1566,6 +1566,62 @@ class EffectExecutor {
     return [];
   }
 
+  /**
+   * ★ 2026-09-23：技能型子词条的完整执行调度（trigger_entry → 技能链）。
+   * 返回 null 表示不适用（非技能型 / 上下文不足 / 引擎不可用），调用方回落原 effects 路径。
+   *
+   * 上下文约定：依赖父级 fxCtx 提供 unit（施法者）与 target（主目标），
+   * allUnits / battleState 透传给子技能（AOE 形状命中判定需要 allUnits）。
+   */
+  _dispatchSkillEntry(entryKey, entry, effect, context) {
+    const isSkill = entry.entryType === 'skill'
+      || effect.entry_type === 'skill'
+      || typeof entry.action_type === 'string'
+      || (Array.isArray(entry.action_type) && entry.action_type.length > 0);
+    if (!isSkill || !context) return null;
+
+    const unit = context.unit || context.attacker || context.source || context.caster;
+    const target = context.target || context.targetUnit || context.defender;
+    if (!unit || !target) return null;
+
+    // 延迟 require：skillExecutor 已单向 require 本模块，此处避免加载期循环依赖。
+    let SkillExecutor = null;
+    try { SkillExecutor = require('./skillExecutor.cjs'); } catch (_e) { return null; }
+    const Executor = (SkillExecutor && SkillExecutor.SkillExecutor) || SkillExecutor;
+    if (typeof Executor !== 'function') return null;
+
+    let res = null;
+    try {
+      const exec = new Executor();
+      res = exec.executeUniversalSkill(entryKey, unit, target, {
+        allUnits: context.allUnits || [],
+        battleState: context.battleState || null,
+        // ★ 继承父骰点：分支由父骰决定，子技能结算必须用同一个骰
+        inheritedRoll: (context.roll != null) ? context.roll
+          : ((context.dice && context.dice.roll != null) ? context.dice.roll : null),
+      }, null, { dispatchedEntry: true });
+    } catch (e) {
+      return { type: 'trigger_entry', success: false, reason: 'DISPATCH_FAILED', entry_key: entryKey, error: String((e && e.message) || e) };
+    }
+    if (!res || res.triggered === false) {
+      return { type: 'trigger_entry', success: false, reason: 'DISPATCH_NOT_TRIGGERED', entry_key: entryKey, message: res && res.message };
+    }
+
+    const targets = Array.isArray(res.targets) ? res.targets : [];
+    const dmgSum = targets.length
+      ? targets.reduce((a, t) => a + (Number(t && t.finalDamage) || 0), 0)
+      : (Number(res.final_damage != null ? res.final_damage : res.finalDamage) || 0);
+    // 回流伤害总量（供父级 segmentDamage / finalDamage 汇流）
+    if (typeof context.segDamageAccum === 'number') context.segDamageAccum += dmgSum;
+    // 回流多目标明细（供网关按 targets[] 逐目标写回，AOE 分支唯一的落地通道）
+    if (targets.length) context.dispatchedTargets = (context.dispatchedTargets || []).concat(targets);
+
+    return {
+      type: 'trigger_entry', success: true, entry_key: entryKey,
+      dispatched: true, damage: dmgSum, targets: targets.length ? targets : null,
+    };
+  }
+
   handleTriggerEntry(effect, context) {
     const entryKey = effect.entry_key || effect.key;
     if (!entryKey) return { type: 'trigger_entry', success: false, reason: 'no_entry_key' };
@@ -1584,6 +1640,18 @@ class EffectExecutor {
     const entry = cfg && cfg.skills ? cfg.skills[entryKey] : null;
     if (!entry) return { type: 'trigger_entry', success: false, reason: 'entry_not_found', entry_key: entryKey };
 
+    // ★ 2026-09-23 系统补全：技能型子词条调度走**完整技能执行**（技能链）。
+    //   旧行为：trigger_entry 仅把子词条的 effects[] 交给 effectExecutor 跑一遍 —— 子词条的
+    //   谓语路由（attack/heal/buff）、AOE 多目标结算（_executeAreaSkill → targets[]）、
+    //   DamagePipe 减伤/暴击 全部被绕过；伤害只能靠 effect 直写 unit.hp，而网关经
+    //   toExecutorUnit 传入的是**扁平副本**，直写 hp 在生产完全无效（G3），
+    //   表现为「范围分支触发了但目标一点不掉血」（实测 finalDamage=0，4-6 分支全丢）。
+    //   现改为：技能型子词条 → skillExecutor.executeUniversalSkill 完整执行，并把
+    //   final_damage / targets[] 回传父级上下文，交由网关按 targets[] 逐目标写回。
+    //   非技能型或上下文不足时返回 null，原 effects 路径零行为变化。
+    const dispatched = this._dispatchSkillEntry(entryKey, entry, effect, context);
+    if (dispatched) return dispatched;
+
     const effects = this._collectEntryEffects(entry);
     if (!effects.length) return { type: 'trigger_entry', success: true, applied: 0, reason: 'entry_has_no_effects', entry_key: entryKey };
 
@@ -1596,6 +1664,12 @@ class EffectExecutor {
     const sub = this.executeSync(effects, childCtx);
     const subApplied = Array.isArray(sub) ? sub : (sub && sub.applied) || [];
     const applied = subApplied.filter((r) => r && r.success).length;
+    // ★ 2026-09-23 伤害回流：childCtx 是父上下文的**浅拷贝**，基础词条内的伤害会累加进副本的
+    //   segDamageAccum，父级（_resolveRollSegments 的 fxCtx）看不到 → segmentDamage=0 →
+    //   final_damage=0 → 网关按 final_damage 写回时"调度出去的伤害全部丢失"。此处回写给父级。
+    if (context && typeof context.segDamageAccum === 'number' && typeof childCtx.segDamageAccum === 'number') {
+      context.segDamageAccum += childCtx.segDamageAccum;
+    }
     return {
       type: 'trigger_entry',
       success: true,

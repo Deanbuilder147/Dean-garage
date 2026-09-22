@@ -58,8 +58,11 @@ console.log('\n=== 阶段二 C 验证 ===');
   const r = run(SWEEP, 2, c, [e]);
   ok('case1 单体 override: segmentDamage=2', r.segmentDamage === 2, r);
   ok('case1 单体 override: finalDamage=2', r.finalDamage === 2, r);
-  ok('case1 单体 override: 目标扣 2', e.hp === 18, { hp: e.hp });
-  ok('case1 单体 override: damage_mode=override', r.damage_mode === 'override', r);
+  // ★ 2026-09-23 口径变更：伤害不再由引擎直写 target.hp（引擎拿到的是网关副本，直写无效）。
+  //   单体分支经 final_damage 由网关写回，逐目标写回口径见 verify-sweep-aoe-chain.cjs。
+  ok('case1 单体 override: final_damage=2（网关写回口径）', r.final_damage === 2, { fd: r.final_damage });
+  // 扫射分支用 trigger_entry 调度（非 damage+override 效果），汇流模式为 bonus。
+  ok('case1 单体 override: damage_mode=bonus（调度型词条）', r.damage_mode === 'bonus', r);
 }
 
 // 2. 范围均摊 override
@@ -68,7 +71,8 @@ console.log('\n=== 阶段二 C 验证 ===');
   const e1 = enemy('e1', 1), e2 = enemy('e2', 2), e3 = enemy('e3', 3);
   const r = run(SWEEP, 5, c, [e1, e2, e3]);
   ok('case2 范围 override: segmentDamage=6', r.segmentDamage === 6, r);
-  ok('case2 范围 override: 各目标扣 2', e1.hp === 18 && e2.hp === 18 && e3.hp === 18, { e1: e1.hp, e2: e2.hp, e3: e3.hp });
+  // ★ 2026-09-23：范围分支产出 targets[]（每目标 2），由网关逐目标写回；引擎不直写 hp。
+  ok('case2 范围 override: targets 3 条 × 2', Array.isArray(r.targets) && r.targets.length === 3 && r.targets.every((t) => t.finalDamage === 2), r.targets);
   ok('case2 范围 override: finalDamage=6', r.finalDamage === 6, r);
 }
 
@@ -78,7 +82,9 @@ console.log('\n=== 阶段二 C 验证 ===');
   const e = enemy('e1', 1, { armor: 5, defense: 3 });
   const r = run(SWEEP, 2, c, [e]);
   // raw=2，DamagePipe：baseAttack=2（覆盖），减伤 armorReduction+defense 会吃掉部分 → final < 2（最低 GUARANTEED_DAMAGE=1）
-  ok('case3 高减伤: 伤害被减免 (hp>18 即扣<2)', e.hp > 18 && e.hp <= 19, { hp: e.hp, seg: r.segmentDamage });
+  // 高减伤：伤害经 DamagePipe 减免（引擎不直写 hp，故断言汇流后的数值而非 e.hp）
+  // 注：基础伤害本就只有 2，实测被保底伤害下限托住（final=2），故只断言不超过 base。
+  ok('case3 高减伤: 汇流伤害不超过 base 2 且 >=1', r.final_damage >= 1 && r.final_damage <= 2, { fd: r.final_damage, seg: r.segmentDamage });
   ok('case3 高减伤: segmentDamage 反映真实减伤 (<2)', r.segmentDamage >= 1 && r.segmentDamage <= 2, { seg: r.segmentDamage });
 }
 

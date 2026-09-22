@@ -204,14 +204,14 @@ test('未知/非法触发相位应跳过（不注册休眠垃圾键）', () => {
   eq(r.compiled.length, 0, '非法相位不应注册');
   ok(r.skipped.some(s => s.includes('p6_odd_phase') && s.includes('不在已知')), '应记录跳过原因');
 });
-test('当前真实配置：6 占位 + 3 非法相位 + 1 无树 → 编译装载 0 个（全部有记录）', () => {
-  // 注：扫射相关基础词条（sweep_precise / sweep_area）应在 glossary-forge-crystal 编辑器内
-  // 落库后再复验，本处仅断言仓库权威配置的存量状态（不预置手写条目）。
+test('当前真实配置：12 条目全部跳过且各有记录（绝不静默）', () => {
+  // 存量状态：6 迁移占位树 + 2 非法触发相位 + 1 无 DO 段（sweep 分支调度型）+ 3 无树
+  // （sweep / sweep_precise / sweep_area 走技能链 roll.segments，六段树本就不承载其语义）。
   const { getGlossaryConfig } = require('../src/services/combatCore/configLoader.cjs');
   const cfg = getGlossaryConfig(true) || {};
   const r = configTagBridge.compileConfigSkillsToTags(cfg.skills || {}, { builtinIds: Object.keys(tagRegistry.builtin || {}) });
   eq(r.compiled.length, 0, '当前配置无合法真实树，应全部跳过');
-  eq(r.skipped.length, 10, '10 个条目全部有跳过记录（绝不静默）');
+  eq(r.skipped.length, Object.keys(cfg.skills || {}).length, '每个条目都应有跳过记录（绝不静默）');
 });
 
 console.log('\n═══════════════════════════════════════════════════════════════');

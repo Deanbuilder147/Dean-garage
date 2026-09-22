@@ -218,6 +218,8 @@ class SkillExecutor {
             attack_stat: cfg.attack_stat ?? 'melee',
             accuracy_mod: cfg.accuracy_mod ?? 0,
             evasion_mod: cfg.evasion_mod ?? 0,
+            // ★ 2026-09-23：固定伤害豁免骰点倍率（供分支调度类词条的定值伤害使用）
+            no_roll_mult: cfg.no_roll_mult ?? false,
 
             // 状语 Adverbial（环境与随机干预）
             height_bonus_per_diff: cfg.height_bonus_per_diff ?? 0,
@@ -591,7 +593,8 @@ class SkillExecutor {
         if (newDiceModel) {
           return this._executeBranchModelSkill(skillType, unit, target, uf, cfg, heightBonus, heightDiff, context);
         }
-        const dice = this._evaluateDice(cfg);
+        // ★ 2026-09-23：调度子技能沿用父骰点（context.inheritedRoll），保证「分支判定」与「伤害结算」同一骰。
+        const dice = this._evaluateDice(cfg, (context && context.inheritedRoll != null) ? context.inheritedRoll : null);
         const diceBonus = dice.isSuccess ? uf.success_bonus_damage : 0;
 
         // === ★ 步骤4：递归段树 v2 优先执行（schema_version=2 且含 tree） ===
@@ -712,6 +715,14 @@ class SkillExecutor {
             result.log = (result.log || []).concat(segResult.log);
         }
 
+        // ★ 2026-09-23：把「调度出去的子技能」的多目标明细合并进 result.targets。
+        //   AOE 子技能（如扫射 4-6 范围分支）逐目标伤害只有经 targets[] 才能被网关
+        //   逐目标写回（combat.ts Phase 32-AOE），单值 final_damage 只能写回主目标。
+        if (segResult && Array.isArray(segResult.targets) && segResult.targets.length) {
+            result.targets = (Array.isArray(result.targets) ? result.targets : []).concat(segResult.targets);
+            result.hit_count = result.targets.length;
+        }
+
         // ★ 阶段二 C：Segment 伤害与主伤害管线汇流。
         //   谓语主伤害（predicateDamage）与 Segment 内 damage 真实管线伤害（segTotal）按 damage_mode 汇流：
         //   - 含 'override' 段：最终伤害 = segTotal，丢弃 predicateDamage（纯 Segment 词条如扫射语义）；
@@ -740,12 +751,13 @@ class SkillExecutor {
         result.damage_mode = hasOverride ? 'override' : (segTotal > 0 ? 'bonus' : undefined);
         result.finalDamage = finalDamage;
         // 覆盖谓语原 final_damage（若谓语存在），保证上层读取一致
-        if (result.final_damage !== undefined) result.final_damage = finalDamage;
-        // ★ 2026-09-22 修复：纯 Segment 词条（如扫射）谓语为 action_type:'passive'，仅作承载；
-        //   `_executePassiveSkill` 返回的对象**不含 final_damage 字段** → 上面的守卫被跳过 →
-        //   上层（网关写回 / 前端展示）读到 undefined → 段树真实伤害（segmentDamage=14）永不落地，
-        //   表现为「技能触发了但目标 HP 一点不掉」。命中 override 段且谓语未给值时显式补齐。
-        else if (hasOverride) result.final_damage = finalDamage;
+        // ★ 2026-09-23 修复：网关单目标写回**只读 snake_case**（combat.ts L2204/L2589
+        //   `typeof result.final_damage === 'number' && > 0`），而此处原逻辑仅在
+        //   「谓语已给值」或「命中 override 段」时才写 snake → 纯 Segment 词条
+        //   （passive 承载 + bonus 汇流，如扫射 1-3 单体分支）的汇流伤害只落到 camelCase
+        //   `result.finalDamage`，网关读到 undefined → 生产完全不掉血。
+        //   现统一以汇流值为准写入 snake（0 值不覆盖，避免给治疗/增益类凭空造出 0 伤害字段）。
+        if (finalDamage > 0 || Number.isFinite(result.final_damage)) result.final_damage = finalDamage;
         // Phase 4 端到端：pure 模式下暴露隔离克隆帧（模拟后施法者/目标增量），
         // 供靶场 / 前端展示「厨子真的炒了菜」而不污染原 units。
         if (opts && opts.pure && treeResult && treeResult.cloneFrame) {
@@ -797,7 +809,10 @@ class SkillExecutor {
         // 倍率缩放基础伤害，其后机动/地形/防御仍真实加减（方式A：减伤可见、不被地板吃掉）。
         const ROLL_MULT = DiceService.config.rollMult;
         const _roll = Math.min(6, Math.max(1, Number(dice?.roll ?? 4)));
-        const rollMult = ROLL_MULT[_roll - 1] ?? 1.0;
+        // ★ 2026-09-23：no_roll_mult —— 固定伤害词条（如扫射两个分支的定值伤害）豁免骰点倍率抖动。
+        //   骰点已经用于**决定分支**（1-3 单体 / 4-6 范围），若再乘骰点倍率会造成二次计入，
+        //   使「1-3 打 2 点」在骰 1/2 时变成 1 点，配置意图与实际结算不符。
+        const rollMult = uf.no_roll_mult ? 1.0 : (ROLL_MULT[_roll - 1] ?? 1.0);
         const baseScaled = Math.round((baseDamage || 0) * rollMult);
 
         // ── 机动差修正（用户定义公式核心项）：攻击力 - 双方机动值差 ──
@@ -1664,7 +1679,9 @@ class SkillExecutor {
 
     _resolveRollSegments(skillType, unit, target, uf, rollV, context, opts) {
         const o = opts || {};
-        const out = { applied: 0, log: [], disabled: [], triggered: true, allOrNothingFailed: false, segmentDamage: 0 };
+        // ★ 2026-09-23：targets 承载「调度出去的子技能」的多目标明细（AOE 逐目标伤害），
+        //   供上层合并进 result.targets，是 AOE 分支伤害落地的唯一通道。
+        const out = { applied: 0, log: [], disabled: [], triggered: true, allOrNothingFailed: false, segmentDamage: 0, targets: [] };
         if (!uf.roll || !Array.isArray(uf.roll.segments) || !uf.roll.segments.length) return out;
         const dualSlot = !!(uf.meta_ops && uf.meta_ops.dual_slot) || (uf.cost && uf.cost.slots === 2);
         // ★ 阶段一 A/B：Segment 匹配支持两种描述
@@ -1702,6 +1719,7 @@ class SkillExecutor {
             attacker: unit,
             skillType,
             targetUnit: target,
+            roll: rollV, // ★ 2026-09-23：供 trigger_entry 调度子技能时继承同一骰点
             allUnits: (context && context.allUnits) || [],
             battleState: (context && context.battleState) || null,
             useMainPipe: !!o.useMainPipe,
@@ -1728,6 +1746,8 @@ class SkillExecutor {
         }
         // ★ 阶段二 C：汇流所需——Segment 内 damage 效果的真实管线伤害累计值。
         out.segmentDamage = fxCtx.segDamageAccum || 0;
+        // ★ 2026-09-23：回传调度子技能的多目标明细（trigger_entry → AOE 子技能 targets[]）
+        out.targets = fxCtx.dispatchedTargets || [];
         return out;
     }
 
@@ -1857,11 +1877,21 @@ class SkillExecutor {
         return DiceService.roll(diceStr);
     }
 
-    _evaluateDice(skillCfg) {
+    /**
+     * 掷骰判定。
+     * @param {object} skillCfg 技能配置
+     * @param {number|null} forcedRoll 继承骰点（调度子技能场景）。
+     *   ★ 2026-09-23：父词条用骰点**决定分支**（如扫射 1-3/4-6），被调度出去的子技能
+     *     若重新掷骰，则「决定分支的骰」与「结算伤害的骰」是两个不同的骰，语义断裂。
+     *     显式传入父骰点即沿用同一骰，保证分支判定与结算一致。
+     */
+    _evaluateDice(skillCfg, forcedRoll) {
         if (!skillCfg) return { roll: 0, diceType: '1d6', successLine: 4, isSuccess: false, bonusDamage: 0 };
 
         const diceType = skillCfg.dice_type || '1d6';
-        const roll = this._rollDice(diceType);
+        const roll = (forcedRoll != null && Number.isFinite(Number(forcedRoll)))
+            ? Math.min(6, Math.max(1, Number(forcedRoll)))
+            : this._rollDice(diceType);
 
         // ============================================================
         //  Phase 19: 多档位分段骰系统 (dice_ranges)

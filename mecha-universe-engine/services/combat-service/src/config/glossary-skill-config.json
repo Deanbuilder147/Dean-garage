@@ -3,7 +3,7 @@
     "version": "5.0",
     "description": "机甲战棋词条库中枢配置 — Phase 10 万能语法战斗中枢",
     "generated_from": "GlossaryView.vue 结构化 CRUD + Phase 10 主谓宾定状补语法插槽",
-    "date": "2026-09-22 15:52:53",
+    "date": "2026-09-22 17:08:09",
     "principle": "Phase 10 万能语法中枢: 主谓宾定状补插槽 + damage_kind分流 + 高地优势 + 手动摇骰 + 泛化加成累加器",
     "migrated_to_editor_dimension": true,
     "migrated_at": "2026-08-19 08:06:12",
@@ -192,7 +192,7 @@
       "entryType": "skill",
       "name": "扫射",
       "name_en": "Sweep",
-      "description": "纯 Segment 模型：掷 1d6。1-3 点精准命中单体 -2；4-6 点范围攻击，对所有敌方均摊伤害。",
+      "description": "掷 1d6 分支调度：1-3 →「扫射·精准单体」；4-6 →「扫射·范围均摊」。分支的结算目标/效果/伤害分别在基础词条侧承载，增强或减弱只需改基础词条数值，不动核心与分支结构。",
       "ap_cost": 1,
       "category": "ranged",
       "min_range": 1,
@@ -212,11 +212,11 @@
             "label": "精准单体",
             "effects": [
               {
-                "type": "damage",
-                "flat_value": -2,
-                "target_scope": "SINGLE_ENEMY",
-                "damage_mode": "override",
-                "split_mode": "none"
+                "type": "trigger_entry",
+                "atom_key": "trigger_entry",
+                "entry_key": "sweep_precise",
+                "entry_type": "skill",
+                "semantic": "B_ENTRY"
               }
             ]
           },
@@ -226,20 +226,21 @@
             "label": "范围均摊",
             "effects": [
               {
-                "type": "damage",
-                "flat_value": -6,
-                "target_scope": "AREA_ENEMY",
-                "damage_mode": "override",
-                "split_mode": "equal"
+                "type": "trigger_entry",
+                "atom_key": "trigger_entry",
+                "entry_key": "sweep_area",
+                "entry_type": "skill",
+                "semantic": "B_ENTRY"
               }
             ]
           }
-        ]
+        ],
+        "sides": 6
       },
       "engine_meta": {
-        "model": "pure_segment",
-        "refactored_at": "2026-08-07",
-        "note": "改造为纯 Segment 模型：移除旧 branch/确定性残留（aoe_mode/map_cannon/mcShapes/顶层 effects/base_damage），伤害全部由 roll.segments[].effects 经 effectExecutor 结算；谓语 passive 仅作承载，不重复扣血。"
+        "model": "segment_dispatch",
+        "refactored_at": "2026-09-23",
+        "note": "分支效果改为 trigger_entry 调度独立基础词条（sweep_precise / sweep_area）。两分支各自独立结算目标与伤害；调参（增强/减弱）只需改基础词条的 flat_value / total_damage，不动核心引擎与分支结构。"
       },
       "schema_version": 2,
       "tree": [
@@ -247,30 +248,30 @@
           "phase": "WHEN",
           "atoms": [
             {
-              "type": "active"
+              "type": "trigger",
+              "atom_key": "pre_attack",
+              "attack_type": "ranged"
             }
           ]
         },
         {
-          "phase": "DO",
+          "phase": "ROLL",
           "atoms": [
             {
-              "type": "damage",
-              "flat_value": -2,
-              "target_scope": "SINGLE_ENEMY",
-              "damage_mode": "override",
-              "split_mode": "none",
-              "value": -2,
-              "target": "SINGLE_ENEMY"
-            },
+              "type": "roll_segment",
+              "atom_key": "roll_segments",
+              "method": "dice",
+              "sides": 6
+            }
+          ]
+        },
+        {
+          "phase": "COST",
+          "atoms": [
             {
-              "type": "damage",
-              "flat_value": -6,
-              "target_scope": "AREA_ENEMY",
-              "damage_mode": "override",
-              "split_mode": "equal",
-              "value": -6,
-              "target": "AREA_ENEMY"
+              "type": "skip_mobility",
+              "atom_key": "skip_mobility",
+              "scope": "this_attack"
             }
           ]
         }
@@ -292,7 +293,8 @@
         "cooldown": null,
         "limit_scope": "MATCH"
       },
-      "effects": []
+      "effects": [],
+      "label": "扫射"
     },
     "throw": {
       "entryType": "skill",
@@ -1297,6 +1299,109 @@
         "limit_scope": "MATCH"
       },
       "effects": []
+    },
+    "sweep_precise": {
+      "key": "sweep_precise",
+      "name": "扫射·精准单体",
+      "label": "扫射·精准单体",
+      "entryType": "skill",
+      "description": "扫射骰点 1-3 分支：精准命中单体，造成 2 点伤害。由 sweep 经 trigger_entry 调度，不单独释放。★伤害由技能链 base_damage 承载（经 DamagePipe 减伤/暴击），不再用 effect 直写 hp（引擎内直写对网关副本无效）。",
+      "category": "ranged",
+      "type": "ranged",
+      "action_type": "attack",
+      "base_damage": 2,
+      "attack_stat": "ranged",
+      "damage_kind": "kinetic",
+      "no_roll_mult": true,
+      "ap_cost": 0,
+      "target": {
+        "type": "SINGLE_ENEMY",
+        "filter": {
+          "unit_types": [],
+          "status": "none"
+        }
+      },
+      "timing": {
+        "trigger": "manual"
+      },
+      "roll": {
+        "mode": "none"
+      },
+      "cost": {
+        "ap": 0
+      },
+      "effects": [],
+      "tree": [],
+      "schema_version": 2,
+      "min_range": 1,
+      "bonus_range": 0,
+      "aoe": {
+        "center": null,
+        "spread": 0,
+        "radius": 0
+      },
+      "map_cannon": {
+        "directions": {}
+      }
+    },
+    "sweep_area": {
+      "key": "sweep_area",
+      "name": "扫射·范围均摊",
+      "label": "扫射·范围均摊",
+      "entryType": "skill",
+      "description": "扫射骰点 4-6 分支：沿一个方向直线扫射 3 格，对每个命中目标各造成 2 点伤害（各目标独立经 DamagePipe 结算）。由 sweep 经 trigger_entry 调度。★走技能链 _executeAreaSkill（map_cannon 形状→逐目标结算→targets[]→网关逐目标写回）；AOE 形状为静态配置，友军不参与命中（待业务确认）。",
+      "category": "ranged",
+      "type": "ranged",
+      "action_type": "attack",
+      "base_damage": 2,
+      "attack_stat": "ranged",
+      "damage_kind": "kinetic",
+      "no_roll_mult": true,
+      "ap_cost": 0,
+      "target": {
+        "type": "AREA_ENEMY",
+        "filter": {
+          "unit_types": [],
+          "status": "none"
+        }
+      },
+      "timing": {
+        "trigger": "manual"
+      },
+      "roll": {
+        "mode": "none"
+      },
+      "cost": {
+        "ap": 0
+      },
+      "effects": [],
+      "tree": [],
+      "schema_version": 2,
+      "min_range": 1,
+      "bonus_range": 0,
+      "aoe": {
+        "center": null,
+        "spread": 0,
+        "radius": 0
+      },
+      "map_cannon": {
+        "directions": {
+          "right": [
+            [
+              1,
+              0
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              3,
+              0
+            ]
+          ]
+        }
+      }
     }
   },
   "systems": {
