@@ -48,7 +48,10 @@ function isPlaceholderTree(tree) {
 }
 
 /**
- * 原子字段适配：配置树原子（type + 内联参数）→ tagCompiler 期望（key/effectType + params）。
+ * 原子字段适配：编辑器契约原子（glossary-forge 产出 {type, atom_key, ...params}）
+ * → tagCompiler 期望（key/effectType + params）。
+ * ★ 2026-09-23 修复：atom_key 优先于 type——A 组时机原子 type 恒为 'trigger'，
+ *   真实语义在 atom_key（如 'pre_attack'）；取 type 会把触发相位编译成 'trigger'。
  * params 落一份完整副本，保证 DO 段 effects 能携带内联参数（value/target_stat/duration…）。
  */
 function adaptTree(tree) {
@@ -56,8 +59,8 @@ function adaptTree(tree) {
     phase: seg && seg.phase,
     atoms: ((seg && seg.atoms) || []).map(a => ({
       ...a,
-      key: a.key || a.type || a.atom_key,
-      effectType: a.effectType || a.type || a.key,
+      key: a.atom_key || a.key || a.type,
+      effectType: a.effectType || a.atom_key || a.type,
       params: a.params || { ...a },
     })),
   }));

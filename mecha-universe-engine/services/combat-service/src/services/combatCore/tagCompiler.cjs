@@ -81,6 +81,12 @@ class TagCompiler {
     } else {
       // A 组时机原子的 key 即真实点火相位名 → 恒等映射
       tag.trigger.phase = whenAtom.key || whenAtom.atom_key || whenAtom.effectType;
+      // ★ 2026-09-23 增强：WHEN 原子的限定参数 → 触发条件（glossary-forge A15 攻击开始前
+      //   携带 attack_type 限定，如「发起远程攻击时」；不编译则该限定丢失，近战也会触发）
+      const p = whenAtom.params || whenAtom;
+      if (p.attack_type && p.attack_type !== 'any') {
+        tag.conditions.required.push({ check: 'attack_type', operator: '==', value: p.attack_type });
+      }
       if (when.atoms.length > 1) warnings.push('WHEN 段存在多个时机原子，仅取第一个');
     }
 
