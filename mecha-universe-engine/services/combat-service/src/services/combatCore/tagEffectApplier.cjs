@@ -42,7 +42,10 @@ const ATOM_OP_MAP = {
   direct_damage:      { op: 'addDamage',      valueKey: 'flat_value' },
   damage_reduction:   { op: 'addDamage',      valueKey: 'flat_reduction', negate: true },
   refund_damage:      { op: 'refundDamage',   valueKey: 'ratio', ratioOf: 'damageDealt', capKey: 'cap' },
-  instant_kill:       { op: 'kill' },
+  // ★ 2026-09-22 审计修复：instant_kill 不再翻译为裸 op 'kill'——
+  //   裸 op 路径会丢失作用单位（kill(undefined) 静默不生效）与 markResult('killed')，
+  //   回落到下方内置 case 'instant_kill' 分支（kill(target) + markResult + 处决日志，
+  //   掷骰失败守卫在前置已拦截）。显式声明 op:'kill' 的效果仍走 op 路径（经 _bindUnitArgs 绑定单位）。
   // 资源 / 装备
   resource_recovery:  { op: 'heal',           valueKey: 'amount' },
   plunder:            { op: 'transferWeapon' },
@@ -151,6 +154,28 @@ class TagEffectApplier {
     return { applied, pending, logs };
   }
 
+  /**
+   * ★ 单位型 op 的实参绑定（值型 op 返回 null，维持原 value 透传行为）。
+   * 与内置 type 分支的调用口径一致，防止 ATOM_OP_MAP 翻译后丢失作用单位：
+   *   kill(target) / grantExtraTurn(attacker) / blockMovement(target) /
+   *   consumeAction(attacker, kind) / modifyStat(target, stat, value) / transferWeapon(attacker, target)
+   */
+  _bindUnitArgs(op, context, eff) {
+    const target = context?.target;
+    const attacker = context?.attacker;
+    const rest = Array.isArray(eff.args) ? eff.args
+      : (eff.value !== undefined ? [eff.value] : []);
+    switch (op) {
+      case 'kill': return [target];
+      case 'grantExtraTurn': return [attacker];
+      case 'blockMovement': return [target];
+      case 'consumeAction': return [attacker, ...rest];
+      case 'modifyStat': return [target, eff.stat ?? eff.target_stat ?? null, eff.value];
+      case 'transferWeapon': return [attacker, target];
+      default: return null; // 值型 op（addDamage/setDamage/heal/spawnItems/refundDamage…）不变
+    }
+  }
+
   /** 单个 IMMEDIATE 效果的应用 */
   applyOne(e, r, context, m, state) {
     const target = context?.target;
@@ -209,7 +234,15 @@ class TagEffectApplier {
       if (state.halted && ['addDamage'].includes(eff.op)) {
         return { applied: false, reason: 'HALTED_BY_INTERRUPT', op: eff.op };
       }
-      const args = Array.isArray(eff.args) ? eff.args : (eff.value !== undefined ? [eff.value] : []);
+      // ★ 2026-09-22 审计修复：单位型 op 绑定作用单位。
+      //   此前 opFn(...args) 只透传 value；kill / grantExtraTurn / blockMovement /
+      //   consumeAction / modifyStat / transferWeapon 等单位型 op 在无 valueKey 时
+      //   args 为空 → m.kill(undefined) 静默不生效（tag 侧斩杀掷骰成功却永不致死）。
+      //   现与内置 type 分支的调用口径对齐：kill(target) / grantExtraTurn(attacker) /
+      //   blockMovement(target) / consumeAction(attacker, kind) / modifyStat(target, stat, value)。
+      const unitArgs = this._bindUnitArgs(eff.op, context, eff);
+      const args = unitArgs !== null ? unitArgs
+        : (Array.isArray(eff.args) ? eff.args : (eff.value !== undefined ? [eff.value] : []));
       const ret = opFn(...args);
       m.log(`[${r.tagId}] ${r.tagName}：${eff.op}${args.length ? ' ' + JSON.stringify(args) : ''}`);
       return { applied: ret !== false, op: eff.op };
