@@ -7,6 +7,8 @@
 const assert = require('assert');
 const tagCompiler = require('../src/services/combatCore/tagCompiler.cjs');
 const tagRegistry = require('../src/services/combatCore/tagRegistry.cjs');
+const tagProcessor = require('../src/services/combatCore/tagProcessor.cjs');
+const tagEffectApplier = require('../src/services/combatCore/tagEffectApplier.cjs');
 const FactionSkillRegistry = require('../src/services/combatCore/factionSkillRegistry.cjs');
 
 let passed = 0, failed = 0;
@@ -145,6 +147,69 @@ test('getFactionSkills 返回阵营技能列表', () => {
 test('faction_skill 字段保留（数据兼容）', () => {
   const unit = { id: 'u', faction: 'earth', faction_skill: ['artillery'] };
   ok('faction_skill' in unit, '应保留 faction_skill 字段');
+});
+
+console.log('\n【配置六段树 → 词条管线桥接（configTagBridge）】');
+const configTagBridge = require('../src/services/combatCore/configTagBridge.cjs');
+
+test('迁移占位树应跳过（防 value=0 空操作覆盖内置词条）', () => {
+  const stub = { name: '占位', tree: [
+    { phase: 'WHEN', atoms: [{ type: 'post_melee_damage' }] },
+    { phase: 'DO', atoms: [{ _id: 'ef_mig_x_pas', type: 'status', polarity: 'buff', target_stat: 'MELEE', preset: '', value: 0, duration: 0, target: 'target' }] },
+  ] };
+  const r = configTagBridge.compileConfigSkillsToTags({ stub_entry: stub });
+  eq(r.compiled.length, 0, '占位树不应编译');
+  ok(r.skipped.some(s => s.includes('stub_entry')), '应记录跳过原因');
+});
+test('无树条目应跳过', () => {
+  const r = configTagBridge.compileConfigSkillsToTags({ no_tree: { name: '无树' } });
+  eq(r.compiled.length, 0, '无树不编译');
+  ok(r.skipped.some(s => s.includes('no_tree')), '应记录跳过');
+});
+test('真实树（config 形原子 type+内联参数）应编译并全链触发（含归属门控）', () => {
+  const real = { name: '桥接真伤测试', tree: [
+    { phase: 'WHEN', atoms: [{ type: 'pre_attack' }] },
+    { phase: 'IF', atoms: [{ type: 'hp_compare', subject: 'target', op: '<', value: 5 }] },
+    { phase: 'DO', atoms: [{ type: 'direct_damage', flat_value: 3, target: 'target' }] },
+  ] };
+  const r = configTagBridge.compileConfigSkillsToTags({ p6_bridge_real: real });
+  eq(r.compiled.length, 1, '应编译 1 个');
+  eq(r.tags.p6_bridge_real.trigger.phase, 'pre_attack', '触发相位');
+  eq(r.tags.p6_bridge_real.params.requires_ownership, true, '默认归属门控');
+  ok(r.tags.p6_bridge_real.params.legacy_skill_key == null, '不桥接 legacy（防双发）');
+  // 注册 → 决策 → 应用 全链
+  const rr = tagRegistry.registerTag(r.tags.p6_bridge_real);
+  ok(rr.ok, '注册应成功');
+  const attacker = { id: 'A', equipped_tags: ['p6_bridge_real'], hp: 10, currentStats: { hp: 10 } };
+  const target = { id: 'B', hp: 3, currentStats: { hp: 3 } };
+  const ctx = { attacker, target, attackType: 'melee' };
+  const decisions = tagProcessor.processPhase('pre_attack', ctx);
+  ok(decisions.some(d => d.tagId === 'p6_bridge_real'), '装配者应触发');
+  let dmg = 10;
+  const out = tagEffectApplier.applyTagEffects('pre_attack', ctx, decisions, {
+    addDamage: (v) => { dmg = Math.max(0, dmg + v); }, log: () => {},
+  });
+  eq(dmg, 13, 'direct_damage 原子应 +3');
+  ok(out.applied.some(a => a.tagId === 'p6_bridge_real' && a.applied), '应 applied');
+  // 未装配者不触发（归属门控）
+  const stranger = { id: 'C', hp: 10, currentStats: { hp: 10 } };
+  eq(tagProcessor.processPhase('pre_attack', { attacker: stranger, target, attackType: 'melee' }).filter(d => d.tagId === 'p6_bridge_real').length, 0, '未装配不触发');
+});
+test('未知/非法触发相位应跳过（不注册休眠垃圾键）', () => {
+  const odd = { name: '怪相位', tree: [
+    { phase: 'WHEN', atoms: [{ type: 'when_both_in_range' }] },
+    { phase: 'DO', atoms: [{ type: 'direct_damage', flat_value: 1 }] },
+  ] };
+  const r = configTagBridge.compileConfigSkillsToTags({ p6_odd_phase: odd });
+  eq(r.compiled.length, 0, '非法相位不应注册');
+  ok(r.skipped.some(s => s.includes('p6_odd_phase') && s.includes('不在已知')), '应记录跳过原因');
+});
+test('当前真实配置：6 占位 + 3 非法相位 + 1 无树 → 编译装载 0 个（全部有记录）', () => {
+  const { getGlossaryConfig } = require('../src/services/combatCore/configLoader.cjs');
+  const cfg = getGlossaryConfig(true) || {};
+  const r = configTagBridge.compileConfigSkillsToTags(cfg.skills || {}, { builtinIds: Object.keys(tagRegistry.builtin || {}) });
+  eq(r.compiled.length, 0, '当前配置无合法真实树，应全部跳过');
+  eq(r.skipped.length, 10, '10 个条目全部有跳过记录（绝不静默）');
 });
 
 console.log('\n═══════════════════════════════════════════════════════════════');

@@ -57,6 +57,8 @@ const hookChain = nodeRequire('../../services/combat-service/src/services/combat
 nodeRequire('../../services/combat-service/src/services/combatCore/reactionHooks.cjs'); // 副作用：注册 8 个 R 行为 raw handler
 const fireReaction = (trigger: string, ctx: any) => hookChain.fireRaw(trigger, ctx);
 const P = nodeRequire('../../services/combat-service/src/services/combatCore/pendingResolvers.cjs');
+// ★ 2026-09-22 方案乙补完：编辑器六段树 → tagCompiler → 词条管线的桥接（跳过迁移占位树）
+const configTagBridge = nodeRequire('../../services/combat-service/src/services/combatCore/configTagBridge.cjs');
 const isCollinearBlockade = P.isCollinearBlockade;
 const { resolveDuel, duelCheck } = P;
 const { resolveSnatch } = P;
@@ -122,6 +124,19 @@ function loadTagConfigFromGlossary(): void {
     if (cfg.tags && typeof cfg.tags === 'object' && reg && typeof reg.loadFromConfig === 'function') {
       const r = reg.loadFromConfig(cfg.tags);
       console.log(`[TagConfig] 配置化词条装载 ${r.loaded} 个` + (r.errors && r.errors.length ? `，跳过的非法定义：${JSON.stringify(r.errors)}` : ''));
+    }
+    // ★ 2026-09-22 方案乙补完：编辑器六段树（cfg.skills[].tree）→ tagCompiler → 词条管线。
+    //   迁移占位树 / 无树 / 编译失败一律跳过并记录（绝不静默）；真实树编译装载（配置优先覆盖内置）。
+    //   编译产物 requires_ownership=true 且不桥接 legacy_skill_key——仅对显式装配（equipped_tags）
+    //   的单位生效，杜绝与技能链（skillExecutor）及 R 链 raw handler 双发。
+    if (cfg.skills && typeof cfg.skills === 'object' && reg && typeof reg.loadFromConfig === 'function') {
+      const bridge = configTagBridge.compileConfigSkillsToTags(cfg.skills, { builtinIds: Object.keys(reg.builtin || {}) });
+      if (bridge.compiled.length) {
+        const r = reg.loadFromConfig(bridge.tags);
+        console.log(`[TagConfig] 六段树编译装载 ${r.loaded} 个（${bridge.compiled.join(',')}）`);
+      }
+      if (bridge.skipped.length) console.log(`[TagConfig] 六段树跳过 ${bridge.skipped.length} 个：${bridge.skipped.join(' | ')}`);
+      if (bridge.warnings.length) console.warn(`[TagConfig] 六段树告警：${bridge.warnings.join(' | ')}`);
     }
     if (cfg.checks && typeof cfg.checks === 'object') {
       const n = tagProcessor.setDeclaredChecks(cfg.checks);

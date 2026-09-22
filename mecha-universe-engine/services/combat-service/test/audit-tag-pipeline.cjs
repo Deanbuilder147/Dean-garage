@@ -27,7 +27,12 @@ const skillIds = Object.keys(cfg.skills || {});
 const ex = cfg.skills && cfg.skills.execute;
 console.log(`  → cfg.skills 六段树词条: ${skillIds.join(', ')}`);
 console.log(`  → skills.execute 顶层键: ${ex ? Object.keys(ex).join(', ') : 'N/A'}`);
-console.log('  → tagCompiler 生产调用数: 0（仅测试引用）——配置六段树词条当前完全不进 tag 管线');
+console.log('  → tagCompiler 已接线（configTagBridge，2026-09-22）：cfg.skills 六段树 → 编译 → loadFromConfig');
+const bridge = require('../src/services/combatCore/configTagBridge.cjs');
+const br = bridge.compileConfigSkillsToTags(cfg.skills || {}, { builtinIds: Object.keys(tagRegistry.builtin || {}) });
+console.log(`  → 桥接结果: 编译装载 ${br.compiled.length} | 跳过 ${br.skipped.length}（占位/非法相位/无树，绝不静默）`);
+console.log(`  → 跳过明细: ${br.skipped.map(s => s.split(':')[0]).join(', ')}`);
+console.log('  → 编辑器写入真实六段树（合法相位 + 真实 DO 原子）后，热装载（10s 节流）自动进管线');
 // 能力验证：tagCompiler 本身可用（生产未接线）
 const compiled = tagCompiler.compile([
   { phase: 'WHEN', atoms: [{ key: 'post_damage' }] },
@@ -144,10 +149,9 @@ console.log(`
      归属门控（equipped_tags/equipState）、条件评估、掷骰失败守卫（ROLL_FAILED）、
      mutator 应用（+5/-2/kill/放弃移动）全部验证通过。
   ❌ 完整性：做不到"读取所有词条"——
-     1) 配置层 10 个六段树词条（${skillIds.slice(0, 6).join(',')}…）0% 进入管线：
-        cfg.tags 不存在 → loadTagConfigFromGlossary 空转；tagCompiler 生产零调用。
+     1) 配置层接线已补（configTagBridge，2026-09-22）：cfg.skills 六段树 → tagCompiler →
+        loadFromConfig。当前 10 个条目全部跳过（6 迁移占位 + 3 非法相位 + 1 无树），
+        属数据侧问题非管线问题；编辑器产出真实树后自动装载。
      2) 9 个 builtin 相位中仅 3 个走词条管线；5 个相位的行为由硬编码 raw handler
         承担（功能在，但未经词条条件/效果计算）；1 个相位（on_airdrop_receive:lucky）完全无读取点。
-  修复方向：把 loadTagConfigFromGlossary 接上 tagCompiler（cfg.skills 六段树 → 编译 →
-     loadFromConfig），配置词条即可全量按序进入管线（编译器能力已验证，纯接线工作）。
 `);
