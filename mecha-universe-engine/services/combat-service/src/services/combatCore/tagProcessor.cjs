@@ -399,8 +399,10 @@ class TagProcessor {
 
         case 'duel_resolution':
           // 决斗：双方掷骰比大小
-          const attackerRoll = this.executeDice(effect.dice);
-          const defenderRoll = this.executeDice(effect.dice);
+          // ★ 2026-09-22 修复：补传 context——手动骰注入（context.dice，确定性回归/试跑用）
+          //   此前仅 instant_kill 传了 context，其余掷骰效果一律忽略手动骰。
+          const attackerRoll = this.executeDice(effect.dice, context);
+          const defenderRoll = this.executeDice(effect.dice, context);
           result = {
             ...result,
             attackerRoll: attackerRoll.roll,
@@ -417,7 +419,7 @@ class TagProcessor {
 
         case 'plunder_attempt':
           // 抢夺
-          const plunderRoll = this.executeDice(effect.dice);
+          const plunderRoll = this.executeDice(effect.dice, context);
           result = {
             ...result,
             roll: plunderRoll.roll,
@@ -429,8 +431,8 @@ class TagProcessor {
           break;
 
         case 'damage_bonus_dice':
-          // 专注射击
-          const focusRoll = this.executeDice(effect.dice);
+          // 专注射击（及一切骰面分支伤害修正，如扫射）
+          const focusRoll = this.executeDice(effect.dice, context);
           result = {
             ...result,
             roll: focusRoll.roll,
@@ -441,7 +443,7 @@ class TagProcessor {
 
         case 'luck_resolution':
           // 幸运
-          const luckRoll = this.executeDice(effect.dice);
+          const luckRoll = this.executeDice(effect.dice, context);
           result = {
             ...result,
             roll: luckRoll.roll,
@@ -471,7 +473,7 @@ class TagProcessor {
 
         case 'spawn_items':
           // 空投：生成物品
-          const airdropRoll = this.executeDice(effect.dice);
+          const airdropRoll = this.executeDice(effect.dice, context);
           result = {
             ...result,
             roll: airdropRoll.roll,

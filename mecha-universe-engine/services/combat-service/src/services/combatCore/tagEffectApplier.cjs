@@ -82,14 +82,29 @@ class TagEffectApplier {
     const list = (results || []).slice();
     const order = PHASE_ORDER[phase];
     if (!order) return list; // 回退：processPhase 已按 byPriority 降序
-    return list.sort((a, b) => {
-      const ia = order.indexOf(a.tagId);
-      const ib = order.indexOf(b.tagId);
-      if (ia === -1 && ib === -1) return 0;
-      if (ia === -1) return 1;
-      if (ib === -1) return -1;
-      return ia - ib;
-    });
+    // ★ 2026-09-22 修复（方案乙）：PHASE_ORDER 表内词条保持权威序（如 duel 先行、
+    //   plunder→execute 锁序）；表外词条（编辑器新建）此前一律沉底导致优先级失效，
+    //   现按其 priority 插入权威序中——遇到首个"优先级低于它"的权威词条时排到其前。
+    const listed = [];
+    for (const id of order) {
+      for (const r of list) if (r.tagId === id) listed.push(r);
+    }
+    const listedSet = new Set(listed.map(r => r.tagId));
+    const others = list
+      .filter(r => !listedSet.has(r.tagId))
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+    if (!listed.length) return others.length ? others : list;
+    if (!others.length) return listed;
+    const merged = [];
+    let oi = 0;
+    for (const l of listed) {
+      while (oi < others.length && (others[oi].priority ?? 0) > (l.priority ?? 0)) {
+        merged.push(others[oi++]);
+      }
+      merged.push(l);
+    }
+    while (oi < others.length) merged.push(others[oi++]);
+    return merged;
   }
 
   isPending(type) {
@@ -262,9 +277,11 @@ class TagEffectApplier {
         const v = Number(e.damageBonus) || 0;
         if (!v) return { applied: false, reason: 'ZERO_VALUE' };
         m.addDamage(v);
-        // 专注射击代价：放弃本回合移动（卡面 action_cost.give_up = 'move_action'）
-        const gave = m.consumeAction(attacker, 'MOVE');
-        m.log(`[${r.tagId}] ${r.tagName}：伤害 +${v}${gave ? '，已放弃本回合移动' : '（无可放弃的移动行动点）'}`);
+        // 专注射击代价：放弃本回合移动（卡面 action_cost.give_up = 'move_action'）。
+        // ★ 2026-09-22 语义修正：仅**正向**加成（以移动换伤害的主动权衡）消耗移动行动；
+        //   负向修正（伤害惩罚型掷骰，如扫射 1-3 精准 -2）不附加"放弃移动"代价。
+        const gave = v > 0 ? m.consumeAction(attacker, 'MOVE') : false;
+        m.log(`[${r.tagId}] ${r.tagName}：伤害 ${v >= 0 ? '+' : ''}${v}${gave ? '，已放弃本回合移动' : ''}`);
         return { applied: true, value: v };
       }
       case 'duel_resolution': {

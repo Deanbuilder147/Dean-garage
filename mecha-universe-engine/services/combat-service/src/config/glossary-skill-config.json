@@ -3,7 +3,7 @@
     "version": "5.0",
     "description": "机甲战棋词条库中枢配置 — Phase 10 万能语法战斗中枢",
     "generated_from": "GlossaryView.vue 结构化 CRUD + Phase 10 主谓宾定状补语法插槽",
-    "date": "2026-08-23 07:23:10",
+    "date": "2026-09-22 15:52:53",
     "principle": "Phase 10 万能语法中枢: 主谓宾定状补插槽 + damage_kind分流 + 高地优势 + 手动摇骰 + 泛化加成累加器",
     "migrated_to_editor_dimension": true,
     "migrated_at": "2026-08-19 08:06:12",
@@ -1482,6 +1482,55 @@
         "explosive": 1,
         "corrosive": 1,
         "thermal": 1
+      }
+    }
+  },
+  "tags": {
+    "sweep": {
+      "id": "sweep",
+      "name": "扫射",
+      "trigger": {
+        "phase": "pre_attack"
+      },
+      "conditions": {
+        "required": [
+          {
+            "check": "attack_type",
+            "operator": "==",
+            "value": "ranged"
+          }
+        ]
+      },
+      "effects": [
+        {
+          "type": "damage_bonus_dice",
+          "dice": {
+            "sides": 6,
+            "choices": [
+              {
+                "range": [
+                  1,
+                  3
+                ],
+                "damage_bonus": -2,
+                "label": "精准单体"
+              },
+              {
+                "range": [
+                  4,
+                  6
+                ],
+                "damage_bonus": -6,
+                "label": "范围压制"
+              }
+            ]
+          }
+        }
+      ],
+      "params": {
+        "priority": 45,
+        "requires_ownership": true,
+        "owner": "caster"
       }
     }
   }
