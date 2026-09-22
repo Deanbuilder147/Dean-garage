@@ -12,6 +12,10 @@ const tagRegistry = require('./tagRegistry.cjs');
 const ConditionEvaluator = require('./conditionEvaluator.cjs');
 const EffectExecutor = require('./effectExecutor.cjs');
 const DiceService = require('./diceService.cjs');
+// ★ 大爆炸 2026-09-22：效果与条件执行委托生产层（保留 M1/M3/M4 已上线语义）。
+//   HookChain 仅负责相位派发 / 优先级排序（register 已排序）/ interrupt 短路（execute 处理）。
+const tagProcessor = require('./tagProcessor.cjs');
+const tagEffectApplier = require('./tagEffectApplier.cjs');
 
 class HookChain {
   constructor() {
@@ -48,6 +52,24 @@ class HookChain {
       // 特殊钩子
       on_airdrop_receive: [], // 获得空投
       on_buff_expire: [],   // Buff过期
+
+      // ★ 大爆炸 2026-09-22：扩展为 fired 集合的并集（补齐 fireReaction 使用但原 hooks 缺失的相位）
+      on_attacked: [],              // 目标被攻击时
+      on_action_order_changed: [],  // 行动顺序变更
+      on_battle_start: [],          // 战斗开始
+      on_target_selected: [],       // 目标被选中（通用合法性预检）
+      on_item_pickup: [],           // 拾取空投（on_airdrop_receive 的别名，供 fireReaction 直迁）
+
+      // ★ 大爆炸 2026-09-22：fireReaction 原触发名别名（combat.ts 17 处调用不改名即可路由）
+      //   这些名与上方 canonical hook 名不同，但同一相位语义；注册为独立键使 fireRaw(R名) 可命中。
+      on_round_start: [],           // ← round_start
+      on_turn_end: [],              // ← turn_end
+      on_attack_start: [],          // ← on_attack
+      pre_damage_apply: [],         // ← pre_damage
+      on_unit_turn_start: [],       // ← turn_start
+      on_damage_dealt: [],          // ← on_damage
+      post_melee_damage: [],        // ← post_damage
+      on_move_path: [],             // ← movement_check
     };
     
     // 执行上下文缓存
@@ -77,15 +99,22 @@ class HookChain {
   }
 
   /**
-   * 从注册表自动加载词条到对应钩子
+   * 从注册表自动加载词条到对应钩子（幂等：保留 raw handler，仅重建 tag 驱动项，可重复调用）
    */
   loadFromRegistry() {
     const phases = Object.keys(this.hooks);
     
     phases.forEach(phase => {
+      // 移除旧的 tag 驱动处理器（保留 reactionHooks 注册的 raw handler），避免重复注册
+      this.hooks[phase] = this.hooks[phase].filter(h => h.raw);
       const tags = tagRegistry.getTagsForPhase(phase);
       tags.forEach(tag => {
-        this.register(phase, tag, this.createTagHandler(tag));
+        this.hooks[phase].push({
+          tag,
+          handler: this.createTagHandler(tag),
+          priority: tag.params?.priority || 0,
+          raw: false,
+        });
       });
     });
     
@@ -98,43 +127,36 @@ class HookChain {
    * @param {object} tag - 词条定义
    * @returns {function} 处理函数
    */
+  /**
+   * 创建词条处理器（★ 大爆炸 2026-09-22 重写：委托生产层）
+   * 仅保留相位派发 / 优先级（register 已排序）/ interrupt 短路（execute 处理）；
+   * 条件判定与效果执行委托 tagProcessor.processPhase + tagEffectApplier.applyTagEffects，
+   * 以保留 M1/M3/M4 已上线的语义（op 表、PHASE_ORDER 仲裁、pending、归属门控）。
+   * 调用方需在 context._mutators 提供本相位允许的状态变更口函数集。
+   */
   createTagHandler(tag) {
     return async (context) => {
-      // 1. 检查条件
-      const canTrigger = await this.checkConditions(tag, context);
-      if (!canTrigger) {
+      const phase = (tag.trigger && tag.trigger.phase) || tag.phase;
+      const decisions = tagProcessor.processPhase(phase, context);
+      if (!decisions || decisions.length === 0) {
         return { triggered: false, reason: 'conditions_not_met' };
       }
-      
-      // 2. 检查是否是可选触发
-      if (tag.params?.optional && !context.userConfirmed) {
-        return { 
-          triggered: false, 
-          reason: 'waiting_user_confirm',
-          tag: tag.id,
-          name: tag.name
-        };
-      }
-      
-      // 3. 执行效果
-      const result = await this.executeEffects(tag, context);
-      
-      // 4. 处理消耗性词条
-      if (tag.params?.consumable) {
-        result.consumed = true;
-      }
-      
-      // 5. 处理中断
-      if (tag.params?.interrupt && result.success) {
-        result.interrupt = true;
-      }
-      
-      return {
+      const mutators = (context && context._mutators) || {};
+      const out = tagEffectApplier.applyTagEffects(phase, context, decisions, mutators);
+      const result = {
         triggered: true,
         tag: tag.id,
         name: tag.name,
-        ...result
+        applied: out.applied,
+        pending: out.pending,
+        logs: out.logs,
+        success: Array.isArray(out.applied) && out.applied.every(r => r && r.applied !== false),
       };
+      // 中断信号：声明 interrupt 且本次成功 → 触发短路（execute 据此 break）
+      if (tag.params && tag.params.interrupt && result.success) {
+        result.interrupt = true;
+      }
+      return result;
     };
   }
 
@@ -265,6 +287,50 @@ class HookChain {
       this.hooks[phase] = [];
     });
     this.context = null;
+  }
+
+  /**
+   * ★ 大爆炸 2026-09-22：注册「原生 handler」（非 tag 驱动）。
+   * 用于把 reactionHandlers 的相位行为原样收口进 HookChain，
+   * 使其与 tag 驱动的处理器共用同一总线，且不改动任何调用点的返回值语义。
+   * @param {string} phase 钩子阶段（同 this.hooks 键）
+   * @param {function} fn 处理器 (ctx)=>result|null
+   * @param {object} opts { id, priority }
+   */
+  registerHandler(phase, fn, opts = {}) {
+    if (!this.hooks[phase]) {
+      console.warn(`[HookChain] 未知钩子阶段: ${phase}`);
+      return;
+    }
+    this.hooks[phase].push({
+      tag: { id: opts.id || ('raw:' + phase), name: opts.id || ('raw:' + phase) },
+      handler: fn,
+      priority: opts.priority || 0,
+      raw: true,
+    });
+  }
+
+  /**
+   * ★ 大爆炸 2026-09-22：单 handler 派发（严格等价旧 reactionHandlers.fire）。
+   * 只跑 raw handler，返回其值（r || null），不触达 tag 驱动处理器，
+   * 从而保留调用点对返回对象（如 {pending:false}）的既有消费逻辑。
+   * @param {string} trigger 钩子阶段
+   * @param {object} ctx 上下文
+   * @returns {any|null}
+   */
+  fireRaw(trigger, ctx) {
+    const hooks = this.hooks[trigger];
+    if (!hooks) return null;
+    for (const h of hooks) {
+      if (!h.raw) continue;
+      try {
+        return h.handler(ctx) || null;
+      } catch (e) {
+        console.error(`[HookChain] fireRaw "${trigger}" 执行异常:`, e.message);
+        return null;
+      }
+    }
+    return null;
   }
 }
 

@@ -15,7 +15,6 @@ const EffectExecutor = require('./effectExecutor.cjs');
 const TagDatabaseManager = require('./tagDatabaseManager.cjs');
 const { PriorityQueue, TagQueue, ActionQueue } = require('./priorityQueue.cjs');
 const TagChainManager = require('./tagChainManager.cjs');
-const CombatIntegrator = require('./combatIntegrator.cjs');
 const UnitTypeManager = require('./unitTypeManager.cjs');
 const TerrainMovement = require('./terrainMovement.cjs');
 
@@ -43,8 +42,5 @@ module.exports = {
   // 队列系统
   PriorityQueue,
   TagQueue,
-  ActionQueue,
-
-  // 集成器
-  CombatIntegrator
+  ActionQueue
 };

@@ -49,12 +49,19 @@ import { createRequire } from 'module';
 
 // H1~H7 反应钩子注册表与联防纯函数（F 基础：文件隔离，零侵入主链路）
 const nodeRequire = createRequire(import.meta.url);
-const { fire: fireReaction, setGatewayTriggers, listTriggers } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/index.cjs');
-const { isCollinearBlockade } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/zoc_block.cjs');
-const { resolveDuel, duelCheck } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/duel.cjs');
-const { resolveSnatch } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/steal.cjs');
-const { resolveCover } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/cover.cjs');
-const { pickupAirdrops } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/airdrop_drop.cjs');
+// ★ 大爆炸 2026-09-22：R 链路行为已原样收口进 HookChain（reactionHooks.cjs 注册 raw handler），
+//   fireReaction 改派发到 hookChain.fireRaw；端点结算函数改从 pendingResolvers 导入。
+//   生产 3 相位（pre_attack/on_damage_taken/post_damage）仍走 tagProcessor+tagEffectApplier（见 runAttackInternal），
+//   其底层同样经 HookChain 委托的生产层，总线已统一。
+const hookChain = nodeRequire('../../services/combat-service/src/services/combatCore/hookChain.cjs');
+nodeRequire('../../services/combat-service/src/services/combatCore/reactionHooks.cjs'); // 副作用：注册 8 个 R 行为 raw handler
+const fireReaction = (trigger: string, ctx: any) => hookChain.fireRaw(trigger, ctx);
+const P = nodeRequire('../../services/combat-service/src/services/combatCore/pendingResolvers.cjs');
+const isCollinearBlockade = P.isCollinearBlockade;
+const { resolveDuel, duelCheck } = P;
+const { resolveSnatch } = P;
+const { resolveCover } = P;
+const { pickupAirdrops } = P;
 const BuffManager = nodeRequire('../../services/combat-service/src/services/combatCore/buffManager.cjs');
 const atomRegistry = nodeRequire('../../services/combat-service/src/services/combatCore/atomRegistry.cjs');
 // ★ 激活死层（防双发·统一收口）：标准 tag 处理器。仅用于 pre_attack / on_damage_taken 等
@@ -87,9 +94,13 @@ const GATEWAY_KNOWN_TRIGGERS = [
   'on_action_order_changed', 'on_unit_turn_start', 'post_melee_damage', 'on_ally_attacked',
   'on_battle_start', // ★ Phase 7.3：补登 combat.ts 第3171行点火点，消除自检「不在点火清单」误告警
 ];
-setGatewayTriggers(GATEWAY_KNOWN_TRIGGERS);
+// ★ 大爆炸 2026-09-22：统一收口到 HookChain。装载注册表词条 + 注册 reactionHooks 的 raw handler，
+// 启动时打印总线摘要（替代原 reactionHandlers 自检）。后续 /attack 运行时 ensureTagConfigFresh 也会再装载一次。
+hookChain.loadFromRegistry();
 if (process.env.COMBAT_REACTION_DEBUG === '1') {
-  console.log(`[combat.ts] 事件总线自检：已登记点火点 ${GATEWAY_KNOWN_TRIGGERS.length} 个；反应器已注册 ${listTriggers().length} 个: ${listTriggers().join(', ')}`);
+  const sum = hookChain.getSummary().filter((s: any) => s.count > 0);
+  const total = sum.reduce((a: number, s: any) => a + s.count, 0);
+  console.log(`[combat.ts] HookChain 总线自检：已装载 ${total} 个处理器，覆盖 ${sum.length} 个相位`);
 }
 const { evaluateVictory } = nodeRequire('../../services/combat-service/src/services/combatCore/victoryChecker.cjs');
 const { getHexKey } = nodeRequire('../../services/combat-service/src/services/combatCore/hexKey.cjs');
@@ -127,6 +138,8 @@ function ensureTagConfigFresh(): void {
   if (now - __tagConfigLoadedAt < 10000) return;
   __tagConfigLoadedAt = now;
   loadTagConfigFromGlossary();
+  // ★ 大爆炸 2026-09-22：配置词条装载后同步进 HookChain 总线（幂等，保留 raw handler）
+  hookChain.loadFromRegistry();
 }
 loadTagConfigFromGlossary();
 import { pushBattleState } from '../services/commPush.js';
@@ -1715,7 +1728,11 @@ router.post('/api/combat/:battleId/end-turn', authenticate, (req: Request, res: 
   // 回合末清除：对被结束阵营的单位 tick Buff（本功能机动 Buff + 既有 defense/attack Buff 一并清理，拔出萝卜带出泥）
   if (endedFaction) {
     for (const u of battle.units.values()) {
-      if (u.faction === endedFaction) { BuffManager.tickBuffs(u); BuffManager.tickStatus(u); }
+      if (u.faction === endedFaction) {
+        BuffManager.tickBuffs(u); BuffManager.tickStatus(u);
+        // ★ st:new 2026-09-22：on_buff_expire 点火（Buff 过期瞬间）—— 暂无 handler，预留挂接点
+        fireReaction('on_buff_expire', { battleState: battle, unit: u });
+      }
     }
     // Phase B：on_turn_end 点火（刚结束阵营的回合末）—— 供结算类反应器接管
     fireReaction('on_turn_end', { battleState: battle, endedFaction, endedUnits: Array.from(battle.units.values()).filter((u: any) => u.faction === endedFaction) });
@@ -2066,6 +2083,11 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
       });
       // S2：补齐 on_attacked 点火（目标被攻击时）—— 此前仅登记于 GATEWAY_KNOWN_TRIGGERS 却从未点火
       fireReaction('on_attacked', {
+        caster: casterBattleUnit, target: writeBackTarget, battle, skillKey,
+        pendingAction: (battle as any).pendingAction || null,
+      });
+      // ★ st:new 2026-09-22：on_defended 点火（防御/格挡成功时）—— 暂无 handler，预留挂接点
+      fireReaction('on_defended', {
         caster: casterBattleUnit, target: writeBackTarget, battle, skillKey,
         pendingAction: (battle as any).pendingAction || null,
       });
@@ -2560,6 +2582,10 @@ function runAttackInternal(battle: any, opts: any): any {
         // ★ Phase 7.1：单目标击杀标记（hp 归零且造成过伤害）
         if ((result.final_damage ?? 0) > 0 && (writeBackTarget.currentStats?.hp ?? 0) <= 0) {
           result.killed = true;
+        }
+        // ★ st:new 2026-09-22：on_death 点火（单位死亡写回后）—— 暂无 handler，预留挂接点
+        if (result.killed) {
+          fireReaction('on_death', { battleState: battle, caster: casterUnit, target: writeBackTarget });
         }
       }
     }

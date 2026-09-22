@@ -50,9 +50,9 @@ async function runTests() {
   // ═══════════════════════════════════════════════════════════════
   console.log('\n【HookChain 基础功能测试】');
 
-  await test('钩子链应有17个预定义钩子点', async () => {
+  await test('钩子链应有31个预定义钩子点（大爆炸扩展并集）', async () => {
     const summary = HookChain.getSummary();
-    assertEqual(summary.length, 17, '应有17个钩子点');
+    assertEqual(summary.length, 31, '应有31个钩子点（18 原 + 5 fired 补齐 + 8 fireReaction 别名）');
   });
 
   await test('钩子点包含所有 phase 枚举值', async () => {
