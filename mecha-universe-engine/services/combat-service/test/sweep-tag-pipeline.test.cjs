@@ -22,11 +22,21 @@ const ok = (name, cond, extra) => {
   cond ? pass++ : fail++;
 };
 
-// ═══ 热装载（loadTagConfigFromGlossary 等价） ═══
-console.log('【热装载验证】');
-const cfg = getGlossaryConfig() || {};
-const loadR = tagRegistry.loadFromConfig(cfg.tags || {});
-console.log(`  cfg.tags 装载: ${loadR.loaded} 个（${Object.keys(cfg.tags || {}).join(',')}）`);
+// ═══ 注册扫射词条（自包含：编辑器产出的 tag 形状内联注册，不依赖持久化配置） ═══
+// 注：用户指正真实编辑器是 /glossary-forge-crystal（产出 cfg.skills 六段树，经 configTagBridge
+// 编译）；本文件改为自包含验证 tag 管线机制（骰面分支/优先级归位/生产休眠），不绑定具体编辑器产出。
+const SWEEP_TAG = {
+  id: 'sweep', name: '扫射',
+  trigger: { phase: 'pre_attack' },
+  conditions: { required: [{ check: 'attack_type', operator: '==', value: 'ranged' }] },
+  effects: [{ type: 'damage_bonus_dice', dice: { sides: 6, choices: [
+    { range: [1, 3], damage_bonus: -2, label: '精准单体' },
+    { range: [4, 6], damage_bonus: -6, label: '范围压制' },
+  ] } }],
+  params: { priority: 45, requires_ownership: true, owner: 'caster' },
+};
+tagRegistry.registerTag(SWEEP_TAG);
+console.log('【注册验证】');
 const preAttack = tagRegistry.getTagsForPhase('pre_attack').map(t => `${t.id}(${t.params.priority})`);
 console.log(`  pre_attack 相位序: ${preAttack.join(' > ')}`);
 ok('sweep(45) 应排在 focused_shot(40) 之前', preAttack[0].startsWith('sweep') && preAttack.some(x => x.startsWith('focused_shot')), preAttack);
@@ -107,5 +117,17 @@ console.log('\n【F. 回归：专注射击单独触发仍消耗移动】');
   ok('正向加成仍消耗移动', JSON.stringify(st.consumed) === '["MOVE"]', st.consumed);
 }
 
-console.log(`\n═══ 结果: ${pass} 通过 / ${fail} 失败 ═══`);
+console.log('\n【G. 生产现实：attackType=skill 时 sweep 休眠（无双发，但也无并存）】');
+console.log('   前端所有攻击发 attack_type=skill（NewBattleView/MobileBattleView/靶场页一致），');
+console.log('   网关 SKILL_REQUIRED 拒绝 melee/ranged 基础攻击；runAttackInternal 把 opts.attack_type');
+console.log('   原样传给 pre_attack ctx（2475 行，无归一化）→ ctx.attackType 恒为 skill。');
+console.log('   故 sweep/focused_shot 等「attack_type==ranged」条件的 tag 在生产路径永不触发 → 休眠。');
+{
+  const { results } = simulate('pre_attack',
+    { attacker: mkAttacker(['sweep']), target: mkTarget(), attackType: 'skill', moveActionUsed: false, dice: 2, damageDealt: 10 },
+    mkMut({ dmg: 10, consumed: [], logs: [] }));
+  ok('生产路径 attackType=skill → sweep 不触发（与 sweep 技能无双发，但也无并存）', !results.some(r => r.tagId === 'sweep'), results.map(r => r.tagId));
+}
+console.log('\n═══ 结果: ' + pass + ' 通过 / ' + fail + ' 失败 ═══');
+process.exit(fail ? 1 : 0);
 process.exit(fail ? 1 : 0);
