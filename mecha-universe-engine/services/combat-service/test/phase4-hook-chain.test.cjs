@@ -234,18 +234,19 @@ async function runTests() {
   // ═══════════════════════════════════════════════════════════════
   console.log('\n【效果执行器测试】');
 
-  await test('instant_kill 效果执行', async () => {
-    const context = { target: { hp: 4 } };
+  await test('instant_kill 效果执行（去骰化：命中即死）', async () => {
+    const target = { hp: 4, current_hp: 4 };
     const result = await EffectExecutor.executeSingle(
-      { 
-        type: 'instant_kill',
-        dice: { required: true, sides: 6 }
-      },
-      context
+      { type: 'instant_kill' },
+      { target }
     );
-    
+
     assertEqual(result.type, 'instant_kill');
-    assertTrue(result.roll >= 1 && result.roll <= 6, '掷骰结果应在1-6之间');
+    assertTrue(result.success, '应成功');
+    assertTrue(result.killed, '应击杀');
+    assertTrue(result.interrupt, '即死应中断本段后续效果');
+    assertEqual(target.hp, 0, '目标 HP 应归零');
+    assertEqual(target.current_hp, 0, 'current_hp 应同步归零');
   });
 
   await test('damage_bonus_dice 效果执行', async () => {
@@ -263,27 +264,29 @@ async function runTests() {
     assertTrue(result.bonus >= 3 && result.bonus <= 5, '加成应在3-5之间');
   });
 
-  await test('duel_resolution 效果执行', async () => {
+  await test('duel_resolution 效果执行（去骰化：比较最大攻击）', async () => {
     const result = await EffectExecutor.executeSingle(
       { type: 'duel_resolution' },
-      {}
+      { attacker: { melee: 8, ranged: 5 }, defender: { melee: 4, ranged: 3 } }
     );
-    
+
     assertEqual(result.type, 'duel_resolution');
-    assertTrue(result.attackerRoll >= 1 && result.attackerRoll <= 6);
-    assertTrue(result.defenderRoll >= 1 && result.defenderRoll <= 6);
-    assertTrue(['attacker', 'defender', 'tie'].includes(result.winner));
+    assertTrue(result.success, '应成功');
+    assertEqual(result.statA, 8, '攻击方应取最大攻击 8');
+    assertEqual(result.statB, 4, '防御方应取最大攻击 4');
+    assertEqual(result.winner, 'attacker', '攻击方应获胜');
   });
 
-  await test('luck_resolution 效果执行', async () => {
+  await test('luck_resolution 效果执行（去骰化：始终成功）', async () => {
     const result = await EffectExecutor.executeSingle(
       { type: 'luck_resolution' },
       {}
     );
-    
+
     assertEqual(result.type, 'luck_resolution');
-    assertTrue(result.roll >= 1 && result.roll <= 6);
-    assertTrue(typeof result.lucky === 'boolean');
+    assertTrue(result.success, '应成功');
+    assertEqual(result.lucky, true, '应判定为幸运');
+    assertEqual(result.result, 'gain_extra_action', '结果应为获得额外行动');
   });
 
   await test('grant_extra_turn 效果执行', async () => {
@@ -303,19 +306,20 @@ async function runTests() {
     assertTrue(unit.extraTurn, '单位应有extraTurn标记');
   });
 
-  await test('block_movement 效果执行', async () => {
+  await test('block_movement 效果执行（写入目标阻断标记）', async () => {
+    const target = { id: 'u1' };
     const result = await EffectExecutor.executeSingle(
-      { 
+      {
         type: 'block_movement',
-        blocked: { directions: 'straight_line_through' },
-        resolution: 'must_route_around'
+        duration: 2
       },
-      {}
+      { target, battle: { round: 1 } }
     );
-    
+
     assertEqual(result.type, 'block_movement');
-    assertTrue(result.success);
-    assertTrue(result.interrupt, '阻挡应触发中断');
+    assertTrue(result.success, '应成功');
+    assertTrue(target._meta.flags.block_movement, '目标应带移动阻断标记');
+    assertEqual(target._meta.flags.block_movement_until, 3, '应记录到期回合（round 1 + 2）');
   });
 
   // ═══════════════════════════════════════════════════════════════
