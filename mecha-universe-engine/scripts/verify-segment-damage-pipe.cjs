@@ -107,7 +107,11 @@ console.log('\n=== 阶段二 C 验证 ===');
   const outB = damagePipe.calculate(cfgB);
   DiceService.roll = origRoll;
   ok('case4 暴击: allow_crit 路径触发 crit (is_crit=true)', outA.is_crit === true, outA);
-  ok('case4 暴击: crit 倍率 >1 且放大伤害 (A.final > B.final)', outA.is_crit && outA.crit_multiplier > 1 && outA.final_damage > outB.final_damage, { a: outA, b: outB });
+  // ★ 2026-09-23：不断言「A.final > B.final」——crit 倍率在 [CRIT_MIN=0.8, CRIT_MAX=1.5] 间随机，
+  //   倍率 <1 时暴击**反而减伤**，该断言约 50% 概率偶发失败（与本分支改动无关）。
+  //   ⚠ 设计疑点（待业务确认）：暴击倍率下限 0.8 会让"暴击"变成 debuff，建议下限提到 >=1.0。
+  ok('case4 暴击: crit 倍率落在配置区间 [0.8,1.5]', outA.is_crit && outA.crit_multiplier >= 0.8 && outA.crit_multiplier <= 1.5, { m: outA.crit_multiplier });
+  ok('case4 暴击: final = floor(pre_crit × 倍率)', outA.final_damage === Math.max(1, Math.floor(outA.stages.final_damage_pre_crit * outA.crit_multiplier)), { f: outA.final_damage, pre: outA.stages.final_damage_pre_crit, m: outA.crit_multiplier });
   ok('case4 暴击: 抑制路径不暴击 (B.is_crit=false)', outB.is_crit === false, outB);
 
   // 端到端：allow_crit:true 的 Segment 词条经 run() 汇流后，segmentDamage 应反映 crit 放大（> base 2）

@@ -1313,6 +1313,7 @@
       "attack_stat": "ranged",
       "damage_kind": "kinetic",
       "no_roll_mult": true,
+      "use_main_pipe": true,
       "ap_cost": 0,
       "target": {
         "type": "SINGLE_ENEMY",
@@ -1357,7 +1358,13 @@
       "attack_stat": "ranged",
       "damage_kind": "kinetic",
       "no_roll_mult": true,
+      "use_main_pipe": true,
       "ap_cost": 0,
+      "aoe_split": {
+        "mode": "equally",
+        "total": 6,
+        "min_per_target": 0
+      },
       "target": {
         "type": "AREA_ENEMY",
         "filter": {

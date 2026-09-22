@@ -119,5 +119,71 @@ console.log('\n=== B′ 扫射技能链 AOE 全链验证 ===');
   ok('case4 形状外: 不产出 3 条 targets（形状仅 right）', !(Array.isArray(res.targets) && res.targets.length === 3), { t: res.targets && res.targets.length });
 }
 
+// ───────── 缺口修复验证（G6 护甲 / 均摊浮动 / 友军过滤 / 形状基准） ─────────
+function runInline(def, dice, realCaster, realEnemies) {
+  const exec = new SkillExecutor();
+  const casterEx = toExecutorUnit(realCaster);
+  const enemyEx = realEnemies.map(toExecutorUnit);
+  const context = { allUnits: [casterEx, ...enemyEx], battleState: { terrainDefs: {} } };
+  const origRoll = DiceService.roll;
+  DiceService.roll = () => dice;
+  let res;
+  try { res = exec.executeUniversalSkill(def.id, casterEx, enemyEx[0], context, def); }
+  finally { DiceService.roll = origRoll; }
+  const realMap = {};
+  [realCaster, ...realEnemies].forEach((u) => { realMap[u.id] = u; });
+  gatewayWriteBack(res, realMap, realEnemies[0].id);
+  return res;
+}
+
+// 5. 均摊随命中数浮动：2 目标 → 6/2 = 各 3（旧实现恒为每目标一份完整伤害）
+{
+  const c = realUnit('caster', 0, 'earth');
+  const e1 = realUnit('e1', 1, 'maxion'), e2 = realUnit('e2', 2, 'maxion');
+  const { res } = run(5, c, [e1, e2]);
+  ok('case5 均摊: 2 目标各 3（6/2）', e1.currentStats.hp === 17 && e2.currentStats.hp === 17, { e1: e1.currentStats.hp, e2: e2.currentStats.hp });
+  ok('case5 均摊: 总伤害守恒 6', res.targets.reduce((a, t) => a + t.finalDamage, 0) === 6, res.targets);
+}
+
+// 6. G6 护甲生效：use_main_pipe 开启后，护甲参与减伤（保底 1）
+{
+  const c = realUnit('caster', 0, 'earth');
+  const e1 = realUnit('e1', 1, 'maxion', { armor: 5 }), e2 = realUnit('e2', 2, 'maxion', { armor: 5 }), e3 = realUnit('e3', 3, 'maxion', { armor: 5 });
+  run(5, c, [e1, e2, e3]);
+  ok('case6 护甲: 有甲目标伤害降至保底 1（20→19）', e1.currentStats.hp === 19 && e2.currentStats.hp === 19 && e3.currentStats.hp === 19, { e1: e1.currentStats.hp, e2: e2.currentStats.hp, e3: e3.currentStats.hp });
+}
+
+// 7. 友军同样作为目标（aoe_target_filter:'all'）
+{
+  const c = realUnit('caster', 0, 'earth');
+  const ally = realUnit('a1', 2, 'earth'); // 同阵营，位于形状内
+  const e1 = realUnit('e1', 1, 'maxion');
+  const def = {
+    id: 't_aoe_all', label: 'AOE·含友军', action_type: 'attack', base_damage: 2, category: 'ranged',
+    no_roll_mult: true, aoe_target_filter: 'all',
+    map_cannon: { directions: { right: [[1, 0], [2, 0], [3, 0]] } },
+  };
+  const res = runInline(def, 5, c, [e1, ally]);
+  const ids = (res.targets || []).map((t) => String(t.unitId));
+  ok('case7 友军过滤: filter=all 时友军被命中', ids.includes('a1'), ids);
+  ok('case7 友军过滤: 友军确实扣血（20→18）', ally.currentStats.hp === 18, { a1: ally.currentStats.hp });
+}
+
+// 8. 形状基准：aoe_origin='target'（以主目标为中心，而非施法者）
+{
+  const c = realUnit('caster', 0, 'earth');
+  const e1 = realUnit('e1', 1, 'maxion'); // 主目标（原点）
+  const e3 = realUnit('e3', 3, 'maxion'); // 在以目标为原点的形状内（1+2=3）
+  const def = {
+    id: 't_aoe_origin', label: 'AOE·以目标为中心', action_type: 'attack', base_damage: 2, category: 'ranged',
+    no_roll_mult: true, aoe_origin: 'target',
+    map_cannon: { directions: { right: [[1, 0], [2, 0]] } },
+  };
+  const res = runInline(def, 5, c, [e1, e3]);
+  const ids = (res.targets || []).map((t) => String(t.unitId));
+  ok('case8 形状基准: 原点为目标时命中其前方格（e3）', ids.includes('e3'), ids);
+  ok('case8 形状基准: 原点自身（e1）不被命中', !ids.includes('e1'), ids);
+}
+
 console.log(`\n=== 结果: ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

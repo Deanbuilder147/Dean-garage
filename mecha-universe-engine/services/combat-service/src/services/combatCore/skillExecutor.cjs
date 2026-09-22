@@ -26,6 +26,10 @@ const DiceService = require('./diceService.cjs');
 const { getSkillConfig, getSystemConfig, getGlossaryConfig } = require('./configLoader.cjs');
 // H7 实时伤害减免（抗性 + 专注射射）：详见 damageModifiers.cjs
 const { applyDamageModifiers } = require('./damageModifiers.cjs');
+// ★ 2026-09-23 G6 修复：攻击路径此前**从不消费护甲**（damagePipe 只在独立 /damage 端点使用）。
+//   此处仅需 damagePipe 的防御口径（_calcDefense 为静态方法），不整体走 calculate，
+//   以免重复计入机动差/高地/暴击（这些已在 _executeAttackSkill 内联公式中算过）。
+const DamagePipe = require('./damagePipe.cjs');
 const ConditionEvaluator = require('./conditionEvaluator.cjs');
 const BranchEvaluator = require('./branchEvaluator.cjs');
 const effectExecutor = require('./effectExecutor.cjs'); // 导出为单例实例
@@ -220,6 +224,15 @@ class SkillExecutor {
             evasion_mod: cfg.evasion_mod ?? 0,
             // ★ 2026-09-23：固定伤害豁免骰点倍率（供分支调度类词条的定值伤害使用）
             no_roll_mult: cfg.no_roll_mult ?? false,
+            // ★ 2026-09-23 G6：opt-in 接入 damagePipe 防御口径（护甲/护盾/守护/装备减伤）。
+            //   默认 false —— 保持既有数值不变；显式开启的词条才消费护甲，避免全局平衡被静默改动。
+            use_main_pipe: cfg.use_main_pipe ?? false,
+            // ★ 2026-09-23 AOE 三缺口：形状基准 / 目标过滤 / 总量均摊
+            aoe_origin: cfg.aoe_origin || 'self',              // 'self'(默认) | 'target'：形状以谁为基准
+            aoe_target_filter: cfg.aoe_target_filter || 'enemy', // 'enemy'(默认) | 'ally' | 'all'
+            aoe_split: (cfg.aoe_split && typeof cfg.aoe_split === 'object')
+                ? { mode: cfg.aoe_split.mode || 'equally', total: Number(cfg.aoe_split.total ?? cfg.aoe_split.total_damage ?? 0), min_per_target: Number(cfg.aoe_split.min_per_target || 0) }
+                : null,
 
             // 状语 Adverbial（环境与随机干预）
             height_bonus_per_diff: cfg.height_bonus_per_diff ?? 0,
@@ -901,6 +914,17 @@ class SkillExecutor {
         // 体型机动补偿：被更大攻击者 → 防守方下回合机动 +N（Buff 在网关写回处挂；result 构造后赋值）
         const sizeMob = sizeMobilityBonus(atkSize, defSize);
 
+        // ★ 2026-09-23 G6 修复：opt-in 接入 damagePipe 防御口径（护甲/护盾/守护/装备减伤）。
+        //   此前攻击路径**完全不消费护甲**（damagePipe 仅在独立 /damage 端点使用），
+        //   导致 toExecutorUnit 辛苦透传的 armor 全程无效。默认关闭以保持既有数值，
+        //   由词条显式 use_main_pipe:true 开启（扫射两个分支已开启）。
+        let armorReduction = 0;
+        if (uf.use_main_pipe && finalDamage > 0 && target) {
+            const before = finalDamage;
+            finalDamage = this._applyMainPipeDefense(finalDamage, unit, target, uf);
+            armorReduction = before - finalDamage;
+        }
+
         // ── 反击结算：受击方在反击射程内自动反击（仅当 glossary 配置 'counter' 技能时启用）──
         let counterTriggered = false;
         let counterDamage = 0;
@@ -924,6 +948,7 @@ class SkillExecutor {
             ...(focusedFireBonus > 0 ? [{ label: '专注射击加成', value: focusedFireBonus, desc: `${uf.attack_stat === 'ranged' ? '远程' : '近战'}专注射击` }] : []),
             { label: '地形减伤', value: -terrainReduction, desc: terrainId ? `地形 ${terrainId}` : '无地形减伤' },
             ...(sizeDef > 0 ? [{ label: '体型减伤', value: -sizeDef, desc: `防守方体型更大（${SIZE_LABELS[defSize]} ▷ ${SIZE_LABELS[atkSize]}），压制 ${sizeDef} 档，每档 −1 伤害`, isSizeDef: true }] : []),
+            ...(armorReduction > 0 ? [{ label: '护甲减伤', value: -armorReduction, desc: 'damagePipe 防御口径（use_main_pipe）' }] : []),
             { label: '最终伤害', value: finalDamage, isFinal: true },
         ];
         if (counterTriggered) formula.push({ label: '反击伤害(反向)', value: counterDamage, desc: '受击方自动反击', isCounter: true });
@@ -1024,6 +1049,25 @@ class SkillExecutor {
         return result;
     }
 
+    /**
+     * ★ 2026-09-23 G6：按 damagePipe 的防御口径对伤害做减伤（护甲/护盾/守护 buff/装备减伤）。
+     * 只取 _calcDefense，**不整体走 damagePipe.calculate** —— 后者会重复计入机动差、
+     * 高地加成与暴击（这些已在 _executeAttackSkill 内联公式中结算过）。
+     * 地形防御传空字典：地形掩体减伤由 _executeAttackSkill 的 terrainMap 分支单独处理，避免双扣。
+     */
+    _applyMainPipeDefense(dmg, unit, target, uf) {
+        try {
+            const def = DamagePipe._calcDefense(target, unit, {}, uf.damage_kind || 'kinetic', null);
+            const armorPen = Number(uf.armor_pen) || 0;
+            const reduction = Math.max(0, (Number(def && def.total) || 0) - armorPen);
+            // 与 damagePipe 对齐：命中即有保底伤害（GUARANTEED_DAMAGE = 1）
+            return Math.max(1, (Number(dmg) || 0) - reduction);
+        } catch (e) {
+            console.error('[skillExecutor][mainPipe] 防御减伤失败:', e && e.message);
+            return dmg;
+        }
+    }
+
     // ★ Phase 32-AOE：区域/形状驱动多目标结算（地图炮 / 扇形 sweep 通用）
     //   以主目标 target 方向为扇形朝向（anchorDir），读取 range.mcShapes[anchorDir] 六向偏移集合，
     //   遍历所有落在形状绝对格内且为敌方的单位独立积分，汇总 result.targets[]。
@@ -1046,19 +1090,22 @@ class SkillExecutor {
 
         // ★ 地图炮（map_cannon）= 可指定方向：优先用显式 aoe_dir（前端选择），否则按主目标方向自动量化。
         //   uf.aoe_dir 由前端 /attack 的 aoe_dir 字段经 _getUniversalFields 透传，值 1-6。
+        // ★ 2026-09-23 缺口修复：形状基准可选 —— 'self'(默认，以施法者为原点) / 'target'(以主目标为原点)。
+        //   旧实现恒以施法者为原点，无法表达"以目标为中心的范围"（如炸目标周围一圈）。
+        const originUnit = (uf.aoe_origin === 'target' && target) ? target : unit;
         let shapeCells = [];
         const explicitDir = (uf && Number(uf.aoe_dir) >= 1 && Number(uf.aoe_dir) <= 6) ? Number(uf.aoe_dir) : null;
         const fireDir = explicitDir != null ? explicitDir : (target ? dirOf(target) : 1);
         if (mcShapes && fireDir != null && mcShapes[String(fireDir)]) {
             shapeCells = mcShapes[String(fireDir)].map(p => ({
-                q: unit.q + (Array.isArray(p) ? p[0] : (p.q ?? 0)),
-                r: unit.r + (Array.isArray(p) ? p[1] : (p.r ?? 0))
+                q: originUnit.q + (Array.isArray(p) ? p[0] : (p.q ?? 0)),
+                r: originUnit.r + (Array.isArray(p) ? p[1] : (p.r ?? 0))
             }));
         }
-        // ★ Phase 32-AOE（C 口径补全）：aoe_mode='aoe' 靶心模式 —— 以 aoe_center 相对偏移叠加施法者得
+        // ★ Phase 32-AOE（C 口径补全）：aoe_mode='aoe' 靶心模式 —— 以 aoe_center 相对偏移叠加形状基准得
         //   offset 绝对中心，按战场 odd-r offset 距离（hexDistanceCoord）展开半径格，与单位 offset 坐标对齐。
         if ((!shapeCells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
-            const cq = (unit.q || 0) + Number(uf.aoe_center.q), cr = (unit.r || 0) + Number(uf.aoe_center.r);
+            const cq = (originUnit.q || 0) + Number(uf.aoe_center.q), cr = (originUnit.r || 0) + Number(uf.aoe_center.r);
             const rad = Number(uf.aoe_radius) || 1;
             const mapW = (context && context.map && context.map.width) || 20;
             const mapH = (context && context.map && context.map.height) || 20;
@@ -1072,25 +1119,52 @@ class SkillExecutor {
 
         const hitSet = new Set(shapeCells.map(c => `${c.q},${c.r}`));
         const hitUnits = [];
+        // ★ 2026-09-23 缺口修复：目标过滤可选 —— 'enemy'(默认) / 'ally' / 'all'。
+        //   旧实现恒为"仅敌方"，无法表达"范围内友军同样作为目标"（如扫射/自爆类语义）。
+        const tFilter = uf.aoe_target_filter || 'enemy';
         allUnits.forEach(u => {
             if (!u || u.id === unit.id) return;
-            if (u.faction === unit.faction) return; // 仅敌方
+            if (tFilter === 'enemy' && u.faction === unit.faction) return;
+            if (tFilter === 'ally' && u.faction !== unit.faction) return;
             if (u.q === undefined) return;
             if (hitSet.has(`${u.q},${u.r}`)) hitUnits.push(u);
         });
         // 保底：形状未命中任何单位时，至少结算主目标（向后兼容旧逻辑）
         if (hitUnits.length === 0 && target) hitUnits.push(target);
 
+        // ★ 2026-09-23 缺口修复：总量均摊（aoe_split）——把总伤害池按命中数均摊/加权分摊到各目标，
+        //   旧实现只能"每目标各打一份完整伤害"，无法表达"伤害 6 由全体均摊"。
+        const split = uf.aoe_split;
+        const splitTotal = split ? Number(split.total) || 0 : 0;
+        const useSplit = !!(split && splitTotal > 0 && hitUnits.length > 0);
+        const splitWeights = useSplit && split.mode === 'weighted'
+            ? hitUnits.map((u) => Math.max(1, Number(u.hp ?? u.current_hp ?? 1)))
+            : null;
+        const splitWeightSum = splitWeights ? splitWeights.reduce((a, b) => a + b, 0) : 0;
+
         const targets = [];
         let primaryFinal = 0;
         hitUnits.forEach((tu, idx) => {
-            const r = this._executeAttackSkill(skillType, unit, tu, uf, cfg, dice, heightBonus, heightDiff, context);
-            const finalDamage = Number(r.final_damage) || 0;
+            let finalDamage = 0;
+            let msg = null;
+            if (useSplit) {
+                const minPer = Number(split.min_per_target) || 0;
+                finalDamage = splitWeights
+                    ? Math.max(minPer, Math.round(splitTotal * (splitWeights[idx] / splitWeightSum)))
+                    : Math.max(minPer, Math.floor(splitTotal / hitUnits.length));
+                // 均摊伤害同样消费护甲（use_main_pipe 时），保持与单体路径一致
+                finalDamage = this._applyMainPipeDefense(finalDamage, unit, tu, uf);
+                msg = `${uf.label}: 均摊 ${finalDamage}`;
+            } else {
+                const r = this._executeAttackSkill(skillType, unit, tu, uf, cfg, dice, heightBonus, heightDiff, context);
+                finalDamage = Number(r.final_damage) || 0;
+                msg = r.message;
+            }
             if (idx === 0) primaryFinal = finalDamage;
             const statusEffects = (uf.effects || [])
                 .filter(e => e && e.type === 'status' && this._effectTriggerMet(e, uf, unit, tu))
                 .map(e => ({ status: e.status, value: e.value, stacks: e.stacks || 1, duration: e.duration || 3 }));
-            targets.push({ unitId: tu.id, q: tu.q, r: tu.r, finalDamage, statusEffects, message: r.message });
+            targets.push({ unitId: tu.id, q: tu.q, r: tu.r, finalDamage, statusEffects, message: msg });
         });
 
         return {
