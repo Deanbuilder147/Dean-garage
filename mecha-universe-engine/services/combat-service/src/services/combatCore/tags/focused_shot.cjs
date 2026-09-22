@@ -40,6 +40,14 @@ module.exports = {
   params: {
     priority: 40,
     optional: true,
-    setup_phase: 'turn_start'
+    setup_phase: 'turn_start',
+    // ★ 2026-09-21：开启归属门控。此前未声明 → 任何未移动的远程攻击方都白拿 +3/+5（过度触发）。
+    requires_ownership: true,
+    owner: 'caster',
+    // ⚠ 刻意**不**桥接 legacy_skill_key：旧实现 applyFocusedFire（damageModifiers.cjs）
+    //   仍在实时主链路 skillExecutor._executeAttackSkill 中生效（按 config 的 bonus_pct 并入），
+    //   与本 tag 的固定 +3/+5 是两套并存模型。若桥接 'focused_fire'，持有该技能的单位会
+    //   **两次加成**。故本 tag 仅对「真正装配了 focused_shot 词条」的单位生效。
+    legacy_skill_key: null
   }
 };

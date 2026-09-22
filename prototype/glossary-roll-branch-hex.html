@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条锻造 · ROLL 分支六边形棋盘（原型）</title>
+<style>
+  :root{ --gold:#ffb000; --gold-2:#ffd597; --bg:#0a1628; --panel:rgba(14,22,34,.72); --line:rgba(255,176,0,.20); }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(1200px 620px at 78% -12%,#1d2a44 0%,#0a1628 55%),#0a1628;
+    color:#cfe6ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;}
+  .hb-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;border-radius:14px;margin:14px;
+    background:linear-gradient(180deg,rgba(160,107,255,.12),rgba(10,22,40,.6));border:1px solid rgba(160,107,255,.4);}
+  .hb-title{font-size:18px;color:#fff;letter-spacing:1px;}
+  .hb-title small{font-size:11px;color:var(--gold-2);opacity:.7;margin-left:6px;}
+  .hb-sub{font-size:11.5px;color:#cbb6ff;opacity:.85;}
+  .hb-body{display:grid;grid-template-columns:200px minmax(420px,1fr) 300px;gap:12px;align-items:start;padding:0 14px 40px;}
+  .hb-col{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:12px;}
+  .hb-col h3{font-size:12px;color:var(--gold);margin:0 0 9px;border-bottom:1px solid rgba(255,176,0,.22);padding-bottom:7px;}
+  .hb-hint{font-size:10.5px;color:#7fa8c8;line-height:1.6;margin:8px 0;text-align:center;}
+  .hb-entries{display:flex;flex-direction:column;gap:5px;}
+  .hb-entry{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:8px;cursor:pointer;background:rgba(255,255,255,.03);border:1px solid transparent;text-align:left;}
+  .hb-entry.on{background:rgba(160,107,255,.2);border-color:#a06bff;}
+  .hb-gem{width:11px;height:13px;flex:none;background:linear-gradient(150deg,#a06bff,#5a2ea0);clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);}
+  .hb-name{font-size:11.5px;flex:1;}
+  .hb-board-wrap{display:flex;flex-direction:column;align-items:center;position:relative;}
+  .hb-board{width:100%;max-width:640px;}
+  .hb-bar{display:flex;align-items:center;gap:10px;margin-bottom:6px;}
+  .hb-roll{background:linear-gradient(180deg,#a06bff,#7a4ad0);border:1px solid #c9a6ff;color:#fff;font-weight:700;border-radius:9px;padding:7px 14px;font-size:12.5px;cursor:pointer;}
+  .hb-roll:hover{filter:brightness(1.12);}
+  .hb-res{font-size:12px;color:var(--gold-2);}
+  .hb-hex{cursor:pointer;transition:filter .18s;}
+  .hb-hex:hover .hb-hexfill{filter:brightness(1.18);}
+  .hb-hex.dim{opacity:.32;}
+  .hb-hublabel{font-size:12px;font-weight:800;text-anchor:middle;fill:#fff;pointer-events:none;}
+  .hb-hubsub{font-size:9px;text-anchor:middle;fill:#e8dcff;pointer-events:none;}
+  .hb-branchlabel{font-size:13px;font-weight:800;text-anchor:middle;fill:#0a1628;pointer-events:none;}
+  .hb-branchsub{font-size:8px;text-anchor:middle;fill:#0a1628;opacity:.8;pointer-events:none;}
+  .hb-atomlabel{font-size:8.5px;font-weight:700;text-anchor:middle;fill:#0a1628;pointer-events:none;}
+  .hb-addhex{font-size:18px;font-weight:800;text-anchor:middle;fill:var(--gold-2);pointer-events:none;}
+  .hb-pop{position:absolute;z-index:80;width:248px;background:#0e1824;border:1px solid rgba(160,107,255,.6);border-radius:12px;padding:10px;box-shadow:0 14px 36px rgba(0,0,0,.55);}
+  .hb-pop:after{content:'';position:absolute;width:12px;height:12px;background:#0e1824;border-left:1px solid rgba(160,107,255,.6);border-bottom:1px solid rgba(160,107,255,.6);transform:rotate(45deg);}
+  .hb-pop.left:after{right:-7px;top:var(--arrow,20px);transform:rotate(-45deg);}
+  .hb-pop.right:after{left:-7px;top:var(--arrow,20px);transform:rotate(135deg);}
+  .hb-pop h4{margin:0 0 8px;font-size:13px;color:#fff;display:flex;align-items:center;gap:8px;}
+  .hb-pop .dot{width:11px;height:11px;border-radius:3px;}
+  .hb-pop .x{margin-left:auto;background:none;border:none;color:#9fb0c4;cursor:pointer;font-size:13px;}
+  .hb-row{display:flex;align-items:center;gap:6px;font-size:10.5px;margin-top:6px;}
+  .hb-row label{color:#9fb0c4;flex:1;}
+  .hb-row input[type=text],.hb-row input[type=number]{background:#0f131c;border:1px solid rgba(160,107,255,.35);color:#c1e8ff;border-radius:4px;padding:2px 4px;font-size:10px;max-width:120px;}
+  .hb-row input[type=checkbox]{accent-color:#a06bff;}
+  .hb-atoms{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
+  .hb-atom{display:flex;align-items:center;gap:8px;background:#0e1824;border:1px solid #2b3a4a;border-radius:8px;padding:5px 8px;}
+  .hb-atom .ahex{width:16px;height:18px;flex:none;background:linear-gradient(150deg,#a06bff,#5a2ea0);clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);}
+  .hb-atom .albl{flex:1;font-size:10px;color:#cbb6ff;font-weight:700;}
+  .hb-atom .adel{background:none;border:none;color:#ff8a80;cursor:pointer;font-size:11px;}
+  .hb-chip{display:block;width:100%;text-align:left;font-size:10.5px;padding:4px 7px;border-radius:6px;cursor:pointer;border:1px solid #2b3a4a;background:#0e1824;color:#cfe6ff;margin-top:4px;}
+  .hb-chip:hover{border-color:#a06bff;background:rgba(160,107,255,.16);}
+  .hb-readout{font-size:10.5px;color:#9fb0c4;line-height:1.7;background:#0e1824;border:1px solid #2b3a4a;border-radius:8px;padding:9px;margin-top:8px;white-space:pre-wrap;}
+  .hb-h{margin-top:14px;}
+</style>
+</head>
+<body>
+  <header class="hb-head">
+    <div>
+      <div class="hb-title">词条锻造 · ROLL 分支六边形棋盘 <small>原型 / Roll-Branch Hex</small></div>
+      <div class="hb-sub">ROLL 枢纽 → 分支扇形蜂巢（骰面节点 + 效果原子）→ 掷骰模拟高亮</div>
+    </div>
+  </header>
+
+  <div class="hb-body">
+    <aside class="hb-col">
+      <h3>样本掷骰</h3>
+      <div class="hb-entries" id="entries"></div>
+    </aside>
+
+    <section class="hb-col hb-board-wrap">
+      <h3>ROLL 分支编排 <em style="font-style:normal;font-size:10px;color:var(--gold-2);opacity:.7">蜂巢分叉</em></h3>
+      <div class="hb-bar">
+        <button class="hb-roll" id="rollBtn">🎲 掷骰 d<span id="sideN">6</span></button>
+        <span class="hb-res" id="rollRes">点掷骰看命中分支</span>
+      </div>
+      <svg class="hb-board" id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+      <p class="hb-hint">紫枢纽 = ROLL 掷骰 · 分支六边形 = 骰面区间 · 分支外效果六边形 = 该分支原子 · 灰=未命中补集</p>
+      <div id="popAnchor"></div>
+    </section>
+
+    <aside class="hb-col">
+      <h3>结算预览 <em style="font-style:normal;font-size:10px;color:var(--gold-2);opacity:.7">实时</em></h3>
+      <div class="hb-readout" id="readout"></div>
+    </aside>
+  </div>
+
+<script>
+const S = 42;
+const EFFECT_CATALOG = [
+  {label:'造成 X 伤害',grp:'dmg'},{label:'伤害加成',grp:'dmg_bonus'},{label:'治疗 Y',grp:'heal'},
+  {label:'附加灼烧',grp:'buff'},{label:'击退 1 格',grp:'ctrl'},{label:'命中修正',grp:'acc'},{label:'机动修正',grp:'mob'},
+];
+const SAMPLES = {
+  'particle': {name:'粒子炮 · 掷骰', sides:6, all_or_nothing:false, segments:[
+    {id:'b0', points:[6], color:'#ff6b4a', miss:false, atoms:[{label:'造成 30 伤害',grp:'dmg'}]},
+    {id:'b1', points:[4,5], color:'#37e0a0', miss:false, atoms:[{label:'造成 18 伤害',grp:'dmg'},{label:'击退 1 格',grp:'ctrl'}]},
+    {id:'b2', points:'miss', color:'#6b7a8f', miss:true, atoms:[]},
+  ]},
+  'crit': {name:'暴击掷骰', sides:10, all_or_nothing:true, segments:[
+    {id:'b0', points:[10], color:'#ffb000', miss:false, atoms:[{label:'造成 50 伤害',grp:'dmg'}]},
+    {id:'b1', points:[7,8,9], color:'#a06bff', miss:false, atoms:[{label:'造成 25 伤害',grp:'dmg'}]},
+    {id:'b2', points:'miss', color:'#6b7a8f', miss:true, atoms:[]},
+  ]},
+};
+let curKey='particle';
+const board=document.getElementById('board');
+const wrap=document.querySelector('.hb-board-wrap');
+const anchor=document.getElementById('popAnchor');
+let VB={x:0,y:0,w:360,h:400};
+let rolledFace=null;
+
+function getRoll(){ return SAMPLES[curKey]; }
+function hexPoints(cx,cy,s){ let p=[]; for(let i=0;i<6;i++){ const a=Math.PI/180*60*i; p.push((cx+s*Math.cos(a)).toFixed(1)+','+(cy+s*Math.sin(a)).toFixed(1)); } return p.join(' '); }
+
+// 计算 ROLL 棋盘布局
+function layout(){
+  const roll=getRoll(); const segs=roll.segments;
+  const nodes=[]; // {id,type,x,y,...}
+  nodes.push({id:'hub',type:'hub',x:0,y:0});
+  const n=segs.length;
+  const gap=0.8, start=-Math.PI/2;
+  const D1=104, step=66;
+  segs.forEach((s,i)=>{
+    const ang=start+(i-(n-1)/2)*gap;
+    const bx=Math.cos(ang)*D1, by=Math.sin(ang)*D1;
+    nodes.push({id:s.id,type:'branch',x:bx,y:by,seg:s,ang});
+    s.atoms.forEach((a,k)=>{ const r=D1+(k+1)*step; nodes.push({id:s.id+'#'+k,type:'atom',x:Math.cos(ang)*r,y:Math.sin(ang)*r,seg:s,idx:k,atom:a}); });
+    // 分支占位 ＋
+    const rp=D1+(s.atoms.length+1)*step;
+    nodes.push({id:s.id+'#add',type:'addatom',x:Math.cos(ang)*rp,y:Math.sin(ang)*rp,seg:s});
+  });
+  return nodes;
+}
+
+function renderBoard(){
+  const roll=getRoll(); const nodes=layout();
+  let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  nodes.forEach(c=>{ minX=Math.min(minX,c.x);maxX=Math.max(maxX,c.x);minY=Math.min(minY,c.y);maxY=Math.max(maxY,c.y); });
+  const padX=S*1.4, padY=S*1.2;
+  VB={x:minX-padX,y:minY-padY,w:(maxX-minX)+padX*2,h:(maxY-minY)+padY*2};
+  board.setAttribute('viewBox',`${VB.x} ${VB.y} ${VB.w} ${VB.h}`);
+
+  const matched = rolledFace!=null ? matchSeg(rolledFace) : null;
+  let svg='';
+  // 连线
+  nodes.forEach(c=>{
+    if(c.type==='branch'){ const h=nodeById(nodes,'hub'); svg+=line(h,c,'#a06bff'); }
+    else if(c.type==='atom'||c.type==='addatom'){ const b=nodeById(nodes,c.seg.id); svg+=line(b,c,c.seg.color); }
+  });
+  // 节点
+  nodes.forEach(c=>{
+    if(c.type==='hub'){
+      const dim = matched && matched.type!=='hub' ? 'dim':'';
+      svg+=`<g class="hb-hex ${dim}" data-id="hub" data-x="0" data-y="0">
+        <polygon class="hb-hexfill" points="${hexPoints(0,0,S*1.05)}" fill="#a06bff" fill-opacity="0.9" stroke="rgba(10,22,40,.6)" stroke-width="2"/>
+        <text class="hb-hublabel" x="0" y="-4">ROLL</text>
+        <text class="hb-hubsub" x="0" y="11">掷骰 d${roll.sides}${roll.all_or_nothing?' · 全失效':''}</text></g>`;
+    } else if(c.type==='branch'){
+      const isMiss=c.seg.miss;
+      const isMatch = matched && matched.id===c.seg.id;
+      const dim = matched && !isMatch ? 'dim':'';
+      const label = isMiss? '未命中' : (Array.isArray(c.seg.points)? c.seg.points.join(','): c.seg.points);
+      svg+=`<g class="hb-hex ${dim}" data-id="${c.seg.id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*1.0)}" fill="${c.seg.color}" fill-opacity="${isMiss?0.5:0.9}" stroke="${isMatch?'#fff':'rgba(10,22,40,.6)'}" stroke-width="${isMatch?3:2}"/>
+        <text class="hb-branchlabel" x="${c.x}" y="${c.y-3}">${label}</text>
+        <text class="hb-branchsub" x="${c.x}" y="${c.y+10}">${c.seg.atoms.length} 原子${isMiss?'·补集':''}</text></g>`;
+    } else if(c.type==='atom'){
+      const isMatch = matched && matched.id===c.seg.id;
+      const dim = matched && !isMatch ? 'dim':'';
+      svg+=`<g class="hb-hex ${dim}" data-id="${c.seg.id}#${c.idx}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.86)}" fill="${c.seg.color}" fill-opacity="0.45" stroke="${c.seg.color}" stroke-width="1.5"/>
+        <text class="hb-atomlabel" x="${c.x}" y="${c.y+3}">${short(c.atom.label,5)}</text></g>`;
+    } else { // addatom 占位
+      const isMatch = matched && matched.id===c.seg.id;
+      const dim = matched && !isMatch ? 'dim':'';
+      svg+=`<g class="hb-hex ${dim}" data-id="${c.seg.id}#add" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.78)}" fill="none" stroke="${c.seg.color}" stroke-opacity="0.7" stroke-width="2" stroke-dasharray="4 3"/>
+        <text class="hb-addhex" x="${c.x}" y="${c.y+6}">＋</text></g>`;
+    }
+  });
+  board.innerHTML=svg;
+  board.querySelectorAll('.hb-hex').forEach(g=>g.addEventListener('click',ev=>{ ev.stopPropagation(); onHexClick(g.dataset.id); }));
+  document.getElementById('sideN').textContent=roll.sides;
+}
+function nodeById(ns,id){ return ns.find(n=>n.id===id); }
+function line(a,b,color){ return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${color}" stroke-opacity="0.4" stroke-width="2"/>`; }
+function short(s,n=5){ return s.length>n? s.slice(0,n)+'…':s; }
+
+function matchSeg(face){
+  const roll=getRoll();
+  let hit=null;
+  for(const s of roll.segments){ if(!s.miss && Array.isArray(s.points) && s.points.includes(face)){ hit=s; break; } }
+  if(hit) return {id:hit.id,type:'branch'};
+  const miss=roll.segments.find(s=>s.miss);
+  if(miss) return {id:miss.id,type:'branch'};
+  return null;
+}
+
+// 交互
+function onHexClick(id){
+  if(id==='hub') openHubPopover();
+  else if(id.endsWith('#add')){ const segId=id.split('#')[0]; openAddAtomPopover(segId); }
+  else if(id.includes('#')){ const [segId,idx]=id.split('#'); openAtomPopover(segId,+idx); }
+  else openBranchPopover(id);
+}
+function viewBoxToScreen(vx,vy){ const sr=board.getBoundingClientRect(),wr=wrap.getBoundingClientRect(); const sx=sr.width/VB.w,sy=sr.height/VB.h; return {x:sr.left-wr.left+(vx-VB.x)*sx, y:sr.top-wr.top+(vy-VB.y)*sy}; }
+function positionPop(pop,id){
+  const g=board.querySelector(`.hb-hex[data-id="${id}"]`); const vx=+g.dataset.x, vy=+g.dataset.y;
+  const {x:tx,y:ty}=viewBoxToScreen(vx,vy);
+  pop.style.visibility='hidden'; pop.style.display='block';
+  const ph=pop.offsetHeight,pw=pop.offsetWidth;
+  const left = tx+34+pw>wrap.clientWidth ? tx-34-pw : tx+34;
+  const top=Math.max(8,Math.min(ty-ph/2,wrap.clientHeight-ph-8));
+  pop.style.left=left+'px'; pop.style.top=top+'px'; pop.style.visibility='visible';
+  pop.classList.add(left<tx?'left':'right');
+  pop.style.setProperty('--arrow',Math.max(14,Math.min(ty-top-6,ph-24))+'px');
+}
+function openHubPopover(){
+  const roll=getRoll();
+  anchor.innerHTML=`<div class="hb-pop"><h4><span class="dot" style="background:#a06bff"></span>ROLL 掷骰设置 <button class="x">✕</button></h4>
+    <div class="hb-row"><label>骰面数 sides</label><input type="number" id="sides" value="${roll.sides}" min="2" max="20"/></div>
+    <div class="hb-row"><label>全失效 all_or_nothing</label><input type="checkbox" id="aon" ${roll.all_or_nothing?'checked':''}/></div>
+    <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip" id="addBranch">＋ 新增分支</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'hub');
+  pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#sides').onchange=e=>{ roll.sides=+e.target.value; rolledFace=null; renderBoard(); renderReadout(); };
+  pop.querySelector('#aon').onchange=e=>{ roll.all_or_nothing=e.target.checked; renderBoard(); };
+  pop.querySelector('#addBranch').onclick=()=>{ roll.segments.push({id:'b'+Date.now(),points:[1],color:'#36c5f0',miss:false,atoms:[]}); rolledFace=null; renderBoard(); };
+}
+function openBranchPopover(segId){
+  const roll=getRoll(); const seg=roll.segments.find(s=>s.id===segId);
+  const pts = seg.miss? '' : (Array.isArray(seg.points)?seg.points.join(','):'');
+  anchor.innerHTML=`<div class="hb-pop"><h4><span class="dot" style="background:${seg.color}"></span>分支 ${seg.miss?'未命中':pts} <button class="x">✕</button></h4>
+    <div class="hb-row"><label>骰面(逗号分隔)</label><input type="text" id="pts" value="${pts}" ${seg.miss?'disabled':''}/></div>
+    <div class="hb-row"><label>未命中补集</label><input type="checkbox" id="miss" ${seg.miss?'checked':''}/></div>
+    <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip" id="del">✕ 删除分支</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,segId);
+  pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#pts').onchange=e=>{ seg.points=e.target.value.split(',').map(x=>+x.trim()).filter(n=>!isNaN(n)); renderBoard(); renderReadout(); };
+  pop.querySelector('#miss').onchange=e=>{ seg.miss=e.target.checked; if(seg.miss) seg.points='miss'; else if(!Array.isArray(seg.points)) seg.points=[1]; renderBoard(); renderReadout(); };
+  pop.querySelector('#del').onclick=()=>{ roll.segments=roll.segments.filter(s=>s.id!==segId); rolledFace=null; renderBoard(); renderReadout(); };
+}
+function openAddAtomPopover(segId){
+  const roll=getRoll(); const seg=roll.segments.find(s=>s.id===segId);
+  anchor.innerHTML=`<div class="hb-pop"><h4><span class="dot" style="background:${seg.color}"></span>分支加原子 <button class="x">✕</button></h4>
+    <div class="hb-atoms" id="list"></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,segId+'#add');
+  pop.querySelector('.x').onclick=closePopover;
+  const box=pop.querySelector('#list');
+  box.innerHTML=EFFECT_CATALOG.map(a=>`<button class="hb-chip" data-l="${a.label}" data-g="${a.grp}">[${a.grp}] ${a.label}</button>`).join('');
+  box.querySelectorAll('.hb-chip').forEach(b=>b.onclick=()=>{ seg.atoms.push({label:b.dataset.l,grp:b.dataset.g}); closePopover(); renderBoard(); renderReadout(); });
+}
+function openAtomPopover(segId,idx){
+  const roll=getRoll(); const seg=roll.segments.find(s=>s.id===segId); const a=seg.atoms[idx];
+  anchor.innerHTML=`<div class="hb-pop"><h4><span class="dot" style="background:${seg.color}"></span>[${a.grp}] ${a.label} <button class="x">✕</button></h4>
+    <div class="hb-row"><label>param_a</label><input type="text" value="示例值"/></div>
+    <div class="hb-row"><label>param_b</label><input type="number" value="0"/></div>
+    <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip" id="del" style="border-color:#ff8a80;color:#ffb0c8">✕ 删除原子</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,segId+'#'+idx);
+  pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#del').onclick=()=>{ seg.atoms.splice(idx,1); closePopover(); renderBoard(); renderReadout(); };
+}
+function closePopover(){ anchor.innerHTML=''; renderBoard(); }
+
+// 掷骰
+document.getElementById('rollBtn').onclick=()=>{ const roll=getRoll(); rolledFace=1+Math.floor(Math.random()*roll.sides); renderBoard(); renderReadout();
+  const m=matchSeg(rolledFace); document.getElementById('rollRes').textContent=`掷出 ${rolledFace} → 命中分支 ${m? (m.id==='b2'?'未命中':m.id):'无'}`; };
+document.addEventListener('click',e=>{ if(anchor.firstElementChild && !anchor.contains(e.target) && !e.target.closest('.hb-hex')) closePopover(); });
+
+function renderEntries(){
+  const el=document.getElementById('entries');
+  el.innerHTML=Object.entries(SAMPLES).map(([k,s])=>`<button class="hb-entry ${k===curKey?'on':''}" data-k="${k}"><span class="hb-gem"></span><span class="hb-name">${s.name}</span></button>`).join('');
+  el.querySelectorAll('.hb-entry').forEach(b=>b.onclick=()=>{ curKey=b.dataset.k; rolledFace=null; closePopover(); renderBoard(); renderReadout(); });
+}
+function renderReadout(){
+  const roll=getRoll();
+  let txt=`【${roll.name}】 掷骰 d${roll.sides}${roll.all_or_nothing?' · 全失效':''}\n`;
+  roll.segments.forEach((s,i)=>{ const tag=s.miss?'未命中(补集)':(Array.isArray(s.points)?s.points.join(','):s.points);
+    txt+=`分支${i+1} [${tag}]：${s.atoms.map(a=>'['+a.grp+'] '+a.label).join('、')||'—'}\n`; });
+  if(rolledFace!=null){ const m=matchSeg(rolledFace); txt+=`\n▶ 掷出 ${rolledFace} → 命中：${m?(m.id==='b2'?'未命中':m.id):'无'}`; }
+  document.getElementById('readout').textContent=txt;
+}
+renderEntries(); renderBoard(); renderReadout();
+</script>
+</body>
+</html>

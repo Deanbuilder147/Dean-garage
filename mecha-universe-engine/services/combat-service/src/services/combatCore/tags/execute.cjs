@@ -26,7 +26,9 @@ module.exports = {
     dice: {
       required: true,
       sides: 6,
-      condition: '>= target_hp',
+      // ★ 2026-09-20 按实装口径订正：reactionHandlers/lethal.cjs 为 roll > hp（严格大于），
+      //   卡面原写作 ">= target_hp" 与实装不符（HP=3 时 66.7% vs 50%），以实装为准。
+      condition: '> target_hp',
       outcomes: {
         success: 'target_dead',
         fail: 'continue'
@@ -38,6 +40,11 @@ module.exports = {
     priority: 60,
     optional: false,
     consumable: false,
-    interrupt: false
+    interrupt: false,
+    // ★ M2 迁移必备：开启归属门控。不开启 → 任何攻击方（无论是否持有斩杀）都参与掷骰 = 全员斩杀。
+    requires_ownership: true,
+    owner: 'caster',
+    // 桥接旧数据源：旧链路（reactionHandlers/lethal.cjs）判定依据是 unit.skills 中的 'execute'
+    legacy_skill_key: 'execute'
   }
 };

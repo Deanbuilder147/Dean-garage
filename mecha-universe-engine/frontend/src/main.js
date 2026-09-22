@@ -44,15 +44,19 @@ const routes = [
   { path: '/battlefield-edit/:id?', component: NewBattlefieldView, meta: { requiresAuth: true } },
   // /glossary 为词条库应急页面（暂不维护，仅作回退备份）；新词条库中枢请走 /glossary-studio
   { path: '/glossary', component: GlossaryView, meta: { requiresAuth: true, emergency: true, emergencyNote: '词条库应急页面，暂不维护' } },
-  { path: '/glossary-studio', component: () => import('./views/GlossaryHubNew.vue'), meta: { requiresAuth: true } },
+  // ★ 2026-09-09：整页替换为「六段六边形编排」词条锻造（GlossaryForgeCrystalView）。
+  //   原左/中/右栏布局（GlossaryHubNew.vue）已不挂任何路由，源文件已归档至 views/_archive/。
+  { path: '/glossary-studio', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { requiresAuth: true, title: '词条锻造' } },
   { path: '/glossary-carousel', component: GlossaryCarouselView, meta: { requiresAuth: true, title: '词条展示' } },
   // 独立验证页：六段式画布净化版（WHEN/IF/ROLL/DO/AFTER/COST），确认无误后替换 /glossary-studio
-  { path: '/glossary-studio-v2', component: () => import('./views/GlossaryStudio.vue'), meta: { requiresAuth: true } },
+  // 旧版编辑器（GlossaryStudio.vue / GlossaryHubNew.vue）已归档至 views/_archive/。
+  // 此处保留路由但改为重定向，避免旧书签 / 外链直接 404。
+  { path: '/glossary-studio-v2', redirect: '/glossary-studio' },
   // ★ 并行新增：词条锻造双皮肤（2026-09-02）
   //   严禁替换/覆盖现有词条库页面（/glossary、/glossary-studio、/glossary-studio-v2、/glossary-carousel），
   //   以下两条为新增路由，与原有页面共存，可独立测试编辑。
   { path: '/glossary-forge-prism', component: () => import('./views/GlossaryForgePrismView.vue'), meta: { requiresAuth: true, title: '词条锻造·棱柱工坊' } },
-  { path: '/glossary-forge-crystal', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { requiresAuth: true, title: '词条锻造·晶体工坊' } },
+  { path: '/glossary-forge-crystal', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { title: '词条锻造' } },
   { path: '/glossary-forge-blueprint', component: () => import('./views/GlossaryForgeBlueprintView.vue'), meta: { requiresAuth: true, title: '词条锻造·蓝图' } },
   { path: '/dice-config', component: DiceConfigView, meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'] } },
   { path: '/size-config', component: () => import('./views/SizeConfigView.vue'), meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'] } },

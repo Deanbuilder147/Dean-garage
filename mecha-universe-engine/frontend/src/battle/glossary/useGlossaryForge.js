@@ -143,6 +143,13 @@ export function useGlossaryForge() {
 
   const hitAreaInfo = computed(() => hitAreaSummary(hitArea.value))
 
+  /** ROLL 分支（引擎 branchEvaluator 消费的 roll.segments 真实位置）。
+   *  每个 segment = { points:[骰面], effects:[{a,v,target}], color, miss }。
+   *  effects 仅限 6 动作词（damage/damage_bonus/heal/apply_status/mobility_mod/accuracy_mod）。 */
+  const rollSegments = computed(() =>
+    (draft.value && draft.value.roll && Array.isArray(draft.value.roll.segments))
+      ? draft.value.roll.segments : [])
+
   // ---------- 通知 ----------
   let msgTimer = null
   function notify(type, text) {
@@ -178,6 +185,7 @@ export function useGlossaryForge() {
     if (!d.target) d.target = { type: 'SINGLE_ENEMY', filter: { unit_types: [], status: [] } }
     draft.value = d
     projectToLanes()
+    normalizeRollSegments(d)
     hitArea.value = normalizeHitArea(d)
     dirty.value = false
   }
@@ -308,6 +316,86 @@ export function useGlossaryForge() {
     dirty.value = true
   }
 
+  // ---------- ROLL 分支编辑（写入 draft.roll.segments）----------
+  // 每个分支 = { points:[骰面], atoms:[完整原子实例], color, miss }。
+  // 分支效果用完整原子（引擎 _resolveRollSegments 经 effectExecutor 执行），
+  // 保存时由 collectToDraft 把 atoms 实例序列化为 effects 契约。
+  const BRANCH_PALETTE = ['#ff5d73', '#ffb000', '#37e0a0', '#36c5f0', '#c792ff', '#ff8a3d']
+  /** 载入时把已存 segments 的 effects 契约 → 编辑器原子实例（便于展开参数） */
+  function normalizeRollSegments(d) {
+    if (!d || !d.roll || !Array.isArray(d.roll.segments)) return
+    d.roll.segments.forEach(s => {
+      if (!Array.isArray(s.atoms)) s.atoms = (s.effects || []).map(contractToAtom)
+      if (s.points != null && !Array.isArray(s.points)) s.points = [s.points]
+      if (!Array.isArray(s.points)) s.points = []
+    })
+  }
+  function ensureRollSegments() {
+    if (!draft.value) draft.value = blankSkill()
+    if (!draft.value.roll) draft.value.roll = { mode: 'none' }
+    if (!Array.isArray(draft.value.roll.segments)) draft.value.roll.segments = []
+    return draft.value.roll.segments
+  }
+  function makeRollAtom(def) {
+    const values = {}
+    ;(def.fields || []).forEach(f => { values[f.key] = f.default })
+    return {
+      _uid: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      grp: def.grp, key: def.key, label: def.label, effectType: def.effectType,
+      fields: def.fields || [], values
+    }
+  }
+  function addRollBranch() {
+    const s = ensureRollSegments()
+    s.push({ points: [], atoms: [], color: BRANCH_PALETTE[s.length % BRANCH_PALETTE.length], miss: false, label: '' })
+    dirty.value = true
+  }
+  function removeRollBranch(i) {
+    const s = ensureRollSegments()
+    s.splice(i, 1)
+    dirty.value = true
+  }
+  function updateRollBranch(i, patch) {
+    const s = ensureRollSegments()
+    if (!s[i]) return
+    Object.assign(s[i], patch)
+    dirty.value = true
+  }
+  function addRollAtom(bi, def) {
+    const s = ensureRollSegments()
+    if (!s[bi]) return
+    if (!Array.isArray(s[bi].atoms)) s[bi].atoms = []
+    s[bi].atoms.push(makeRollAtom(def))
+    dirty.value = true
+  }
+  function removeRollAtom(bi, ai) {
+    const s = ensureRollSegments()
+    if (s[bi]) s[bi].atoms.splice(ai, 1)
+    dirty.value = true
+  }
+  function setRollAtomValue(bi, ai, key, val) {
+    const s = ensureRollSegments()
+    if (s[bi] && s[bi].atoms[ai]) s[bi].atoms[ai].values[key] = val
+    dirty.value = true
+  }
+  function setRollFlag(key, val) {
+    if (!draft.value) draft.value = blankSkill()
+    if (!draft.value.roll) draft.value.roll = { mode: 'none' }
+    draft.value.roll[key] = val
+    dirty.value = true
+  }
+  /** 骰面集合 → 连续区间分段（引擎 _evalGate 用 lower/upper 区间匹配，不支持 && 复合表达式） */
+  function rollContiguousRuns(points) {
+    const ps = (points || []).slice().sort((a, b) => a - b)
+    const runs = []
+    for (const p of ps) {
+      const last = runs[runs.length - 1]
+      if (last && p === last[1] + 1) last[1] = p
+      else runs.push([p, p])
+    }
+    return runs
+  }
+
   // ---------- 命中范围编辑 ----------
   function setHitAreaMode(mode) {
     hitArea.value.mode = mode
@@ -386,6 +474,42 @@ export function useGlossaryForge() {
     draft.value.tree = tree
     draft.value.schema_version = 2
 
+    // ★ ROLL 分支 → 注入 tree 的 ROLL 节点 branches（引擎 _walkPhaseTree 真实结算路径）。
+    //   collectToDraft 之后会把 roll.segments.atoms 重序列化为 effects 契约（segment 模型兜底），
+    //   但「有 tree 时引擎跳过 _resolveRollSegments」（skillExecutor L590）。因此必须在此处把分支
+    //   注入 tree ROLL 节点，分支原子才会被 _walkPhaseTree 经 effectExecutor 执行。
+    {
+      const rollNode = tree.find(n => n.phase === 'ROLL')
+      const segs = (draft.value.roll && Array.isArray(draft.value.roll.segments)) ? draft.value.roll.segments : []
+      if (rollNode && segs.length) {
+        const sides = Number(rollNode.atoms.find(a => a.effectType === 'roll_segment')?.values?.sides) || 6
+        const branches = []
+        const covered = []
+        segs.filter(s => !s.miss).forEach(s => {
+          const pts = s.points || []
+          rollContiguousRuns(pts).forEach(([lo, hi]) => {
+            branches.push({
+              label: s.label || (lo === hi ? `⚄${lo}` : `⚄${lo}-${hi}`),
+              color: s.color,
+              lower: lo, upper: hi,
+              effects: (s.atoms || []).map(a => atomToContract(a)).filter(c => c.type && c.type !== 'unknown')
+            })
+          })
+          pts.forEach(p => { if (!covered.includes(p)) covered.push(p) })
+        })
+        // 未命中·全失效：显式 miss 分支 或 all_or_nothing 兜底（补集按面拆 miss 分支，
+        // 因 _evalGate 不支持 && 复合表达式，只能逐个面用 lower==upper 表达）。
+        const wantMiss = segs.some(s => s.miss) || (!!draft.value.roll.all_or_nothing && segs.some(s => !s.miss))
+        if (wantMiss) {
+          const all = Array.from({ length: Math.max(2, sides) }, (_, i) => i + 1)
+          all.filter(p => !covered.includes(p)).forEach(f => {
+            branches.push({ label: '未命中·全失效', miss: true, lower: f, upper: f, effects: [] })
+          })
+        }
+        rollNode.branches = branches
+      }
+    }
+
     // WHO：DO 段第一个 target_selection 原子 → draft.target.type
     const doLane = lanes.value.find(l => l.key === 'DO')
     const who = doLane?.atoms.find(a => a.effectType === 'target_selection')
@@ -394,6 +518,19 @@ export function useGlossaryForge() {
     }
     // 命中范围（统一模型反写）
     Object.assign(draft.value, serializeHitArea(hitArea.value))
+
+    // ROLL 分支：编辑器原子实例 → 引擎认的 effects 契约（_resolveRollSegments 消费）
+    if (draft.value.roll && Array.isArray(draft.value.roll.segments)) {
+      draft.value.roll.segments = draft.value.roll.segments.map(s => ({
+        points: Array.isArray(s.points) ? s.points : [],
+        miss: !!s.miss,
+        color: s.color,
+        label: s.label || '',
+        effects: (s.atoms || [])
+          .map(a => atomToContract(a))
+          .filter(c => c.type && c.type !== 'unknown')
+      }))
+    }
   }
 
   async function save() {
@@ -437,6 +574,9 @@ export function useGlossaryForge() {
     LANE_SKELETON, atomGroups, ALL_ATOMS, MC_DIR_KEYS, HIT_AREA_CANVAS_ORIGIN,
     CORE_SKILL_KEYS, isCoreKey,
     isCore: computed(() => isCoreKey(selectedKey.value)),
+    // ROLL 分支
+    rollSegments, addRollBranch, removeRollBranch, updateRollBranch,
+    addRollAtom, removeRollAtom, setRollAtomValue, setRollFlag,
     // 行为
     load, select, createSkill, deleteSkill,
     addAtom, removeAtom, setAtomValue,

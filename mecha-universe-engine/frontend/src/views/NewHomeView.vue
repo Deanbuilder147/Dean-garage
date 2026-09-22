@@ -75,6 +75,20 @@
         <button class="card-btn">查阅</button>
       </div>
 
+      <!-- 词条锻造 -->
+      <div class="card" @click="router.push('/glossary-forge-crystal')">
+        <div class="card-text">
+          <div class="card-icon">
+            <svg class="icon icon-xl" viewBox="0 0 24 24"><path d="M12 2l8.66 5v10L12 22 3.34 17V7L12 2z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v20M3.34 7l17.32 10M20.66 7L3.34 17" stroke="currentColor" stroke-width="1" opacity="0.5"/></svg>
+          </div>
+          <div class="card-title-group">
+            <h3>💎 词条锻造</h3>
+            <p>用六边形相位面板编排六段式技能，可视化编辑原子、掷骰分支与射程命中范围。</p>
+          </div>
+        </div>
+        <button class="card-btn">锻造</button>
+      </div>
+
     </div>
 
     <div class="status-bar">

@@ -5,12 +5,32 @@
         <div class="hb-title">词条锻造 · 六边形编排</div>
         <div class="hb-sub">六相流场 · 中心蜂巢 · ROLL 分叉</div>
       </div>
-        <span class="hb-sub">⚙ 保存 · ▶ 模拟 · 完整度 <b id="scoreTop" style="color:var(--gold)">0</b>/100</span>
+        <span class="hb-sub">
+          <button id="dbSave" class="hb-btn">⚙ 保存到数据库</button>
+          <button class="hb-btn" @click="tagCfgOpen = true" title="配置化词条 / 声明式字段（零代码接线运行时）">🧩 词条配置</button>
+          <span id="dbMsg" class="hb-dbmsg"></span>
+          · 完整度 <b id="scoreTop" style="color:var(--gold)">0</b>/100
+        </span>
       </header>
+
+    <!-- ★ 词条配置抽屉（tags / checks）：零代码把词条接进运行时 -->
+    <div v-if="tagCfgOpen" class="hb-tagdrawer" style="position:fixed;inset:0;z-index:80;background:rgba(6,12,24,.96);display:flex;flex-direction:column">
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid rgba(255,176,0,.25)">
+        <b style="color:var(--gold)">词条配置 · tags / checks</b>
+        <span style="opacity:.6;font-size:11px">编辑器直连运行时 · 保存后 10s 内热装载</span>
+        <button class="hb-btn" style="margin-left:auto" @click="tagCfgOpen = false">✕ 收起</button>
+      </div>
+      <TagConfigPanel style="flex:1;min-height:0" />
+    </div>
+
     <div class="hb-body">
       <aside class="hb-col">
         <h3>词条库</h3>
         <div class="hb-entries" id="entries"></div>
+        <div class="hb-entry-actions">
+          <button class="hb-entry hb-new" id="newEntry">＋ 新建词条</button>
+          <button class="hb-entry hb-del" id="delEntry">🗑 删除当前</button>
+        </div>
       </aside>
       <section class="hb-col hb-board-wrap">
         <h3>六段编排 <em style="font-style:normal;font-size:10px;opacity:.7">流变场 · 蜂巢</em></h3>
@@ -21,9 +41,10 @@
           <button id="zreset" title="重置">⤢</button>
         </div>
         <svg class="hb-board" id="board" xmlns="http://www.w3.org/2000/svg"></svg>
-        <p class="hb-hint">外圈=六段流向（WHEN→IF→ROLL→DO→AFTER→COST）· 中心=蜂巢 · 点相位高亮 / 点原子或枝尾「＋」增改 · 两指拖拽=平移、捏合=缩放</p>
+        <p class="hb-hint">外圈=六段流向（WHEN→IF→ROLL→DO→AFTER→COST）· 中心=蜂巢 · 紫色主干=ROLL 分支横排，每个分支斜向伸出 #CDF9F8 子段链（链尾「＋」加子段）· 点子段在浮层里增改原子 · 两指拖拽=平移、捏合=缩放</p>
         <div id="skillWarn" class="hb-warn"></div>
         <div id="popAnchor"></div>
+        <CascadePopover v-if="pop" :config="pop" @save="onCascadeSave" @close="onCascadeClose" />
       </section>
       <aside class="hb-col hb-col-right">
         <h3>技能说明书 <em style="font-style:normal;font-size:10px;opacity:.7">实时</em></h3>
@@ -95,6 +116,9 @@
 .hb-board-wrap{display:flex;flex-direction:column;align-items:center;position:relative;min-height:720px;}
 .hb-board{width:100%;max-width:680px;height:600px;}
 .hb-hex{cursor:pointer;transition:filter .18s;}
+/* 关键修复：普通「+」增改节点是 fill="none" 虚线六边形，SVG 默认只响应已绘制区域，
+   导致内部空白（即「+」符）点不动。pointer-events:all 让整个六边形（含未填充内部）都可点击。 */
+.hb-hexfill{pointer-events:all;}
 .hb-hex:hover .hb-hexfill{filter:brightness(1.18);}
 .hb-hex.sel .hb-hexfill{stroke:#fff;stroke-width:3;}
 .hb-hexlabel{font-size:11px;font-weight:800;text-anchor:middle;fill:#0a1628;pointer-events:none;}
@@ -131,6 +155,21 @@
 .hb-actions button:hover{border-color:var(--gold);background:rgba(255,176,0,.12);}
 .hb-actions .del{background:#2a1320;border-color:#5a2233;color:#ffb0b0;}
 .hb-actions .del:hover{border-color:#ff6b4a;}
+/* ---- 分支子段（#CDF9F8 斜链）---- */
+.hb-sublabel{font-size:11px;font-weight:800;text-anchor:middle;fill:#3f2f86;pointer-events:none;}
+.hb-subcount{font-size:7.5px;text-anchor:middle;fill:#3f2f86;opacity:.8;pointer-events:none;}
+.hb-addhex-cy{font-size:16px;font-weight:800;text-anchor:middle;fill:#8fe7e2;pointer-events:none;}
+.hb-pop.cyan{border-color:rgba(205,249,248,.6);}
+.hb-pop.cyan:after{border-color:rgba(205,249,248,.6);}
+.hb-sublist{max-height:150px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;margin:7px 0;}
+.hb-sublist::-webkit-scrollbar{width:7px;}
+.hb-sublist::-webkit-scrollbar-thumb{background:rgba(205,249,248,.35);border-radius:4px;}
+.hb-subrow{display:flex;align-items:center;gap:6px;font-size:11px;background:rgba(205,249,248,.06);border:1px solid rgba(205,249,248,.18);border-radius:7px;padding:3px 6px;}
+.hb-subrow .hb-subatom{flex:1;min-width:0;color:#dfeaf5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.hb-subrow .hb-subgrp{flex:none;color:#8aa0b4;font-size:10px;}
+.hb-subrow button{background:#13243b;border:1px solid #2b3a4a;border-radius:5px;color:#cfe6ff;cursor:pointer;font-size:10px;line-height:1;padding:2px 6px;}
+.hb-subrow button:hover{border-color:#8fe7e2;}
+.hb-subrow button.del{background:#2a1320;border-color:#5a2233;color:#ffb0b0;}
 .hb-mini{font-size:10.5px;color:#8aa0b4;margin:6px 0 2px;}
 .hb-warn{display:none;margin-top:10px;padding:9px 11px;border-radius:10px;font-size:11px;line-height:1.6;background:rgba(255,138,0,.12);border:1px solid rgba(255,138,0,.5);color:#ffce8a;}
 .hb-warn.show{display:block;}
@@ -156,13 +195,34 @@
 .hb-tip{font-size:10px;color:#8aa0b4;line-height:1.5;margin:4px 0 0;}
 .hb-range-open{display:block;width:100%;margin-top:12px;font-size:11px;padding:6px 10px;border-radius:9px;cursor:pointer;border:1px solid rgba(255,176,0,.45);background:rgba(10,18,32,.9);color:#ffd597;}
 .hb-range-open:hover{border-color:var(--gold);}
+.hb-btn{font-size:11px;padding:3px 9px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,176,0,.45);background:rgba(255,176,0,.14);color:#ffd597;}
+.hb-btn:hover{border-color:var(--gold);background:rgba(255,176,0,.26);}
+.hb-dbmsg{font-size:10.5px;color:#9fe6c0;opacity:0;transition:opacity .3s;margin-left:6px;white-space:nowrap;}
+.hb-entry-actions{display:flex;gap:5px;margin-top:6px;}
+.hb-entry.hb-new,.hb-entry.hb-del{justify-content:center;font-size:10.5px;}
+.hb-entry.hb-new{color:#ffd597;border-color:rgba(255,176,0,.4);}
+.hb-entry.hb-del{color:#ffb0b0;border-color:rgba(255,107,74,.4);}
 </style>
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
 import HexHitGrid from '../components/glossary-forge/HexHitGrid.vue'
+import CascadePopover from '../components/glossary-forge/CascadePopover.vue'
+import TagConfigPanel from '../components/glossary-forge/TagConfigPanel.vue'
 import { HIT_AREA_MODES } from '../battle/glossary/hitAreaModel.js'
+import { glossaryAPI } from '../api/client.js'
+import { ALL_ATOMS, atomGroups } from '../battle/glossary/atomGroups.js'
+import { phaseOfEffect } from '../battle/glossary/laneSkeleton.js'
+// ★ M6：ROLL 取代式保存期校验（与后端共用 shared-kernel 同一份规则，杜绝双端漂移）
+import { lintSkillCrystal } from '@mecha/shared-kernel';
 const root = ref(null)
+// ★ 词条配置抽屉：tags / checks 零代码接线运行时
+const tagCfgOpen = ref(false)
 let cleanup = () => {}
+// 多级弹层（CascadePopover）桥接：组件在模板渲染，事件经 bridge 委托给 onMounted 内的闭包
+const pop = ref(null)
+let cascadeBridge = null
+function onCascadeSave(p){ if (cascadeBridge) cascadeBridge.save(p) }
+function onCascadeClose(){ if (cascadeBridge) cascadeBridge.close() }
 
 // ---- 右下角：射程 / 攻击范围绘制层（复用 HexHitGrid，尖顶朝向与六边形棋盘一致）----
 const rangeMax = ref(5)
@@ -215,20 +275,193 @@ const ATOM_CATALOG = {
   COST:[{label:'消耗 2 能量',grp:'cost'},{label:'冷却 1 回合',grp:'cost'}],
 };
 function mkRoll(sides,aon,segs){ return {sides,aon,segments:segs}; }
-const SKILLS = {
-  'particle_cannon': {name:'粒子炮', atoms:{
-    WHEN:[{label:'战斗开始时',grp:'trig'}], IF:[{label:'目标为敌方',grp:'cond'}],
-    DO:[{label:'造成 X 伤害',grp:'dmg'},{label:'附加灼烧',grp:'buff'}],
-    AFTER:[], COST:[{label:'消耗 2 能量',grp:'cost'}] },
-    roll: mkRoll(6,false,[ {id:'b0',points:[6],color:'#ff6b4a',miss:false,atoms:[{label:'造成 30 伤害',grp:'dmg',side:'u'},{label:'灼烧 2 层',grp:'buff',side:'u'},{label:'击退 1 格',grp:'ctrl',side:'l'}]},
-      {id:'b1',points:[1,2,3,4,5],color:'#ffb000',miss:false,atoms:[{label:'造成 8 伤害',grp:'dmg',side:'u'},{label:'附加灼烧',grp:'buff',side:'l'}]} ]) },
-  'shield_strike': {name:'盾击', atoms:{
-    WHEN:[{label:'格挡成功后',grp:'trig'}], IF:[], DO:[{label:'造成 12 伤害',grp:'dmg'}], AFTER:[{label:'自身获得护盾',grp:'buff'}], COST:[{label:'消耗 1 能量',grp:'cost'}] }, roll: mkRoll(6,false,[]) },
-  'sweep': {name:'扫射', atoms:{
-    WHEN:[{label:'主动发动',grp:'trig'}], IF:[], DO:[{label:'单体 -2',grp:'dmg'},{label:'范围 -6',grp:'dmg'}], AFTER:[], COST:[] },
-    roll: mkRoll(6,false,[ {id:'b0',points:[1,2,3],color:'#a06bff',miss:false,atoms:[{label:'精准单体 -2',grp:'dmg',side:'u'}]},
-      {id:'b1',points:[4,5,6],color:'#a06bff',miss:false,atoms:[{label:'范围均摊 -6',grp:'dmg',side:'u'}]} ]) },
-};
+let SKILLS = {}            // 由后端真实词条库填充（loadDB）
+let RAW = {}              // 后端原始 skill（保存时未改动项原样回写，避免误删 script 等遗留字段）
+const CORE_KEYS = ['melee_strike','ranged_shot','shield_wall','repair','overdrive','beam_cannon']
+
+// ---- 真实 skill → 晶体编辑器形状（六段 atoms + roll.segments + 射程/命中范围 meta）----
+// 真实原子定义查找（按 atom_key / effectType）
+function findDef(a){
+  if(!a) return null
+  return ALL_ATOMS.find(x=>x.key===(a.atom_key||a.key))
+      || ALL_ATOMS.find(x=>x.effectType===a.type)
+      || ALL_ATOMS.find(x=>x.key===a.type) || null
+}
+// 后端契约原子 {type,atom_key,...values} → 晶体编辑器实例（含真实 fields 与已填 values）
+function crystalAtom(a){
+  const def = findDef(a);
+  const fields = def ? (def.fields||[]) : [];
+  const values = {};
+  fields.forEach(f=>{ values[f.key] = (a && a[f.key]!==undefined) ? a[f.key] : f.default; });
+  // 伤害族回读：flat_value 反投影回 value（若该原子定义用的是 value）
+  if(a && a.flat_value!==undefined && fields.some(f=>f.key==='value') && values.value===undefined) values.value=a.flat_value;
+  return {
+    key: def? def.key : (a.atom_key||a.key||a.type||'?'),
+    label: def? def.label : (a.label||a.atom_key||a.type||'?'),
+    effectType: def? def.effectType : (a.type||a.atom_key||'?'),
+    grp: def? def.grp : (a.grp||'X'),
+    fields, values
+  }
+}
+// 真实原子（按 phaseOfEffect 归段）→ 供「+」下拉；分支原子取 DO/AFTER/COST 三段效果原子
+function atomsForPhase(phase){
+  const out=[];
+  atomGroups.forEach(g=>g.atoms.forEach(a=>{ if(phaseOfEffect(a.effectType,a.grp)===phase) out.push(a); }));
+  return out;
+}
+const EFFECT_PHASES=['DO','AFTER','COST'];
+function effectAtoms(){ return EFFECT_PHASES.flatMap(p=>atomsForPhase(p)); }
+// ---- 分支内「子段」：ROLL 每个分支携带自己的 DO/AFTER/COST 三栏，命中分支即取代主干同名段 ----
+const SUB_PHASES=['DO','AFTER','COST'];
+const SUB_CN={DO:'执行',AFTER:'后效',COST:'代价'};
+const SUB_COLOR={DO:'#37e0a0',AFTER:'#ff7eb0',COST:'#ff6b4a'};
+function defaultSubs(){ return SUB_PHASES.map(k=>({key:k,atoms:[]})); }
+// 旧数据（分支直接挂原子、无 subLanes）→ 按 effectPhase 归入三栏
+function groupAtomsToSubs(ats){
+  const m={DO:[],AFTER:[],COST:[]};
+  (ats||[]).forEach(a=>{ const ph=phaseOfEffect(a.effectType,a.grp); const k=EFFECT_PHASES.includes(ph)?ph:'DO'; m[k].push(a); });
+  return SUB_PHASES.map(k=>({key:k,atoms:m[k]}));
+}
+function fieldCtrl(f, val){
+  if(f.type==='select'){
+    const opts=(f.options||[]).map(o=>{ const v=(o&&typeof o==='object')?o.value:o; const t=(o&&typeof o==='object')?o.label:o; return `<option value="${v}" ${String(v)===String(val)?'selected':''}>${t}</option>`; }).join('');
+    return `<select data-k="${f.key}">${opts}</select>`;
+  }
+  if(f.type==='bool'){ return `<select data-k="${f.key}"><option value="true" ${val?'selected':''}>是</option><option value="false" ${!val?'selected':''}>否</option></select>`; }
+  if(f.type==='number'){ return `<input type="number" data-k="${f.key}" value="${val??0}" />`; }
+  if(f.type==='json'){ return `<textarea data-k="${f.key}">${val??''}</textarea>`; }
+  return `<input data-k="${f.key}" value="${val??''}" />`;
+}
+function fieldRow(f, vals){
+  const v=(vals&&vals[f.key]!==undefined)?vals[f.key]:f.default;
+  return `<label>${f.label}</label>${fieldCtrl(f, v)}`;
+}
+function readField(pop, f){
+  const el=pop.querySelector(`[data-k="${f.key}"]`); if(!el) return f.default;
+  let v=el.value;
+  if(f.type==='number') v=Number(v); else if(f.type==='bool') v=(v==='true');
+  return v;
+}
+// 编辑器原子实例 → 后端契约原子（与 useGlossaryForge.atomToContract 口径一致：伤害族 value→flat_value）
+function atomToContractCrystal(a){
+  const p=Object.assign({}, a.values||{});
+  const t=a.effectType||a.grp;
+  if((t==='direct_damage'||t==='damage'||t==='direct_damage_split') && p.value!==undefined && p.flat_value===undefined){ p.flat_value=p.value; delete p.value; }
+  return { type:t, atom_key:a.key||a.grp, label:a.label, ...p };
+}
+function realToCrystal(skill){
+  const atoms={WHEN:[],IF:[],ROLL:[],DO:[],AFTER:[],COST:[]}
+  ;(skill.tree||[]).forEach(n=>{ const ph=n.phase; if(ph in atoms) (n.atoms||[]).forEach(a=>atoms[ph].push(crystalAtom(a))) })
+  const roll={ mode: skill.roll?.mode||'none', aon: skill.roll?.aon||'' }
+  const dice=skill.roll?.dice_type||''; const m=/(\d+)d(\d+)/.exec(dice); roll.sides = m? +m[2] : (skill.roll?.sides||6)
+  const segs=[]
+  ;(skill.roll?.segments||[]).forEach((s,i)=>{
+    let pts=[]; if(s.lower!=null&&s.upper!=null){ for(let p=+s.lower;p<=+s.upper;p++) pts.push(p) } else if(Array.isArray(s.points)) pts=s.points
+    const ats=(s.effects||s.atoms||[]).map(crystalAtom)
+    // 子段：优先读 subLanes / children；旧数据无子段 → 把分支原子按相位归入 DO/AFTER/COST 三栏
+    let subs
+    if(Array.isArray(s.subLanes)&&s.subLanes.length){
+      subs=SUB_PHASES.map(k=>{ const sl=s.subLanes.find(x=>(x.key||x.phase)===k); return { key:k, atoms: sl?(sl.atoms||[]).map(crystalAtom):[] } })
+    } else if(Array.isArray(s.children)&&s.children.length){
+      subs=SUB_PHASES.map(k=>{ const sl=s.children.find(x=>(x.key||x.phase)===k); return { key:k, atoms: sl?(sl.atoms||[]).map(crystalAtom):[] } })
+    } else { subs=groupAtomsToSubs(ats) }
+    segs.push({ id:s.label||('b'+i), points:pts, color:'#a06bff', miss:!!s.miss, atoms:ats, subs })
+  })
+  roll.segments=segs
+  const meta={ rangeMax: Math.min(9,Math.max(1,(skill.min_range||1)+(skill.bonus_range||0))), hitMode:'none', aoeSpread:0, aoeInner:0, aoeCenter:null, mcDirections:{} }
+  if(skill.aoe&&(skill.aoe.spread>0||skill.aoe.radius>0||skill.aoe.center)){ meta.hitMode='aoe'; meta.aoeSpread=skill.aoe.spread||skill.aoe.radius||0; meta.aoeInner=skill.aoe.inner_radius||0; meta.aoeCenter=skill.aoe.center||null }
+  else if(skill.map_cannon&&skill.map_cannon.directions&&Object.keys(skill.map_cannon.directions).length){ meta.hitMode='map_cannon'; meta.mcDirections=JSON.parse(JSON.stringify(skill.map_cannon.directions)) }
+  return { name:skill.name||skill.key||'?', atoms, roll, meta, script:skill.script||'', description:skill.description||'' }
+}
+// ---- 晶体编辑器形状 → 真实 skill（保留原始遗留字段；树/效果/ROLL 分支按 v2 落库）----
+function crystalToReal(key, sk, orig){
+  const base = orig ? Object.assign({}, orig)
+    : { entryType:'skill', category:'melee', type:'melee', action_type:['attack'], ap_cost:1, target:{type:'SINGLE_ENEMY',filter:{unit_types:[],status:'none'}}, timing:{trigger:'manual'}, cost:{ap:1} }
+  base.key=key; base.name=sk.name||key; base.schema_version=2
+  if(sk.description) base.description=sk.description
+  if(sk.script) base.script=sk.script
+  const ORDER6=['WHEN','IF','ROLL','DO','AFTER','COST']
+  const tree=ORDER6.map(ph=>({ phase:ph, atoms:(sk.atoms[ph]||[]).map(a=>atomToContractCrystal(a)) }))
+  const segDefs=[]
+  ;(sk.roll.segments||[]).forEach(seg=>{
+    const ps=seg.points||[]; if(!ps.length) return
+    const sorted=[...ps].sort((a,b)=>a-b); let s=sorted[0],e=sorted[0]; const runs=[]
+    for(let i=1;i<sorted.length;i++){ if(sorted[i]===e+1) e=sorted[i]; else { runs.push([s,e]); s=e=sorted[i] } }
+    runs.push([s,e])
+    // 子段 → subLanes（分支内三栏）；effects 取三栏并集，保持旧引擎路径也拿到分支效果
+    const subLanes=(seg.subs||[]).map(sb=>({ key:sb.key, atoms:(sb.atoms||[]).map(a=>atomToContractCrystal(a)).filter(c=>c.type&&c.type!=='unknown') }))
+    const effSrc=(seg.subs&&seg.subs.length)? seg.subs.flatMap(sb=>(sb.atoms||[])) : (seg.atoms||[])
+    const effects=effSrc.map(a=>atomToContractCrystal(a)).filter(c=>c.type&&c.type!=='unknown')
+    runs.forEach(([lo,hi])=> segDefs.push({ label:seg.label||(lo===hi?('⚄'+lo):('⚄'+lo+'-'+hi)), lower:lo, upper:hi, miss:!!seg.miss, effects, subLanes }))
+  })
+  base.tree=tree
+  base.effects=tree.flatMap(n=>n.atoms)
+  base.roll={ mode: segDefs.length?'dice':'none', dice_type:'1d'+(sk.roll.sides||6), segments: segDefs }
+  const rm=(sk.meta&&sk.meta.rangeMax)||1; base.min_range=1; base.bonus_range=Math.max(0,rm-1)
+  const meta=sk.meta||{hitMode:'none'}
+  base.aoe = (meta.hitMode==='aoe') ? { center: meta.aoeCenter||null, spread: meta.aoeSpread||0, radius: meta.aoeSpread||0, inner_radius: meta.aoeInner||0 } : { center:null, spread:0, radius:0 }
+  base.map_cannon = (meta.hitMode==='map_cannon') ? { directions: meta.mcDirections||{} } : { directions:{} }
+  return base
+}
+function notifyLite(t){ const el=document.getElementById('dbMsg'); if(el){ el.textContent=t; el.style.opacity='1'; clearTimeout(el._t); el._t=setTimeout(()=>el.style.opacity='0',2400) } }
+function sampleSkills(){ const s={}; const mk=(n)=>({name:n,atoms:{WHEN:[],IF:[],ROLL:[],DO:[],AFTER:[],COST:[]},roll:mkRoll(6,false,[]),meta:{rangeMax:5,hitMode:'none',aoeSpread:0,aoeInner:0,aoeCenter:null,mcDirections:{}},script:'',description:''}); ['粒子炮','盾击','扫射'].forEach(n=>s[n]=mk(n)); return s }
+async function loadDB(){
+  try{
+    const { data } = await glossaryAPI.getConfig()
+    const raw = data?.glossary?.skills || {}
+    RAW = raw
+    SKILLS = {}
+    Object.entries(raw).forEach(([k,v])=>{ SKILLS[k]=realToCrystal(v) })
+    if(!Object.keys(SKILLS).length){ SKILLS=sampleSkills(); notifyLite('词条库为空，已载入本地样例') }
+    else notifyLite('已从数据库载入 '+Object.keys(SKILLS).length+' 个词条')
+  }catch(e){ SKILLS=sampleSkills(); notifyLite('词条库载入失败，使用本地样例') }
+}
+async function saveDB(){
+  try{
+    // ★ M6：保存前先跑 ROLL 取代式防呆（与后端共用 shared-kernel 的同一份规则）
+    //   仅对「本次改动过」的词条硬阻断；存量历史违规只告警，避免连带卡死整库保存。
+    const merged=Object.assign({}, RAW)
+    const changedKeys=[]
+    Object.keys(SKILLS).forEach(k=>{
+      if(CORE_KEYS.includes(k)) return
+      const real=crystalToReal(k, SKILLS[k], RAW[k])
+      merged[k]=real
+      if(JSON.stringify(real)!==JSON.stringify(RAW[k])) changedKeys.push(k)
+    })
+    const issues=[]; const legacy=[]
+    Object.keys(SKILLS).forEach(k=>{
+      if(CORE_KEYS.includes(k)) return
+      const r=lintSkillCrystal(SKILLS[k], k)
+      if(!r.ok) (changedKeys.includes(k)?issues:legacy).push(...r.errors)
+    })
+    if(legacy.length) console.warn('[skillLint] 存量词条存在 ROLL 取代式历史违规（未阻断，建议单独修复）', legacy)
+    if(issues.length){
+      const first=issues[0]
+      notifyLite('已阻止保存：ROLL 取代式校验未通过（'+issues.length+' 项）—— '+first.message)
+      console.warn('[skillLint] 阻断保存', issues)
+      return
+    }
+    const { data } = await glossaryAPI.saveConfig({ skills: merged })
+    if(data&&data.success===false) throw new Error(data.error||'保存失败')
+    RAW=merged; notifyLite('已保存到数据库（共 '+Object.keys(merged).length+' 个词条）')
+  }catch(e){ notifyLite('保存失败：'+(e&&e.message||e)) }
+}
+function applySkillState(){
+  const m=(SKILLS[curKey]&&SKILLS[curKey].meta)||{rangeMax:5,hitMode:'none',aoeSpread:0,aoeInner:0,aoeCenter:null,mcDirections:{}}
+  rangeMax.value=m.rangeMax||5; hitMode.value=m.hitMode||'none'; aoeSpread.value=m.aoeSpread||0; aoeInner.value=m.aoeInner||0; aoeCenter.value=m.aoeCenter||null
+  mcDirections.value=JSON.parse(JSON.stringify(m.mcDirections||{})); activeDir.value=Object.keys(mcDirections.value)[0]||'right'
+}
+function createSkill(){
+  let key='new_entry', n=1; while(SKILLS[key]) key='new_entry_'+(n++);
+  SKILLS[key]={ name:key, atoms:{WHEN:[],IF:[],ROLL:[],DO:[],AFTER:[],COST:[]}, roll:mkRoll(6,false,[]), meta:{rangeMax:5,hitMode:'none',aoeSpread:0,aoeInner:0,aoeCenter:null,mcDirections:{}}, script:'', description:'' };
+  RAW[key]=Object.assign({}, SKILLS[key]); curKey=key; applySkillState(); closePopover(); renderEntries(); renderBoard(); renderReadout();
+}
+function deleteSkill(){
+  if(CORE_KEYS.includes(curKey)){ notifyLite('核心技能禁止删除：'+curKey); return }
+  const rest={}; Object.keys(SKILLS).forEach(k=>{ if(k!==curKey) rest[k]=SKILLS[k] }); SKILLS=rest
+  const r2={}; Object.keys(RAW).forEach(k=>{ if(k!==curKey) r2[k]=RAW[k] }); RAW=r2
+  curKey=Object.keys(SKILLS)[0]||''; applySkillState(); closePopover(); renderEntries(); renderBoard(); renderReadout(); notifyLite('已删除（保存后生效）：'+curKey)
+}
 let curKey='particle_cannon';
 let selPhase=null;
 const board=document.getElementById('board');
@@ -253,19 +486,38 @@ function collectNodes(){
   PHASES.forEach(p=>{
     if(p.key==='ROLL'){
       const roll=sk.roll;
+      // 排版：ROLL 分支紫色六边形横排成一条主干；每个分支向上/向下（交替）伸出一条
+      // #CDF9F8 子段链，**落在分支正下方的窄带内**（对齐分支），链尾一个「＋」可再加子段。
+      // 子段的原子不铺盘面，点该子段在浮层里增改。
+      let cursor=p.q+1;
       roll.segments.forEach((s,i)=>{
-        const bq=p.q+1+i, br=p.r;
+        const bq=cursor, br=p.r;
         occ.set(K(bq,br),true);
         const bc=cellXY(bq,br);
         nodes.push({type:'bnode',phase:p,q:bq,r:br,x:bc.x,y:bc.y,seg:s,idx:i});
-        const placed={};
-        const placeCol=(prefR)=>{ for(let d=1; d<20; d++){ const q=bq, r=br+prefR*d; if(!occ.has(K(q,r))){ occ.set(K(q,r),true); placed[prefR]=cellXY(q,r); return {x:placed[prefR].x,y:placed[prefR].y}; } } return null; };
-        let n=0;
-        s.atoms.forEach(a=>{ const st=a.side==='l'?1:-1; const pos=placeCol(st); if(pos) nodes.push({type:'batom',phase:p,q:bq,r:br+st*(n+1),x:pos.x,y:pos.y,seg:s,idx:n,atom:a}); n++; });
-        ['u','l'].forEach(side=>{ const st=side==='l'?1:-1; const pos=placeCol(st); if(pos) nodes.push({type:'badd',phase:p,q:bq,r:br+st*(n+1),x:pos.x,y:pos.y,seg:s,side:side}); });
+        const subs=(Array.isArray(s.subs)&&s.subs.length)? s.subs : defaultSubs();
+        if(!s.subs||!s.subs.length) s.subs=subs;
+        const dir=(i%2===0)? -1 : 1;   // 偶数分支的子链向上(r 递减)，奇数向下(r 递增)
+        // 尖顶六角格没有「同列直落」的邻居：向下只有 SW(Δq=0,Δr=+1) 或 SE(Δq=+1,Δr=+1)，
+        // 一直走 SW 会每格右移半格，一直走 SE 会每格右移一格半。故隔一步改用 (q-1) 列，
+        // 使子链始终落在分支正下方 ±半格的窄带里（视觉上与分支对齐，不会串到隔壁分支）。
+        // 通式：第 k 个位置 q = bq - dir*floor(k/2)，r = br + k*dir（k = sj+1）。
+        const slot=(k)=>[ bq - dir*Math.floor(k/2), br + k*dir ];
+        let placed=0;
+        subs.forEach((sb,sj)=>{
+          const [q,r]=slot(sj+1);
+          if(occ.has(K(q,r))) return;
+          occ.set(K(q,r),true);
+          const hc=cellXY(q,r);
+          nodes.push({type:'bsub',phase:p,q,r,x:hc.x,y:hc.y,seg:s,idx:i,sub:sb,sj,dir});
+          placed++;
+        });
+        { const [aq,ar]=slot(placed+1);
+          if(!occ.has(K(aq,ar))){ occ.set(K(aq,ar),true); const ac=cellXY(aq,ar); nodes.push({type:'bsubadd',phase:p,q:aq,r:ar,x:ac.x,y:ac.y,seg:s,idx:i,dir}); } }
+        cursor = bq+1;   // 分支紧邻成横排主干
       });
-      const ti=roll.segments.length, tq=p.q+1+ti, tr=p.r;
-      if(!occ.has(K(tq,tr))){ const pt=cellXY(tq,tr); nodes.push({type:'bnew',phase:p,q:tq,r:tr,x:pt.x,y:pt.y}); }
+      const tr=p.r;
+      if(!occ.has(K(cursor,tr))){ const pt=cellXY(cursor,tr); nodes.push({type:'bnew',phase:p,q:cursor,r:tr,x:pt.x,y:pt.y}); }
     } else {
       const replaced = rollReplace && (p.key==='DO'||p.key==='AFTER'||p.key==='COST');
       const atoms = replaced? [] : (sk.atoms[p.key]||[]);
@@ -309,11 +561,10 @@ function renderBoard(){
     const c=cellXY(p.q,p.r);
     if(p.key==='ROLL'){
       const roll=sk.roll; let prevNode={x:c.x,y:c.y};
-      roll.segments.forEach((s,i)=>{ const b=nodes.find(n=>n.type==='bnode'&&n.seg===s); conn+=line(prevNode,b,p.color); prevNode=b;
-        const uA=nodes.filter(n=>n.type==='batom'&&n.seg===s&&n.side==='u').sort((a,b)=>a.idx-b.idx); let prev=b; uA.forEach(at=>{ conn+=line(prev,at,p.color); prev=at; });
-        const uAdd=nodes.find(n=>n.type==='badd'&&n.seg===s&&n.side==='u'); if(uAdd) conn+=line(prev,uAdd,p.color);
-        const lA=nodes.filter(n=>n.type==='batom'&&n.seg===s&&n.side==='l').sort((a,b)=>a.idx-b.idx); prev=b; lA.forEach(at=>{ conn+=line(prev,at,p.color); prev=at; });
-        const lAdd=nodes.find(n=>n.type==='badd'&&n.seg===s&&n.side==='l'); if(lAdd) conn+=line(prev,lAdd,p.color);
+      roll.segments.forEach((s,i)=>{ const b=nodes.find(n=>n.type==='bnode'&&n.seg===s); if(!b) return; conn+=line(prevNode,b,p.color); prevNode=b;
+        let pv=b;
+        nodes.filter(n=>n.type==='bsub'&&n.seg===s).sort((a,b2)=>a.sj-b2.sj).forEach(sb=>{ conn+=line(pv,sb,'#8fe7e2'); pv=sb; });
+        const addN=nodes.find(n=>n.type==='bsubadd'&&n.seg===s); if(addN) conn+=line(pv,addN,'#8fe7e2');
       });
       const tail=nodes.find(n=>n.type==='bnew'); if(tail) conn+=line(prevNode,tail,p.color);
     } else { const atoms=sk.atoms[p.key]||[]; let prev={x:c.x,y:c.y};
@@ -352,15 +603,16 @@ function renderBoard(){
         <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*1.0)}" fill="${c.phase.color}" fill-opacity="${c.seg.miss?0.45:0.85}" stroke="rgba(10,22,40,.6)" stroke-width="2"/>
         ${isFirst?`<text class="hb-hexcn" x="${c.x}" y="${c.y-12}" fill="#fff" opacity="0.9">ROLL</text>`:''}
         <text class="hb-branchlabel" x="${c.x}" y="${c.y-2}">${label}</text>
-        <text class="hb-branchsub" x="${c.x}" y="${c.y+11}">${c.seg.atoms.length} 原子</text></g>`;
-    } else if(c.type==='batom'){ const id=`batom:${c.seg.id}#${c.idx}`;
+        <text class="hb-branchsub" x="${c.x}" y="${c.y+11}">${(c.seg.subs||[]).reduce((n,sb)=>n+(sb.atoms||[]).length,0)} 原子</text></g>`;
+    } else if(c.type==='bsub'){ const id=`bsub:${c.seg.id}:${c.sj}`;
       hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
-        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.86)}" fill="${c.phase.color}" fill-opacity="0.6" stroke="${c.phase.color}" stroke-width="1.5"/>
-        <text class="hb-atomlabel" x="${c.x}" y="${c.y+3}">${short(c.atom.label,5)}</text></g>`;
-    } else if(c.type==='badd'){ const id=`badd:${c.seg.id}:${c.side}`;
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.92)}" fill="#CDF9F8" stroke="#5fd7d2" stroke-width="2"/>
+        <text class="hb-sublabel" x="${c.x}" y="${c.y-3}">${c.sub.key}</text>
+        <text class="hb-subcount" x="${c.x}" y="${c.y+8}">${(c.sub.atoms||[]).length}</text></g>`;
+    } else if(c.type==='bsubadd'){ const id=`bsubadd:${c.seg.id}`;
       hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
-        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.78)}" fill="none" stroke="${c.phase.color}" stroke-opacity="0.8" stroke-width="2" stroke-dasharray="4 3"/>
-        <text class="hb-addhex" x="${c.x}" y="${c.y+5}">＋</text></g>`;
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.82)}" fill="rgba(205,249,248,.10)" stroke="#8fe7e2" stroke-opacity="0.9" stroke-width="2" stroke-dasharray="4 3"/>
+        <text class="hb-addhex-cy" x="${c.x}" y="${c.y+5}">＋</text></g>`;
     } else if(c.type==='bnew'){ const id=`bnew:`;
       hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
         <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.96)}" fill="none" stroke="#a06bff" stroke-opacity="0.85" stroke-width="2" stroke-dasharray="4 3"/>
@@ -376,7 +628,7 @@ function renderBoard(){
 }
 function line(a,b,color){ return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${color}" stroke-opacity="0.4" stroke-width="2"/>`; }
 function onHexClick(id){
-  const [type,rest]=id.split(':');
+  const _ci=id.indexOf(':'); const type=_ci<0?id:id.slice(0,_ci); const rest=_ci<0?'':id.slice(_ci+1);
   if(type==='phase'){
     if((rest==='DO'||rest==='AFTER'||rest==='COST') && !!(getSkill().roll?.segments?.length)) return;
     selPhase=rest; renderBoard();
@@ -385,8 +637,8 @@ function onHexClick(id){
   else if(type==='add'){ openAdd(rest); }
   else if(type==='atom'){ const [pk,idx]=rest.split('#'); openAtom(pk,+idx); }
   else if(type==='bnode'){ openBranch(rest); focusRollView(); }
-  else if(type==='batom'){ const [sid,idx]=rest.split('#'); openRAtom(sid,+idx); focusRollView(); }
-  else if(type==='badd'){ const [sid,side]=rest.split('#'); openRAdd(sid,side); focusRollView(); }
+  else if(type==='bsub'){ const [sid,si]=rest.split(':'); openSub(sid,+si); focusRollView(); }
+  else if(type==='bsubadd'){ openSubNew(rest); focusRollView(); }
   else if(type==='bnew'){ addRollBranch(); focusRollView(); }
 }
 function viewBoxToScreen(vx,vy){ const sr=board.getBoundingClientRect(),wr=wrap.getBoundingClientRect(); const sx=sr.width/curVB.w,sy=sr.height/curVB.h; return {x:sr.left-wr.left+(vx-curVB.x)*sx,y:sr.top-wr.top+(vy-curVB.y)*sy}; }
@@ -402,33 +654,67 @@ function positionPop(pop,id){
   pop.style.top=Math.max(8, top+20)+'px';
   pop.style.setProperty('--arrow', Math.max(14, Math.min(top, ph-14))+'px');
 }
-function closePopover(){ anchor.innerHTML=''; selPhase=null; resetView(); renderBoard(); }
+function closePopover(){ anchor.innerHTML=''; pop.value=null; selPhase=null; resetView(); renderBoard(); }
 const docClick=(e)=>{ if(anchor.firstElementChild && !anchor.contains(e.target) && !e.target.closest('.hb-hex')) closePopover(); };
 document.addEventListener('click', docClick);
+// ---- 多级弹层（CascadePopover）数据装配：段 → 组 → 原子 → 字段 ----
+const RANGE_ATOM_KEYS = new Set(['in_range','mutual_in_range','not_in_scan','map_cannon','aoe','displace','scan_reveal_r'])
+const RANGE_FIELD_KEYS = new Set(['min_range','max_range','cast_range','spread','inner_radius','length','width','distance','radius'])
+const RANGE_HINT = '🖌 射程/范围支持画布编辑：点击该字段即可在小网格上拖拽设定 →'
+const PHASE_GROUPS = {
+  DO:   [ {key:'D',label:'伤害 D'}, {key:'F',label:'状态 F'}, {key:'H',label:'空间 H'}, {key:'I',label:'信息 I'}, {key:'J',label:'所有权 J'}, {key:'W',label:'目标 W'}, {key:'X',label:'引擎 X'} ],
+  COST: [ {key:'E',label:'资源 E'}, {key:'K',label:'元能力 K'} ]
+}
+function annotateAtoms(list){
+  return (list||[]).map(a=>({
+    key:a.key, label:a.label, grp:a.grp, effectType:a.effectType,
+    fields:(a.fields||[]).map(f=>({ ...f, rangeField: RANGE_FIELD_KEYS.has(f.key) })),
+    hint: RANGE_ATOM_KEYS.has(a.key) ? RANGE_HINT : undefined
+  }))
+}
+function groupAtoms(phase, list){
+  const m={}; (PHASE_GROUPS[phase]||[]).forEach(g=> m[g.key]=annotateAtoms(list.filter(a=>a.grp===g.key))); return m
+}
 function openAdd(phase){
-  const cat=(ATOM_CATALOG[phase]||EFFECT_CATALOG).map(e=>`<option value="${e.grp}">${e.label} · ${e.grp}</option>`).join('');
-  anchor.innerHTML=`<div class="hb-pop" style="--arrow:20px"><h4><span class="dot" style="background:${PHASE_COLOR[phase]}"></span>${phase} · 新增原子<button class="x">✕</button></h4>
-    <div class="hb-fields"><label>标签</label><input id="f_label" placeholder="效果文字"/>
-      <label>类型</label><select id="f_grp">${cat}</select></div>
-    <div class="hb-actions"><button id="f_save">添加</button></div></div>`;
-  anchor.querySelector('.x').onclick=closePopover;
-  anchor.querySelector('#f_save').onclick=()=>{ const label=anchor.querySelector('#f_label').value.trim(); const grp=anchor.querySelector('#f_grp').value; if(!label) return;
-    getSkill().atoms[phase].push({label,grp}); closePopover(); renderBoard(); renderReadout(); };
-  positionPop(anchor.firstElementChild, `add:${phase}`);
+  const list=atomsForPhase(phase);
+  if(!list.length) return;
+  pop.value={
+    mode:'add', phase, color:PHASE_COLOR[phase], anchorId:`add:${phase}`,
+    groups: PHASE_GROUPS[phase]||null,
+    atomsByGroup: PHASE_GROUPS[phase]? groupAtoms(phase,list):null,
+    atoms: annotateAtoms(list)
+  };
 }
-function openAtom(phase,idx){
+function openAtom(phase, idx){
   const a=getSkill().atoms[phase][idx];
-  const cat=(ATOM_CATALOG[phase]||EFFECT_CATALOG).map(e=>`<option value="${e.grp}" ${e.grp===a.grp?'selected':''}>${e.label} · ${e.grp}</option>`).join('');
-  anchor.innerHTML=`<div class="hb-pop" style="--arrow:20px"><h4><span class="dot" style="background:${PHASE_COLOR[phase]}"></span>${phase} · 原子<button class="x">✕</button></h4>
-    <div class="hb-fields"><label>标签</label><input id="f_label" value="${a.label}"/>
-      <label>类型</label><select id="f_grp">${cat}</select></div>
-    <div class="hb-actions"><button id="f_save">保存</button><button class="del" id="f_del">删除</button></div></div>`;
-  anchor.querySelector('.x').onclick=closePopover;
-  anchor.querySelector('#f_save').onclick=()=>{ const label=anchor.querySelector('#f_label').value.trim(); const grp=anchor.querySelector('#f_grp').value; if(!label) return;
-    a.label=label; a.grp=grp; closePopover(); renderBoard(); renderReadout(); };
-  anchor.querySelector('#f_del').onclick=()=>{ getSkill().atoms[phase].splice(idx,1); closePopover(); renderBoard(); renderReadout(); };
-  positionPop(anchor.firstElementChild, `atom:${phase}#${idx}`);
+  const list=atomsForPhase(phase);
+  const def={ key:a.key, label:a.label, grp:a.grp, effectType:a.effectType,
+    fields:(a.fields||[]).map(f=>({ ...f, rangeField: RANGE_FIELD_KEYS.has(f.key) })) };
+  pop.value={
+    mode:'edit', phase, color:PHASE_COLOR[phase], anchorId:`atom:${phase}#${idx}`, index:idx,
+    groups: PHASE_GROUPS[phase]||null,
+    atomsByGroup: PHASE_GROUPS[phase]? groupAtoms(phase,list):null,
+    atoms: annotateAtoms(list),
+    current: { atomDef: def, values: a.values||{} }
+  };
 }
+function handleCascadeSave(p){
+  const ph=p.phase, sk=getSkill();
+  if(p.mode==='add'){
+    const def=p.atomDef; const values={};
+    def.fields.forEach(f=> values[f.key]=(p.values&&p.values[f.key]!==undefined)?p.values[f.key]:f.default);
+    sk.atoms[ph].push({ key:def.key, label:def.label, effectType:def.effectType, grp:def.grp, fields:def.fields, values });
+  } else if(p.mode==='edit'){
+    const arr=sk.atoms[ph];
+    if(p.delete){ arr.splice(p.index,1); }
+    else { const def=p.atomDef; const values={};
+      def.fields.forEach(f=> values[f.key]=(p.values&&p.values[f.key]!==undefined)?p.values[f.key]:f.default);
+      Object.assign(arr[p.index], { key:def.key, label:def.label, effectType:def.effectType, grp:def.grp, fields:def.fields, values }); }
+  }
+  closePopover(); renderBoard(); renderReadout();
+}
+function handleCascadeClose(){ closePopover(); }
+cascadeBridge = { save: handleCascadeSave, close: handleCascadeClose }
 function openRollHub(){
   const r=getSkill().roll;
   anchor.innerHTML=`<div class="hb-pop purple" style="--arrow:20px"><h4><span class="dot" style="background:#a06bff"></span>ROLL · 掷骰判定<button class="x">✕</button></h4>
@@ -445,42 +731,68 @@ function openBranch(segId){
   anchor.innerHTML=`<div class="hb-pop purple" style="--arrow:20px"><h4><span class="dot" style="background:#a06bff"></span>ROLL 分支<button class="x">✕</button></h4>
     <div class="hb-fields"><label>骰点</label><input id="f_points" value="${(seg.points||[]).join(',')}" placeholder="如 6 或 4,5,6"/>
       <label>未命中</label><select id="f_miss"><option value="0" ${!seg.miss?'selected':''}>否</option><option value="1" ${seg.miss?'selected':''}>是</option></select></div>
-    <p class="hb-mini">分支下原子可分别放在上柱 / 下柱（side=u/l）。</p>
+    <p class="hb-mini">该分支的 #CDF9F8 子段斜向挂在分支旁；点某个子段可增改其原子（按相位归段）。</p>
     <div class="hb-actions"><button id="f_save">保存</button><button class="del" id="f_del">删除分支</button></div></div>`;
   anchor.querySelector('.x').onclick=closePopover;
   anchor.querySelector('#f_save').onclick=()=>{ const p=anchor.querySelector('#f_points').value.split(',').map(s=>s.trim()).filter(Boolean); seg.points=p; seg.miss=anchor.querySelector('#f_miss').value==='1'; closePopover(); renderBoard(); renderReadout(); };
   anchor.querySelector('#f_del').onclick=()=>{ const arr=getSkill().roll.segments; arr.splice(arr.indexOf(seg),1); closePopover(); renderBoard(); renderReadout(); };
   positionPop(anchor.firstElementChild, `bnode:${segId}`);
 }
-function openRAdd(segId,side){
-  const seg=getSkill().roll.segments.find(s=>s.id===segId);
-  const cat=EFFECT_CATALOG.map(e=>`<option value="${e.grp}">${e.label} · ${e.grp}</option>`).join('');
-  anchor.innerHTML=`<div class="hb-pop purple" style="--arrow:20px"><h4><span class="dot" style="background:#a06bff"></span>分支原子（${side==='l'?'下柱':'上柱'}）<button class="x">✕</button></h4>
-    <div class="hb-fields"><label>标签</label><input id="f_label" placeholder="效果文字"/>
-      <label>类型</label><select id="f_grp">${cat}</select></div>
-    <div class="hb-actions"><button id="f_save">添加</button></div></div>`;
-  anchor.querySelector('.x').onclick=closePopover;
-  anchor.querySelector('#f_save').onclick=()=>{ const label=anchor.querySelector('#f_label').value.trim(); const grp=anchor.querySelector('#f_grp').value; if(!label) return;
-    seg.atoms.push({label,grp,side}); closePopover(); renderBoard(); renderReadout(); };
-  positionPop(anchor.firstElementChild, `badd:${segId}:${side}`);
+// ---- 分支内「子段」（#CDF9F8 斜链）编辑：点六边形在浮层里增改其原子 ----
+function openSub(segId,si){
+  const seg=getSkill().roll.segments.find(s=>s.id===segId); if(!seg) return;
+  const sb=(seg.subs||[])[si]; if(!sb) return;
+  const list=atomsForPhase(sb.key);
+  const rows=(sb.atoms||[]).map((a,i)=>`<div class="hb-subrow"><span class="hb-subatom">${a.label}</span><span class="hb-subgrp">${a.grp}</span><button data-i="${i}" title="编辑参数">⚙</button><button class="del" data-del="${i}" title="删除">✕</button></div>`).join('')||'<p class="hb-mini">（该子段暂无原子）</p>';
+  anchor.innerHTML=`<div class="hb-pop cyan" style="--arrow:20px"><h4><span class="dot" style="background:#CDF9F8"></span>子段 · ${sb.key} ${SUB_CN[sb.key]||''}<button class="x">✕</button></h4>
+    <div class="hb-fields"><label>相位</label><select id="f_phase">${SUB_PHASES.map(k=>`<option value="${k}" ${k===sb.key?'selected':''}>${k} · ${SUB_CN[k]}</option>`).join('')}</select></div>
+    <div class="hb-sublist">${rows}</div>
+    <div class="hb-fields"><label>加原子</label><select id="f_add">${list.map(a=>`<option value="${a.key}">${a.label}</option>`).join('')}</select></div>
+    <p class="hb-mini">命中该分支后，子段效果取代主干同名段；原子按相位归段。</p>
+    <div class="hb-actions"><button id="f_addb">添加原子</button><button class="del" id="f_del">删除子段</button></div></div>`;
+  const pop=anchor.firstElementChild;
+  pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#f_phase').onchange=e=>{ const nk=e.target.value; if(nk!==sb.key && !(seg.subs||[]).some(x=>x!==sb&&x.key===nk)){ sb.key=nk; renderBoard(); renderReadout(); openSub(segId, si); } };
+  pop.querySelector('#f_addb').onclick=(ev)=>{ ev.stopPropagation(); const def=list.find(a=>a.key===pop.querySelector('#f_add').value); if(!def) return; const values={}; (def.fields||[]).forEach(f=>values[f.key]=f.default); sb.atoms=sb.atoms||[]; sb.atoms.push({key:def.key,label:def.label,effectType:def.effectType,grp:def.grp,fields:def.fields,values}); renderBoard(); renderReadout(); openSub(segId, si); };
+  pop.querySelector('#f_del').onclick=(ev)=>{ ev.stopPropagation(); seg.subs=(seg.subs||[]).filter(x=>x!==sb); closePopover(); renderBoard(); renderReadout(); };
+  pop.querySelectorAll('[data-del]').forEach(b=>b.onclick=(ev)=>{ ev.stopPropagation(); sb.atoms.splice(+b.dataset.del,1); renderBoard(); renderReadout(); openSub(segId, si); });
+  pop.querySelectorAll('[data-i]').forEach(b=>b.onclick=(ev)=>{ ev.stopPropagation(); openSubAtom(segId, si, +b.dataset.i); });
+  positionPop(pop, `bsub:${segId}:${si}`);
 }
-function openRAtom(segId,idx){
-  const seg=getSkill().roll.segments.find(s=>s.id===segId); const a=seg.atoms[idx];
-  const cat=EFFECT_CATALOG.map(e=>`<option value="${e.grp}" ${e.grp===a.grp?'selected':''}>${e.label} · ${e.grp}</option>`).join('');
-  anchor.innerHTML=`<div class="hb-pop purple" style="--arrow:20px"><h4><span class="dot" style="background:#a06bff"></span>分支原子<button class="x">✕</button></h4>
-    <div class="hb-fields"><label>标签</label><input id="f_label" value="${a.label}"/>
-      <label>类型</label><select id="f_grp">${cat}</select>
-      <label>位置</label><select id="f_side"><option value="u" ${a.side!=='l'?'selected':''}>上柱</option><option value="l" ${a.side==='l'?'selected':''}>下柱</option></select></div>
-    <div class="hb-actions"><button id="f_save">保存</button><button class="del" id="f_del">删除</button></div></div>`;
-  anchor.querySelector('.x').onclick=closePopover;
-  anchor.querySelector('#f_save').onclick=()=>{ const label=anchor.querySelector('#f_label').value.trim(); const grp=anchor.querySelector('#f_grp').value; if(!label) return;
-    a.label=label; a.grp=grp; a.side=anchor.querySelector('#f_side').value; closePopover(); renderBoard(); renderReadout(); };
-  anchor.querySelector('#f_del').onclick=()=>{ seg.atoms.splice(idx,1); closePopover(); renderBoard(); renderReadout(); };
-  positionPop(anchor.firstElementChild, `batom:${segId}#${idx}`);
+function openSubNew(segId){
+  const seg=getSkill().roll.segments.find(s=>s.id===segId); if(!seg) return;
+  anchor.innerHTML=`<div class="hb-pop cyan" style="--arrow:20px"><h4><span class="dot" style="background:#CDF9F8"></span>新增子段<button class="x">✕</button></h4>
+    <div class="hb-fields"><label>相位</label><select id="f_phase">${SUB_PHASES.map(k=>`<option value="${k}">${k} · ${SUB_CN[k]}</option>`).join('')}</select></div>
+    <p class="hb-mini">在该 ROLL 分支下加一个 #CDF9F8 子段（斜链）。命中分支时，子段效果取代主干同名段。</p>
+    <div class="hb-actions"><button id="f_save">添加</button></div></div>`;
+  const pop=anchor.firstElementChild;
+  pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#f_save').onclick=(ev)=>{ ev.stopPropagation(); const nk=pop.querySelector('#f_phase').value; seg.subs=seg.subs||[]; seg.subs.push({key:nk,atoms:[]}); renderBoard(); renderReadout(); openSub(segId, seg.subs.length-1); };
+  positionPop(pop, `bsubadd:${segId}`);
+}
+function openSubAtom(segId,si,idx){
+  const seg=getSkill().roll.segments.find(s=>s.id===segId); if(!seg) return;
+  const sb=(seg.subs||[])[si]; const a=sb&&sb.atoms&&sb.atoms[idx]; if(!a) return;
+  const list=atomsForPhase(sb.key);
+  const opts=list.map(d=>`<option value="${d.key}" ${d.key===a.key?'selected':''}>${d.label}</option>`).join('');
+  anchor.innerHTML=`<div class="hb-pop cyan" style="--arrow:20px"><h4><span class="dot" style="background:#CDF9F8"></span>${sb.key} · 原子参数<button class="x">✕</button></h4>
+    <div class="hb-fields"><label>原子</label><select id="f_atom">${opts}</select></div>
+    <div id="f_fields"></div>
+    <div class="hb-actions"><button id="f_save">保存</button><button id="f_back">返回</button><button class="del" id="f_del">删除</button></div></div>`;
+  const pop=anchor.firstElementChild;
+  const renderF=(key)=>{ const def=list.find(d=>d.key===key)||a; const box=pop.querySelector('#f_fields'); const flds=def.fields||[]; box.innerHTML = flds.length? '<div class="hb-fields">'+flds.map(f=>fieldRow(f,a.values)).join('')+'</div>' : '<p class="hb-mini">该原子无参数</p>'; };
+  pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#f_atom').onchange=e=>{ const def=list.find(d=>d.key===e.target.value); if(def){ const nv={}; (def.fields||[]).forEach(f=>nv[f.key]=f.default); Object.assign(a,{key:def.key,label:def.label,effectType:def.effectType,grp:def.grp,fields:def.fields,values:Object.assign({},a.values,nv)}); renderF(def.key); } };
+  renderF(a.key);
+  pop.querySelector('#f_save').onclick=(ev)=>{ ev.stopPropagation(); const key=pop.querySelector('#f_atom').value; const def=list.find(d=>d.key===key); if(!def) return; const values={}; def.fields.forEach(f=>values[f.key]=readField(pop,f)); Object.assign(a,{key:def.key,label:def.label,effectType:def.effectType,grp:def.grp,fields:def.fields,values}); renderBoard(); renderReadout(); openSub(segId, si); };
+  pop.querySelector('#f_back').onclick=(ev)=>{ ev.stopPropagation(); openSub(segId, si); };
+  pop.querySelector('#f_del').onclick=(ev)=>{ ev.stopPropagation(); sb.atoms.splice(idx,1); renderBoard(); renderReadout(); openSub(segId, si); };
+  positionPop(pop, `bsub:${segId}:${si}`);
 }
 function addRollBranch(){
   const r=getSkill().roll; const id='b'+(Date.now()%100000);
-  r.segments.push({id,points:[r.segments.length+1],color:'#a06bff',miss:false,atoms:[]});
+  r.segments.push({id,points:[r.segments.length+1],color:'#a06bff',miss:false,atoms:[],subs:defaultSubs()});
+  renderBoard();
 }
 function computeScore(){
   const sk=getSkill(); let s=0;
@@ -491,13 +803,13 @@ function computeScore(){
 function renderEntries(){
   const wrap=document.getElementById('entries');
   wrap.innerHTML=Object.entries(SKILLS).map(([k,v])=>`<button class="hb-entry ${k===curKey?'on':''}" data-k="${k}"><span class="hb-gem"></span><span class="hb-name">${v.name}</span></button>`).join('');
-  wrap.querySelectorAll('.hb-entry').forEach(b=>b.onclick=()=>{ curKey=b.dataset.k; closePopover(); renderEntries(); renderBoard(); renderReadout(); });
+  wrap.querySelectorAll('.hb-entry').forEach(b=>b.onclick=()=>{ curKey=b.dataset.k; applySkillState(); closePopover(); renderEntries(); renderBoard(); renderReadout(); });
 }
 function renderReadout(){
   const sk=getSkill(); let out='【'+sk.name+'】\n';
   const order=ORDER;
   order.forEach(k=>{ const p=PHASES.find(x=>x.key===k); out+=`\n◆ ${k} · ${p.cn}\n`;
-    if(k==='ROLL'){ (sk.roll?.segments||[]).forEach(s=>{ const pts=Array.isArray(s.points)?s.points.join('/'):s.points; const atoms=s.atoms.map(a=>`${a.label}[${a.grp}]`).join('、')||'（无）'; out+=`   · ${pts}${s.miss?'（未命中）':''}：${atoms}\n`; }); }
+    if(k==='ROLL'){ (sk.roll?.segments||[]).forEach(s=>{ const pts=Array.isArray(s.points)?s.points.join('/'):s.points; out+=`   · ⚄${pts}${s.miss?'（未命中）':''}\n`; (s.subs||[]).forEach(sb=>{ const at=(sb.atoms||[]).map(a=>`${a.label}[${a.grp}]`).join('、')||'（空）'; out+=`       - ${sb.key}：${at}\n`; }); }); }
     else { const a=sk.atoms[k]||[]; out+= a.length? a.map(x=>`   · ${x.label}[${x.grp}]`).join('\n')+'\n' : '   · （空）\n'; }
   });
   out+=`\n完整度：${computeScore()}/100`;
@@ -525,7 +837,12 @@ function renderWarn(){
   const fb=el.querySelector('#fixWarn');
   if(fb) fb.onclick=()=>{ stray.forEach(k=>{ getSkill().atoms[k]=[]; }); closePopover(); renderBoard(); renderReadout(); };
 }
-renderEntries(); renderBoard(); renderReadout();
+// ---- 初始化：从真实数据库载入（GET /api/combat-glossary/config）----
+loadDB().then(()=>{ if(!SKILLS[curKey]) curKey=Object.keys(SKILLS)[0]||''; applySkillState(); renderEntries(); renderBoard(); renderReadout(); })
+  .catch(()=>{ applySkillState(); renderEntries(); renderBoard(); renderReadout(); });
+const dbSave=document.getElementById('dbSave'); if(dbSave) dbSave.onclick=saveDB;
+const newEntry=document.getElementById('newEntry'); if(newEntry) newEntry.onclick=createSkill;
+const delEntry=document.getElementById('delEntry'); if(delEntry) delEntry.onclick=deleteSkill;
 let animating=false;
 function animateView(targetZ,targetCX,targetCY,duration=420){
   if(animating){ animating=false; }

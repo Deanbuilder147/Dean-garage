@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条锻造 · 六边形棋盘编排（原型 · popover 版）</title>
+<style>
+  :root{
+    --gold:#ffb000; --gold-2:#ffd597;
+    --bg:#0a1628; --panel:rgba(14,22,34,.72); --line:rgba(255,176,0,.20);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(1200px 620px at 78% -12%,#1d2a44 0%,#0a1628 55%),#0a1628;
+    color:#cfe6ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;}
+  .hb-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;border-radius:14px;margin:14px;
+    background:linear-gradient(180deg,rgba(255,176,0,.10),rgba(10,22,40,.6));border:1px solid rgba(255,176,0,.32);}
+  .hb-title{font-size:18px;color:#fff;letter-spacing:1px;}
+  .hb-title small{font-size:11px;color:var(--gold-2);opacity:.7;margin-left:6px;}
+  .hb-sub{font-size:11.5px;color:var(--gold-2);opacity:.85;}
+  .hb-body{display:grid;grid-template-columns:200px minmax(420px,1fr) 300px;gap:12px;align-items:start;padding:0 14px 40px;}
+  .hb-col{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:12px;}
+  .hb-col h3{font-size:12px;color:var(--gold);margin:0 0 9px;border-bottom:1px solid rgba(255,176,0,.22);padding-bottom:7px;}
+  .hb-hint{font-size:10.5px;color:#7fa8c8;line-height:1.6;margin:8px 0;text-align:center;}
+  /* 词条库 */
+  .hb-entries{display:flex;flex-direction:column;gap:5px;max-height:60vh;overflow:auto;}
+  .hb-entry{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:8px;cursor:pointer;
+    background:rgba(255,255,255,.03);border:1px solid transparent;text-align:left;}
+  .hb-entry:hover{background:rgba(255,176,0,.12);}
+  .hb-entry.on{background:rgba(255,176,0,.20);border-color:var(--gold);}
+  .hb-gem{width:11px;height:13px;flex:none;background:linear-gradient(150deg,var(--gold),#8a5e00);
+    clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);}
+  .hb-name{font-size:11.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .hb-key{font-size:9.5px;color:var(--gold-2);opacity:.65;}
+  /* 棋盘 */
+  .hb-board-wrap{display:flex;flex-direction:column;align-items:center;position:relative;}
+  .hb-board{width:100%;max-width:460px;}
+  .hb-hex{cursor:pointer;transition:filter .18s;}
+  .hb-hex:hover .hb-hexfill{filter:brightness(1.2);}
+  .hb-hex.sel .hb-hexfill{stroke:#fff;stroke-width:3;}
+  .hb-hexlabel{font-size:12px;font-weight:800;text-anchor:middle;fill:#0a1628;pointer-events:none;}
+  .hb-hexcn{font-size:9px;text-anchor:middle;fill:#0a1628;opacity:.8;pointer-events:none;}
+  .hb-hexcount{font-size:8.5px;text-anchor:middle;fill:#0a1628;opacity:.75;pointer-events:none;}
+  .hb-center-name{font-size:13px;font-weight:800;text-anchor:middle;fill:#fff;pointer-events:none;}
+  .hb-center-score{font-size:10px;text-anchor:middle;fill:var(--gold-2);pointer-events:none;}
+  /* 瓦片浮层 */
+  .hb-pop{position:absolute;z-index:80;width:236px;background:#0e1824;border:1px solid rgba(255,176,0,.55);
+    border-radius:12px;padding:10px;box-shadow:0 14px 36px rgba(0,0,0,.55);}
+  .hb-pop:after{content:'';position:absolute;width:12px;height:12px;background:#0e1824;
+    border-left:1px solid rgba(255,176,0,.55);border-bottom:1px solid rgba(255,176,0,.55);transform:rotate(45deg);}
+  .hb-pop.left:after{right:-7px;top:var(--arrow,20px);transform:rotate(-45deg);}
+  .hb-pop.right:after{left:-7px;top:var(--arrow,20px);transform:rotate(135deg);}
+  .hb-pop h4{margin:0 0 8px;font-size:13px;color:#fff;display:flex;align-items:center;gap:8px;}
+  .hb-pop .dot{width:11px;height:11px;border-radius:3px;}
+  .hb-pop .x{margin-left:auto;background:none;border:none;color:#9fb0c4;cursor:pointer;font-size:13px;}
+  .hb-add{background:rgba(255,176,0,.14);border:1px solid rgba(255,176,0,.45);color:var(--gold-2);
+    border-radius:7px;width:26px;height:26px;font-size:16px;cursor:pointer;line-height:1;flex:none;}
+  .hb-add:hover{background:rgba(255,176,0,.3);}
+  .hb-atoms{display:flex;flex-direction:column;gap:7px;margin-top:6px;max-height:42vh;overflow:auto;}
+  .hb-atom{display:flex;align-items:center;gap:8px;background:#0e1824;border:1px solid #2b3a4a;border-radius:8px;padding:6px 9px;}
+  .hb-atom .ahex{width:18px;height:20px;flex:none;background:linear-gradient(150deg,var(--gold),#8a5e00);
+    clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);}
+  .hb-atom .albl{flex:1;font-size:10.5px;color:var(--gold-2);font-weight:700;cursor:pointer;}
+  .hb-atom .agear{background:none;border:none;color:#9fb0c4;cursor:pointer;font-size:12px;}
+  .hb-atom .adel{background:none;border:none;color:#ff8a80;cursor:pointer;font-size:11px;}
+  .hb-empty{font-size:9.5px;color:#6b7a8f;font-style:italic;margin:4px 2px;}
+  .hb-params{margin-top:6px;background:rgba(255,176,0,.05);border:1px solid rgba(255,176,0,.28);border-radius:8px;padding:8px;}
+  .hb-params .pf{display:flex;align-items:center;gap:6px;font-size:10.5px;margin-top:4px;}
+  .hb-params .pf label{color:#9fb0c4;flex:1;}
+  .hb-params .pf input{background:#0f131c;border:1px solid rgba(255,176,0,.25);color:#c1e8ff;border-radius:4px;padding:2px 4px;font-size:10px;max-width:120px;}
+  .hb-addpop{margin-top:6px;background:#0c1322;border:1px solid rgba(255,176,0,.4);border-radius:10px;padding:8px;}
+  .hb-addpop input{width:100%;background:#0f131c;border:1px solid rgba(255,176,0,.3);color:#cfe6ff;border-radius:6px;padding:4px 7px;font-size:11px;margin-bottom:6px;}
+  .hb-addpop .chip{display:block;width:100%;text-align:left;font-size:10.5px;padding:4px 7px;border-radius:6px;cursor:pointer;
+    border:1px solid #2b3a4a;background:#0e1824;color:#cfe6ff;margin-top:4px;}
+  .hb-addpop .chip:hover{border-color:var(--gold);background:rgba(255,176,0,.16);}
+  .hb-readout{font-size:10.5px;color:#9fb0c4;line-height:1.7;background:#0e1824;border:1px solid #2b3a4a;border-radius:8px;padding:9px;margin-top:8px;white-space:pre-wrap;}
+  .hb-h{margin-top:14px;}
+</style>
+</head>
+<body>
+  <header class="hb-head">
+    <div>
+      <div class="hb-title">词条锻造 · 六边形棋盘编排 <small>原型 / Hex-Board · popover</small></div>
+      <div class="hb-sub">六段蜂巢：点六边形瓦片 = 旁边弹出该段原子（popover 驱动增删改）</div>
+    </div>
+    <span class="hb-sub">⚙ 保存 · ▶ 模拟 · 完整度 <b id="scoreTop" style="color:var(--gold)">0</b>/100</span>
+  </header>
+
+  <div class="hb-body">
+    <aside class="hb-col">
+      <h3>词条库</h3>
+      <div class="hb-entries" id="entries"></div>
+    </aside>
+
+    <section class="hb-col hb-board-wrap">
+      <h3>六段编排 <em style="font-style:normal;font-size:10px;color:var(--gold-2);opacity:.7">点瓦片弹出浮层</em></h3>
+      <svg class="hb-board" id="board" viewBox="0 0 360 400" xmlns="http://www.w3.org/2000/svg"></svg>
+      <p class="hb-hint">中心 = 技能名 + 完整度；外圈六片 = WHEN→IF→ROLL→DO→AFTER→COST</p>
+      <div id="popAnchor"></div>
+    </section>
+
+    <aside class="hb-col">
+      <h3>技能说明书 <em style="font-style:normal;font-size:10px;color:var(--gold-2);opacity:.7">实时拼装</em></h3>
+      <div class="hb-readout" id="readout"></div>
+    </aside>
+  </div>
+
+<script>
+const S = 58;
+const PHASES = [
+  {key:'WHEN',  cn:'触发时机', color:'#ffb000', q:0,  r:-1},
+  {key:'IF',    cn:'条件门槛', color:'#36c5f0', q:1,  r:-1},
+  {key:'ROLL',  cn:'掷骰判定', color:'#a06bff', q:1,  r:0},
+  {key:'DO',    cn:'效果执行', color:'#37e0a0', q:0,  r:1},
+  {key:'AFTER', cn:'后效',     color:'#ff7eb0', q:-1, r:1},
+  {key:'COST',  cn:'代价',     color:'#ff6b4a', q:-1, r:0},
+];
+const PHASE_CN = Object.fromEntries(PHASES.map(p=>[p.key,p.cn]));
+const PHASE_COLOR = Object.fromEntries(PHASES.map(p=>[p.key,p.color]));
+const ATOM_CATALOG = {
+  WHEN:  [{label:'战斗开始时',grp:'trig'},{label:'回合开始时',grp:'trig'},{label:'受到攻击时',grp:'trig'}],
+  IF:    [{label:'目标为敌方',grp:'cond'},{label:'自身血量>50%',grp:'cond'},{label:'冷却就绪',grp:'cond'}],
+  ROLL:  [{label:'掷骰 d6',grp:'dice'},{label:'掷骰 d10',grp:'dice'},{label:'成功率判定',grp:'dice'}],
+  DO:    [{label:'造成 X 伤害',grp:'dmg'},{label:'附加灼烧',grp:'buff'},{label:'击退 1 格',grp:'ctrl'},{label:'治疗 Y',grp:'heal'}],
+  AFTER: [{label:'回合结束结算',grp:'tick'},{label:'触发连锁',grp:'chain'}],
+  COST:  [{label:'消耗 2 能量',grp:'cost'},{label:'冷却 1 回合',grp:'cost'}],
+};
+const SKILLS = {
+  'particle_cannon': {name:'粒子炮', atoms:{
+    WHEN:[{label:'战斗开始时',grp:'trig'}], IF:[{label:'目标为敌方',grp:'cond'}],
+    ROLL:[{label:'掷骰 d6',grp:'dice'}], DO:[{label:'造成 X 伤害',grp:'dmg'},{label:'附加灼烧',grp:'buff'}],
+    AFTER:[], COST:[{label:'消耗 2 能量',grp:'cost'}] }},
+  'shield_wall': {name:'护盾墙', atoms:{
+    WHEN:[{label:'回合开始时',grp:'trig'}], IF:[], ROLL:[],
+    DO:[{label:'治疗 Y',grp:'heal'}], AFTER:[{label:'回合结束结算',grp:'tick'}], COST:[{label:'冷却 1 回合',grp:'cost'}] }},
+};
+let curKey = 'particle_cannon';
+let selPhase = null;
+const expanded = new Set();
+let addOpen = false;
+
+const BX = 180, BY = 200;
+function px(q,r){ return { x: BX + 1.5*S*q, y: BY + Math.sqrt(3)*S*(r + q/2) }; }
+function hexPoints(cx,cy,s){ let p=[]; for(let i=0;i<6;i++){ const a=Math.PI/180*60*i; p.push((cx+s*Math.cos(a)).toFixed(1)+','+(cy+s*Math.sin(a)).toFixed(1)); } return p.join(' '); }
+
+const board = document.getElementById('board');
+const wrap = document.querySelector('.hb-board-wrap');
+const anchor = document.getElementById('popAnchor');
+
+function renderBoard(){
+  const cur = SKILLS[curKey];
+  let svg = '';
+  const c = px(0,0);
+  const score = computeScore();
+  svg += `<g class="hb-hex"><polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.86)}" fill="#0e1824" stroke="rgba(255,176,0,.6)" stroke-width="2"/>
+    <text class="hb-center-name" x="${c.x}" y="${c.y-4}">${cur.name}</text>
+    <text class="hb-center-score" x="${c.x}" y="${c.y+14}">完整度 ${score}/100</text></g>`;
+  PHASES.forEach(p=>{
+    const pt = px(p.q,p.r);
+    const n = cur.atoms[p.key].length;
+    const sel = p.key===selPhase ? 'sel':'';
+    svg += `<g class="hb-hex ${sel}" data-phase="${p.key}" data-q="${p.q}" data-r="${p.r}">
+      <polygon class="hb-hexfill" points="${hexPoints(pt.x,pt.y,S*0.92)}" fill="${p.color}" fill-opacity="0.82" stroke="rgba(10,22,40,.6)" stroke-width="2"/>
+      <text class="hb-hexlabel" x="${pt.x}" y="${pt.y-6}">${p.key}</text>
+      <text class="hb-hexcn" x="${pt.x}" y="${pt.y+8}">${p.cn}</text>
+      <text class="hb-hexcount" x="${pt.x}" y="${pt.y+22}">${n} 原子</text></g>`;
+  });
+  board.innerHTML = svg;
+  board.querySelectorAll('.hb-hex[data-phase]').forEach(g=>{
+    g.addEventListener('click',()=>openPopover(g.dataset.phase, +g.dataset.q, +g.dataset.r));
+  });
+  document.getElementById('scoreTop').textContent = score;
+}
+
+function renderEntries(){
+  const el = document.getElementById('entries');
+  el.innerHTML = Object.entries(SKILLS).map(([k,s])=>
+    `<button class="hb-entry ${k===curKey?'on':''}" data-k="${k}"><span class="hb-gem"></span><span class="hb-name">${s.name}</span><span class="hb-key">${k}</span></button>`
+  ).join('');
+  el.querySelectorAll('.hb-entry').forEach(b=>b.onclick=()=>{ curKey=b.dataset.k; closePopover(); renderAll(); });
+}
+
+function openPopover(phase, q, r){
+  selPhase = phase; addOpen=false; renderBoard();
+  anchor.innerHTML = renderPopInner(phase);
+  const pop = anchor.firstElementChild;
+  // 定位
+  const svgRect = board.getBoundingClientRect();
+  const wrapRect = wrap.getBoundingClientRect();
+  const scaleX = svgRect.width/360, scaleY = svgRect.height/400;
+  const pt = px(q,r);
+  const tileX = svgRect.left - wrapRect.left + pt.x*scaleX;
+  const tileY = svgRect.top - wrapRect.top + pt.y*scaleY;
+  pop.style.visibility='hidden'; pop.style.display='block';
+  const ph = pop.offsetHeight, pw = pop.offsetWidth;
+  const placeLeft = tileX + 34 + pw > wrapRect.width;
+  let left = placeLeft ? tileX - 34 - pw : tileX + 34;
+  let top = tileY - ph/2;
+  top = Math.max(8, Math.min(top, wrapRect.height - ph - 8));
+  pop.style.left = left+'px'; pop.style.top = top+'px';
+  pop.style.visibility='visible';
+  pop.classList.add(placeLeft?'left':'right');
+  pop.style.setProperty('--arrow', Math.max(14, Math.min(tileY - top - 6, ph - 24))+'px');
+  bindPop(pop, phase);
+}
+function closePopover(){ selPhase=null; anchor.innerHTML=''; renderBoard(); }
+
+function renderPopInner(phase){
+  const cur = SKILLS[curKey];
+  const atoms = cur.atoms[phase];
+  let h = `<div class="hb-pop" data-phase="${phase}"><h4><span class="dot" style="background:${PHASE_COLOR[phase]}"></span>${phase} · ${PHASE_CN[phase]}
+    <button class="x" id="popX">✕</button><button class="hb-add" id="addBtn" title="添加原子">＋</button></h4>`;
+  if(addOpen) h += `<div class="hb-addpop"><input id="addKw" placeholder="搜索原子…"/><div id="addList"></div></div>`;
+  h += `<div class="hb-atoms">`;
+  if(!atoms.length) h += `<p class="hb-empty">空 · 点「＋」选原子</p>`;
+  atoms.forEach((a,i)=>{
+    const open = expanded.has(phase+'#'+i);
+    h += `<div class="hb-atom"><span class="ahex"></span><span class="albl" data-i="${i}">[${a.grp}] ${a.label}</span>
+      <button class="agear" data-i="${i}">${open?'▾':'⚙'}</button><button class="adel" data-i="${i}">✕</button></div>`;
+    if(open) h += `<div class="hb-params"><div class="pf"><label>param_a</label><input value="示例值"/></div>
+      <div class="pf"><label>param_b</label><input value="0"/></div></div>`;
+  });
+  h += `</div></div>`;
+  return h;
+}
+function bindPop(pop, phase){
+  pop.querySelector('#popX').onclick = closePopover;
+  pop.querySelector('#addBtn').onclick = ()=>{ addOpen=!addOpen; reopen(phase); };
+  const kw = pop.querySelector('#addKw'); if(kw) kw.oninput=e=>renderAddList(e.target.value, phase);
+  pop.querySelectorAll('.hb-atom .albl,.hb-atom .agear').forEach(b=>b.onclick=()=>{ const i=b.dataset.i; const id=phase+'#'+i; expanded.has(id)?expanded.delete(id):expanded.add(id); reopen(phase); });
+  pop.querySelectorAll('.hb-atom .adel').forEach(b=>b.onclick=()=>{ SKILLS[curKey].atoms[phase].splice(+b.dataset.i,1); expanded.clear(); reopen(phase); });
+}
+function reopen(phase){ const g = board.querySelector(`.hb-hex[data-phase="${phase}"]`); openPopover(phase, +g.dataset.q, +g.dataset.r); }
+function renderAddList(kw, phase){
+  const list = (ATOM_CATALOG[phase]||[]).filter(a=>!kw || a.label.includes(kw));
+  const box = anchor.querySelector('#addList');
+  box.innerHTML = list.length ? list.map(a=>`<button class="chip" data-l="${a.label}" data-g="${a.grp}">[${a.grp}] ${a.label}</button>`).join('') : `<p class="hb-empty">无匹配</p>`;
+  box.querySelectorAll('.chip').forEach(b=>b.onclick=()=>{ SKILLS[curKey].atoms[phase].push({label:b.dataset.l,grp:b.dataset.g}); addOpen=false; reopen(phase); });
+}
+// 点空白处关闭
+document.addEventListener('click', e=>{ if(selPhase && !anchor.contains(e.target) && !e.target.closest('.hb-hex[data-phase]')) closePopover(); });
+
+function computeScore(){
+  const a = SKILLS[curKey].atoms; const g=k=>a[k].length;
+  let s=0; if(g('WHEN'))s+=20; if(g('DO'))s+=30; if(g('COST'))s+=20; if(g('IF')||g('ROLL'))s+=10; if(g('AFTER'))s+=5; return s;
+}
+function renderReadout(){
+  const a = SKILLS[curKey].atoms;
+  const line = k => (a[k]||[]).map(x=>`[${x.grp}] ${x.label}`).join('、') || '—';
+  document.getElementById('readout').textContent =
+    `【${SKILLS[curKey].name}】\nWHEN：当 ${line('WHEN')}\nIF：若 ${line('IF')}\nROLL：骰 ${line('ROLL')}\nDO：执行 ${line('DO')}\nAFTER：后效 ${line('AFTER')}\nCOST：代价 ${line('COST')}`;
+}
+function renderAll(){ renderBoard(); renderReadout(); }
+renderEntries(); renderAll();
+</script>
+</body>
+</html>

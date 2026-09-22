@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条晶体 · ROLL 分支叉枝（样式原型）</title>
+<style>
+  :root{
+    --gold:#ffb000; --gold-2:#ffd597; --deep:#0a1628; --cyan:#5ad0ff;
+    --WHEN:#ffb000; --IF:#36c5f0; --ROLL:#a06bff; --DO:#37e0a0; --AFTER:#ff7eb0; --COST:#ff6b4a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1200px 620px at 78% -12%, #1d2a44 0%, #0a1628 55%),#0a1628;
+    color:#cfe6ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;min-height:100vh;padding:14px 18px 40px}
+  h1{font-size:17px;color:#fff;letter-spacing:1px}
+  .sub{font-size:11.5px;color:var(--gold-2);opacity:.85;margin:3px 0 10px}
+  .layout{display:grid;grid-template-columns:minmax(360px,1fr) 320px;gap:14px;align-items:start}
+  .panel{background:rgba(14,22,34,.72);border:1px solid rgba(255,176,0,.20);border-radius:13px;padding:12px}
+  .panel h3{font-size:12px;color:var(--gold);margin:0 0 9px;letter-spacing:.6px;border-bottom:1px solid rgba(255,176,0,.22);padding-bottom:7px}
+
+  /* ===== 段卡（通用） ===== */
+  .seg-card{border-radius:11px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.02);padding:9px 11px;transition:border-color .2s,box-shadow .2s}
+  .seg-head{display:flex;align-items:center;gap:8px}
+  .seg-dot{width:11px;height:11px;border-radius:3px}
+  .seg-name{font-size:13px;font-weight:800;color:#fff}
+  .seg-cn{font-size:10.5px;color:#9fb0c4}
+  .seg-cnt{margin-left:auto;font-size:10px;color:#9fb0c4;background:rgba(255,255,255,.06);padding:1px 8px;border-radius:9px}
+
+  /* ===== ROLL 分叉节点（核心样式） ===== */
+  .seg-card.fork{
+    border:1px solid var(--ROLL);
+    background:
+      linear-gradient(180deg, rgba(160,107,255,.10) 0%, rgba(160,107,255,.02) 42%, rgba(160,107,255,0) 72%),
+      rgba(255,255,255,.02);
+    box-shadow:0 0 0 1px rgba(160,107,255,.20), inset 0 -22px 24px -22px rgba(160,107,255,.55);
+  }
+  .fork-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:#d9c2ff;background:rgba(160,107,255,.18);
+    border:1px solid rgba(160,107,255,.5);border-radius:9px;padding:1px 8px;font-weight:700;cursor:default}
+  .fork-badge svg{width:11px;height:11px;display:block}
+  .aon{font-size:10px;color:#9fb0c4;display:inline-flex;align-items:center;gap:4px;margin-left:6px}
+  .aon input{accent-color:var(--ROLL)}
+
+  /* 叉枝树（从 ROLL 抽出的分叉线） */
+  .branch-tree{position:relative;margin:10px 0 4px 16px;padding-left:16px;border-left:2px solid rgba(160,107,255,.45)}
+  .prong{position:relative;margin:9px 0;border-radius:9px;padding:7px 9px;background:rgba(10,18,28,.55);border:1px solid rgba(255,255,255,.08);transition:.18s}
+  .prong::before{content:'';position:absolute;left:-16px;top:18px;width:16px;height:2px;background:rgba(160,107,255,.45)}
+  .prong .node{position:absolute;left:-22px;top:13px;width:11px;height:11px;border-radius:50%;background:var(--pc);box-shadow:0 0 8px var(--pc)}
+  .prong.sel{border-color:var(--pc);box-shadow:0 0 0 1px var(--pc), 0 0 16px -4px var(--pc)}
+  .prong.hit{border-color:var(--pc);box-shadow:0 0 0 2px var(--pc), 0 0 22px -2px var(--pc);background:rgba(255,255,255,.05)}
+  .prong.miss{opacity:.7;filter:grayscale(.4)}
+  .prong.miss .cond{text-decoration:line-through;opacity:.6}
+
+  .prong-top{display:flex;align-items:center;gap:8px}
+  .cond{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:var(--pc);
+    background:color-mix(in srgb, var(--pc) 16%, transparent);border:1px solid color-mix(in srgb, var(--pc) 55%, transparent);
+    border-radius:7px;padding:2px 8px}
+  .cond .die{font-size:14px;line-height:1}
+  .prong-tag{font-size:9.5px;color:#9fb0c4}
+  .effects{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+  .chip{font-size:10px;color:var(--pc);background:color-mix(in srgb, var(--pc) 12%, transparent);
+    border:1px solid color-mix(in srgb, var(--pc) 40%, transparent);border-radius:6px;padding:2px 7px;display:inline-flex;align-items:center;gap:4px}
+  .chip .ico{opacity:.9}
+  .chip .tg{color:#7fa8c8;font-size:9px}
+
+  /* 预览结算条 */
+  .preview{margin-top:10px;background:rgba(160,107,255,.06);border:1px dashed rgba(160,107,255,.4);border-radius:9px;padding:9px 11px;font-size:11px;line-height:1.7}
+  .preview b{color:var(--ROLL)}
+  .preview .row{display:flex;gap:8px;margin:3px 0}
+  .preview .row .k{color:var(--pc, #cfe6ff);font-weight:800;min-width:74px}
+  .preview .row.hot{background:color-mix(in srgb, var(--pc, #fff) 14%, transparent);border-radius:6px;padding:1px 6px;margin:3px -6px}
+
+  .toolbar{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+  .toolbar button{background:rgba(160,107,255,.14);border:1px solid rgba(160,107,255,.5);color:#e7dbff;border-radius:8px;
+    padding:6px 12px;font-size:12px;cursor:pointer}
+  .toolbar button:hover{background:rgba(160,107,255,.28)}
+  .toolbar .roll-out{font-size:11px;color:var(--cyan);align-self:center}
+
+  .legend{font-size:10px;color:#9fb0c4;line-height:1.8;margin-top:8px}
+  .legend code{color:var(--gold-2);background:rgba(255,176,0,.08);padding:0 4px;border-radius:3px}
+  .note{font-size:10.5px;color:#ffd28a;background:rgba(255,176,0,.07);border:1px dashed rgba(255,176,0,.3);border-radius:7px;padding:7px 9px;margin-top:9px;line-height:1.6}
+</style>
+</head>
+<body>
+  <h1>⚄ 词条晶体 · ROLL 分支叉枝样式原型<span class="sub">分叉节点 + 彩色叉枝（prong）+ 实时结算预览 · 覆盖 points（掷骰区间）与 contested（对抗比大小）两种真实分支</span></h1>
+
+  <div class="layout">
+    <div class="panel">
+      <h3>六段 · 仅 ROLL（带分支）示意</h3>
+
+      <!-- ROLL 段卡（分叉节点） -->
+      <div class="seg-card fork" id="rollCard">
+        <div class="seg-head">
+          <span class="seg-dot" style="background:var(--ROLL)"></span>
+          <span class="seg-name">ROLL</span><span class="seg-cn">掷骰判定</span>
+          <span class="fork-badge" title="此段会分叉：一次掷骰 → 多种不同结果">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M5 12 H12 M12 12 L19 5 M12 12 L19 12 M12 12 L19 19"/>
+            </svg>分叉 ×3
+          </span>
+          <span class="seg-cnt">1 原子 · d6</span>
+          <label class="aon" title="掷骰未落入任何区间则整技能 0 伤害"><input type="checkbox" id="aonChk" checked>全失效</label>
+        </div>
+
+        <!-- 叉枝树 -->
+        <div class="branch-tree" id="tree"></div>
+
+        <!-- 预览结算条 -->
+        <div class="preview" id="preview"><b>实时结算预览</b>：掷骰后展示各未来终局。</div>
+
+        <!-- 掷骰模拟 -->
+        <div class="toolbar">
+          <button id="btnRoll">⚄ 掷骰模拟（d6）</button>
+          <span class="roll-out" id="rollOut"></span>
+        </div>
+      </div>
+
+      <!-- 对比：contested 对抗分支（紧凑示意） -->
+      <div class="seg-card fork" id="contestCard" style="margin-top:12px">
+        <div class="seg-head">
+          <span class="seg-dot" style="background:var(--ROLL)"></span>
+          <span class="seg-name">ROLL</span><span class="seg-cn">对抗判定（比大小）</span>
+          <span class="fork-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12 H12 M12 12 L19 5 M12 12 L19 12 M12 12 L19 19"/></svg>分叉 ×3</span>
+          <span class="seg-cnt">caster vs target</span>
+        </div>
+        <div class="branch-tree" id="contestTree"></div>
+        <div class="toolbar">
+          <button id="btnContest">⚔ 比一次</button>
+          <span class="roll-out" id="contestOut"></span>
+        </div>
+      </div>
+
+      <div class="note">设计要点：① ROLL 段卡用紫色「上实下散」渐变 + 分叉徽标，与另外 5 段线性卡一眼区分；② 每个分支=一条彩色叉枝，条件药丸按 hue 旋转上色，效果用 6 动作词 chip（伤害/追伤/治疗/状态/机动/命中）；③ 底部结算条把"不同骰点 → 不同终局"讲清，无需复制整条 DO/AFTER/COST 泳道；④ 全失效模式把"未命中→0伤害"做成灰化删除线枝。</div>
+    </div>
+
+    <div class="panel">
+      <h3>样式说明</h3>
+      <div class="legend">
+        <p><b style="color:#fff">分叉节点信号</b>：ROLL 卡头部骰子图标 + 三叉徽标 + <code>分支 ×N</code> 徽标；无分支时回退为普通卡。</p>
+        <p style="margin-top:6px"><b style="color:#fff">彩色叉枝</b>：每段一次掷骰 → N 个结果，每枝一种色相，眼睛可追"哪条未来"。</p>
+        <p style="margin-top:6px"><b style="color:#fff">6 动作词</b>（来自 <code>branchEvaluator</code>，分支唯一效果词汇）：</p>
+        <p>💥 直伤 <code>damage</code> · ➕ 追伤 <code>damage_bonus</code> · 💚 治疗 <code>heal</code> · 🌀 状态 <code>apply_status</code> · 🏃 机动 <code>mobility_mod</code> · 🎯 命中 <code>accuracy_mod</code></p>
+        <p style="margin-top:6px"><b style="color:#fff">取代式连线</b>：若 effects 用 <code>{{roll.result}}</code> 注入下游，会在叉枝上加 <code>→ 下游引用 {{roll}}</code> 记号（本例未用）。</p>
+        <p style="margin-top:6px"><b style="color:#fff">多分支同命中</b>：points 用 <code>.some()</code>，多个区间可同时命中并叠加——视觉上命中枝可有多条同时高亮。</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+const ACT={
+  damage:        {ico:'💥', t:v=>`造成 ${v} 伤害`},
+  damage_bonus:  {ico:'➕', t:v=>`追加伤害 +${v}`},
+  heal:          {ico:'💚', t:(v,e)=>`治疗 ${v}（${e.target==='self'?'自身':'敌方'}）`},
+  apply_status:  {ico:'🌀', t:(v,e)=>`施加 ${v}（${e.target==='enemy'?'敌方':'自身'}）`},
+  mobility_mod:  {ico:'🏃', t:v=>`机动 ${v>=0?'+':''}${v}`},
+  accuracy_mod:  {ico:'🎯', t:v=>`命中 ${v>=0?'+':''}${v}`},
+};
+const DIE={1:'⚀',2:'⚁',3:'⚂',4:'⚃',5:'⚄',6:'⚅'};
+function condText(c){
+  if(c.type==='miss') return {die:'⚀', txt:'未命中·全失效'};
+  if(c.points.length===1) return {die:DIE[c.points[0]], txt:`= ${c.points[0]}`};
+  const lo=Math.min(...c.points), hi=Math.max(...c.points);
+  return {die:DIE[hi], txt:`${lo}–${hi}`};
+}
+function effText(e){const a=ACT[e.a];return a?a.t(e.v,e):`${e.a}=${e.v}`;}
+
+/* ===== 数据：points 分支 ===== */
+const SAMPLE={
+  allOrNothing:true,
+  branches:[
+    {id:'b1', color:'#ff5d73', cond:{type:'points',points:[6]},
+      effects:[{a:'damage',v:10},{a:'apply_status',v:'灼烧',target:'enemy'}]},
+    {id:'b2', color:'#ffb000', cond:{type:'points',points:[4,5]},
+      effects:[{a:'damage_bonus',v:5}]},
+    {id:'b3', color:'#37e0a0', cond:{type:'points',points:[2,3]},
+      effects:[{a:'heal',v:4,target:'self'}]},
+    {id:'b0', color:'#6b7a8f', cond:{type:'miss'}, miss:true, effects:[]},
+  ]
+};
+
+function renderTree(treeEl, branches, opts={}){
+  treeEl.innerHTML='';
+  branches.forEach(b=>{
+    const c=condText(b.cond);
+    const prong=document.createElement('div');
+    prong.className='prong'+(b.miss?' miss':'');
+    prong.style.setProperty('--pc', b.color);
+    prong.dataset.id=b.id;
+    const chips=b.effects.map(e=>`<span class="chip"><span class="ico">${ACT[e.a]?ACT[e.a].ico:''}</span>${effText(e)}</span>`).join('')
+      || '<span class="chip" style="opacity:.7">（无效果 · 0 伤害）</span>';
+    prong.innerHTML=`<span class="node"></span>
+      <div class="prong-top">
+        <span class="cond"><span class="die">${c.die}</span>${c.txt}</span>
+        <span class="prong-tag">${b.miss?'整技能失效':'本区间效果'}</span>
+      </div>
+      <div class="effects">${chips}</div>`;
+    prong.onclick=()=>{
+      treeEl.querySelectorAll('.prong').forEach(p=>p.classList.remove('sel'));
+      prong.classList.add('sel');
+      if(opts.onSelect)opts.onSelect(b);
+    };
+    treeEl.appendChild(prong);
+  });
+}
+
+function matchPoints(roll, branches){
+  return branches.filter(b=>{
+    if(b.cond.type==='miss') return false;
+    return b.cond.points.some(p=>p===roll);
+  });
+}
+
+/* ===== 渲染 points 树 ===== */
+const tree=document.getElementById('tree');
+renderTree(tree, SAMPLE.branches);
+document.getElementById('aonChk').onchange=e=>{ SAMPLE.allOrNothing=e.target.checked; renderTree(tree,SAMPLE.branches); };
+
+document.getElementById('btnRoll').onclick=()=>{
+  const roll=1+Math.floor(Math.random()*6);
+  const hits=matchPoints(roll,SAMPLE.branches);
+  tree.querySelectorAll('.prong').forEach(p=>p.classList.remove('hit'));
+  const realized=[];
+  if(hits.length){
+    hits.forEach(h=>{const el=tree.querySelector(`.prong[data-id="${h.id}"]`);if(el)el.classList.add('hit');realized.push(h);});
+  }else if(SAMPLE.allOrNothing){
+    const el=tree.querySelector('.prong.miss'); if(el)el.classList.add('hit');
+  }
+  const out=document.getElementById('rollOut');
+  out.textContent=`掷出 ${DIE[roll]} = ${roll} → 命中 ${hits.length?hits.map(h=>condText(h.cond).txt).join('、'):(SAMPLE.allOrNothing?'未命中(全失效)':'无分支')}`;
+  renderPreview(realized, roll);
+};
+
+function renderPreview(hits, roll){
+  const pv=document.getElementById('preview');
+  let h='<b>实时结算预览</b>（掷 '+(roll?DIE[roll]+'='+roll:'—')+'）：<br>';
+  SAMPLE.branches.forEach(b=>{
+    if(b.miss){
+      const hot=(!hits.length&&SAMPLE.allOrNothing)?' hot':'';
+      h+=`<div class="row${hot}" style="--pc:${b.color}"><span class="k">未命中</span><span>整技能 0 伤害${SAMPLE.allOrNothing?'（全失效模式生效）':'（无效果）'}</span></div>`;
+      return;
+    }
+    const isHit=hits.some(x=>x.id===b.id);
+    h+=`<div class="row${isHit?' hot':''}" style="--pc:${b.color}"><span class="k">${condText(b.cond).txt}</span><span>${b.effects.map(effText).join('；')||'—'}</span></div>`;
+  });
+  pv.innerHTML=h;
+}
+renderPreview([], null);
+
+/* ===== contested 对抗分支 ===== */
+const CONTEST={
+  branches:[
+    {id:'cw', color:'#ff5d73', when:'caster_win',
+      effects:[{a:'apply_status',v:'眩晕',target:'enemy'},{a:'mobility_mod',v:-2}]},
+    {id:'tw', color:'#36c5f0', when:'target_win',
+      effects:[{a:'damage',v:6,target:'self'}]},
+    {id:'tie', color:'#9fb0c4', when:'tie',
+      effects:[{a:'damage',v:2},{a:'damage_bonus',v:0}]},
+  ]
+};
+const ctree=document.getElementById('contestTree');
+function renderContest(branches){
+  ctree.innerHTML='';
+  branches.forEach(b=>{
+    const label={caster_win:'我方胜',target_win:'敌方胜',tie:'平局'}[b.when];
+    const prong=document.createElement('div');
+    prong.className='prong'; prong.style.setProperty('--pc',b.color); prong.dataset.id=b.id;
+    const chips=b.effects.map(e=>`<span class="chip"><span class="ico">${ACT[e.a]?ACT[e.a].ico:''}</span>${effText(e)}</span>`).join('');
+    prong.innerHTML=`<span class="node"></span>
+      <div class="prong-top"><span class="cond">${label}</span><span class="prong-tag">when=${b.when}</span></div>
+      <div class="effects">${chips}</div>`;
+    ctree.appendChild(prong);
+  });
+}
+renderContest(CONTEST.branches);
+document.getElementById('btnContest').onclick=()=>{
+  const c=1+Math.floor(Math.random()*6), t=1+Math.floor(Math.random()*6);
+  let when = c===t?'tie':(c>t?'caster_win':'target_win');
+  ctree.querySelectorAll('.prong').forEach(p=>p.classList.remove('hit'));
+  const el=ctree.querySelector(`.prong[data-id="${when}"]`); if(el)el.classList.add('hit');
+  document.getElementById('contestOut').textContent=`我方 ${DIE[c]}${c} vs 敌方 ${DIE[t]}${t} → ${when}`;
+};
+</script>
+</body>
+</html>

@@ -13,17 +13,20 @@
 /**
  * 触发时机 TIMING —— 统一事件总线名。
  *
- * 【Phase A 收口·2026-08-13】以前此处用「语义事件命名」(on_attacked/on_damage_dealt/
- * post_melee_damage)，与 combatIntegrator.cjs 实际点火名(pre_damage/on_damage/
- * post_damage/on_damage_taken) 及 reactionHandlers 注册 key 三套并存，导致「结算阶段
- * ↔ 原子时机」对齐永远对不齐。现以 combatIntegrator 运行时点火名为【唯一真相源】，
- * 枚举值 == 点火字符串 == reactionHandlers 注册 key。
+ * 【2026-09-17 订正 · 取代 2026-08-13「Phase A 收口」说明】
+ * 旧注释称「以 combatIntegrator 运行时点火名为唯一真相源」，该说法已被代码链路推翻：
+ *   `combatIntegrator` 在 `backend-gateway/src` **零引用** —— 网关从不调用它，其
+ *   triggerPhase（round_start/turn_start/turn_end/pre_damage/on_damage/post_damage/
+ *   on_kill/on_death/on_damage_taken/post_attack/movement_check）在实时战斗中**从未点火**。
  *
- * 运行时点火清单（combatIntegrator.cjs triggerPhase 调用）：
- *   round_start / turn_start / turn_end
- *   pre_attack / pre_damage / on_damage / post_damage
- *   on_kill / on_death / on_damage_taken / post_attack
- *   movement_check
+ * 真实运行时真相源 = 两条并行管道（详见 docs/词条卡-时间节点核对报告.md 第八节）：
+ *   ① `backend-gateway/src/routes/combat.ts` 的 `fireReaction(<trigger>)` —— 16 个点火点，
+ *      其中 8 个有 reactionHandlers.register 处理器，其余为「点火但无处理器」的空转派发；
+ *   ② `tagProcessor.processPhase(<phase>)` —— 经 tagRegistry 的标准 tag 相位，目前仅
+ *      `pre_attack`、`on_damage_taken` 在 /attack 路径真实通电；按「严防双发」策略，刻意
+ *      不点火与旧管道重叠的 `post_damage`/`on_kill`/`on_ally_attacked`（旧管道为唯一真相源）。
+ *
+ * 因此：枚举值 == **网关实际点火字符串**；**不等于** combatIntegrator 的点火名。
  * 其余（PRE_SKILL/POST_SKILL/PRE_HEAL/POST_HEAL/ON_HIT 等）为 Godot 侧预留，非后端点火。
  */
 export const TIMING = {

@@ -414,10 +414,31 @@ class SkillExecutor {
 
     executeUniversalSkill(skillType, unit, target, context = {}, inlineSkillDef = null, opts = {}) {
         let cfg = getSkillConfig(skillType);
-        // 网关传入的内联定义（含技能真实 Excel 射程）始终优先，
+        // 网关传入的内联定义（含技能真实 Excel 射程）优先，
         // 确保技能自身射程覆盖词条库默认 cast_range（避免超距打不出伤害）
-        if (inlineSkillDef) cfg = inlineSkillDef;
-        const lookupKey = (cfg === inlineSkillDef) ? cfg : skillType;
+        // ★ 2026-09-22 修复：内联定义**不得整体替换** glossary 定义。
+        //   网关为「归属技能」生成的是**通用标量 def**（category/base_damage/射程…），
+        //   并不携带 glossary 的语义字段（roll.segments / tree / __segment_model__ 等）。
+        //   整体替换会把这些语义字段丢弃 → 纯 Segment 技能（如扫射）退回通用伤害管线
+        //   （实测扫射掷 6 点仍走单体「基础8×1.1+机动差3=12」，而非「范围均摊」）。
+        //   故：glossary 含语义字段时以 glossary 为底、仅用内联覆盖标量字段；
+        //        glossary 无语义字段时维持原行为（完全使用内联定义），零行为变化。
+        let useInlineAsBase = true;
+        if (inlineSkillDef) {
+            const SEMANTIC_KEYS = ['roll', 'tree', 'schema_version', '__segment_model__', 'effects', 'dice', 'dice_branches', 'has_dice', 'engine_meta'];
+            const glossaryCfg = getSkillConfig(skillType);
+            // ★ 影响面收窄：仅对**显式纯 Segment 模型**词条（glossary 标 __segment_model__）启用合并。
+            //   其余词条一概维持原行为（完全使用内联定义），避免波及存量技能。
+            const glossaryIsSegmentModel = !!glossaryCfg && glossaryCfg.__segment_model__ === true;
+            if (glossaryIsSegmentModel) {
+                cfg = { ...glossaryCfg, ...inlineSkillDef };
+                for (const k of SEMANTIC_KEYS) cfg[k] = glossaryCfg[k];   // 语义字段一律以 glossary 为准
+                useInlineAsBase = false;
+            } else {
+                cfg = inlineSkillDef;
+            }
+        }
+        const lookupKey = (useInlineAsBase && cfg === inlineSkillDef) ? cfg : skillType;
         const uf = this._getUniversalFields(lookupKey);
         // ★ 地图炮方向选择：运行时显式方向（前端 /attack 的 aoe_dir）覆盖落库/自动量化
         if (context && context.aoe_dir != null) uf.aoe_dir = Number(context.aoe_dir);
@@ -577,7 +598,17 @@ class SkillExecutor {
         // v2 词条走 _walkPhaseTree（支持 IF 分叉 + ROLL 分叉 + 递归子段），
         // 走完即不再跑 v1 的 roll.segments，避免同一批效果双重结算。
         let treeResult = null;
-        if (Number(uf.schema_version) === 2 && Array.isArray(uf.tree) && uf.tree.length) {
+        // ★ 2026-09-22 修复：编辑器双写的 v2 `tree` 可能只是**扁平 DO 节点**（无 ROLL/IF 分叉），
+        //   而 v1 `roll.segments` 才带区间门控（扫射：1-3 精准单体 / 4-6 范围均摊）。
+        //   原逻辑「有 tree 就优先 tree」会让扁平树无条件执行全部原子 → 掷点数完全失去分流作用
+        //   （实测骰 3 与骰 6 结果完全一致）。
+        //   故：当存在可用的 roll.segments 且 tree **不含任何分叉**时，让位给带门控的 Segment 路径。
+        const _treeHasBranching = Array.isArray(uf.tree)
+            && uf.tree.some((n) => n && ((Array.isArray(n.branches) && n.branches.length) || (Array.isArray(n.children) && n.children.length)));
+        const _hasSegFallback = !!(uf.roll && Array.isArray(uf.roll.segments) && uf.roll.segments.length);
+        const _useTree = Number(uf.schema_version) === 2 && Array.isArray(uf.tree) && uf.tree.length
+            && !(_hasSegFallback && !_treeHasBranching);
+        if (_useTree) {
             treeResult = this._walkPhaseTree(uf.tree, unit, target, dice.roll, {
                 ...context,
                 useMainPipe: !!uf.__segment_model__,
@@ -710,6 +741,11 @@ class SkillExecutor {
         result.finalDamage = finalDamage;
         // 覆盖谓语原 final_damage（若谓语存在），保证上层读取一致
         if (result.final_damage !== undefined) result.final_damage = finalDamage;
+        // ★ 2026-09-22 修复：纯 Segment 词条（如扫射）谓语为 action_type:'passive'，仅作承载；
+        //   `_executePassiveSkill` 返回的对象**不含 final_damage 字段** → 上面的守卫被跳过 →
+        //   上层（网关写回 / 前端展示）读到 undefined → 段树真实伤害（segmentDamage=14）永不落地，
+        //   表现为「技能触发了但目标 HP 一点不掉」。命中 override 段且谓语未给值时显式补齐。
+        else if (hasOverride) result.final_damage = finalDamage;
         // Phase 4 端到端：pure 模式下暴露隔离克隆帧（模拟后施法者/目标增量），
         // 供靶场 / 前端展示「厨子真的炒了菜」而不污染原 units。
         if (opts && opts.pure && treeResult && treeResult.cloneFrame) {
@@ -1230,7 +1266,7 @@ class SkillExecutor {
     // ============================================================
     // ★ 步骤4（补完计划断点3）：递归段树执行器 _walkPhaseTree
     // 消费 schema_version=2 的 tree:[{phase, atoms, branches, children}]，
-    // 按 WHEN → IF → WHO → ROLL → DO → COST 顺序遍历，其中：
+    // 按 WHEN → IF → ROLL → DO → AFTER → COST 顺序遍历，其中：
     //   - IF 段：atoms 为与门（全部通过才继续）；branches 为「或分叉」——
     //            逐个求值 branch.when，命中首个即执行其 effects/children，未命中走 else（when 为空）分支。
     //   - ROLL 段：branches 按 lower/upper 闭区间匹配掷骰点数。
@@ -1482,7 +1518,7 @@ class SkillExecutor {
             return false;
         };
 
-        // 阶段2 隐患1：进入子链时克隆并压入局部 context 帧（target 可被子链 WHO 重选，但不污染父级）
+        // 阶段2 隐患1：进入子链时克隆并压入局部 context 帧（target 可在子链重选，但不污染父级）
         const _enterChild = (children, childTarget) => {
             const subTarget = childTarget || simTarget;
             // 克隆 context 帧：子链内部对 target/roll 的修改只作用域内生效，弹栈后父级恢复

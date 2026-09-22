@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条锻造 · 六段式流变场中的六边形编排（原型）</title>
+<style>
+  :root{ --gold:#ffb000; --gold-2:#ffd597; --bg:#0a1628; --panel:rgba(14,22,40,.72); --line:rgba(255,176,0,.20); }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(1200px 700px at 50% -10%,#16233c 0%,#0a1628 60%),#0a1628;
+    color:#cfe6ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;}
+  .hb-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;border-radius:14px;margin:14px;
+    background:linear-gradient(180deg,rgba(255,176,0,.10),rgba(10,22,40,.6));border:1px solid rgba(255,176,0,.32);}
+  .hb-title{font-size:18px;color:#fff;letter-spacing:1px;}
+  .hb-title small{font-size:11px;color:var(--gold-2);opacity:.7;margin-left:6px;}
+  .hb-sub{font-size:11.5px;color:var(--gold-2);opacity:.85;}
+  .hb-body{display:grid;grid-template-columns:200px minmax(420px,1fr) 300px;gap:12px;align-items:start;padding:0 14px 40px;}
+  .hb-col{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:12px;}
+  .hb-col h3{font-size:12px;color:var(--gold);margin:0 0 9px;border-bottom:1px solid rgba(255,176,0,.22);padding-bottom:7px;}
+  .hb-hint{font-size:10.5px;color:#7fa8c8;line-height:1.6;margin:8px 0;text-align:center;}
+  .hb-zoom{position:absolute;top:34px;right:10px;display:flex;gap:4px;align-items:center;background:rgba(14,22,40,.82);border:1px solid rgba(255,176,0,.28);border-radius:10px;padding:5px 7px;z-index:6;}
+  .hb-zoom button{width:24px;height:24px;border-radius:6px;border:1px solid rgba(255,176,0,.32);background:#0e1824;color:#ffd597;cursor:pointer;font-size:13px;line-height:1;}
+  .hb-zoom button:hover{border-color:var(--gold);background:rgba(255,176,0,.15);}
+  .hb-zoom #zpct{font-size:10px;color:#9fb0c4;min-width:40px;text-align:center;}
+  .hb-entries{display:flex;flex-direction:column;gap:5px;}
+  .hb-entry{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:8px;cursor:pointer;background:rgba(255,255,255,.03);border:1px solid transparent;text-align:left;}
+  .hb-entry.on{background:rgba(255,176,0,.18);border-color:var(--gold);}
+  .hb-gem{width:11px;height:13px;flex:none;background:linear-gradient(150deg,var(--gold),#8a5e00);clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);}
+  .hb-name{font-size:11.5px;flex:1;}
+  .hb-board-wrap{display:flex;flex-direction:column;align-items:center;position:relative;}
+  .hb-board{width:100%;max-width:680px;}
+  .hb-hex{cursor:pointer;transition:filter .18s;}
+  .hb-hex:hover .hb-hexfill{filter:brightness(1.18);}
+  .hb-hex.sel .hb-hexfill{stroke:#fff;stroke-width:3;}
+  .hb-hexlabel{font-size:11px;font-weight:800;text-anchor:middle;fill:#0a1628;pointer-events:none;}
+  .hb-hexcn{font-size:8px;text-anchor:middle;fill:#0a1620;opacity:.85;pointer-events:none;}
+  .hb-hexcount{font-size:7.5px;text-anchor:middle;fill:#0a1620;opacity:.75;pointer-events:none;}
+  .hb-hexrepl{font-size:7px;font-weight:700;text-anchor:middle;fill:#0a1620;opacity:.85;pointer-events:none;}
+  .hb-atomlabel{font-size:8px;font-weight:700;text-anchor:middle;fill:#0a1620;pointer-events:none;}
+  .hb-branchlabel{font-size:11px;font-weight:800;text-anchor:middle;fill:#0a1628;pointer-events:none;}
+  .hb-branchsub{font-size:7px;text-anchor:middle;fill:#0a1620;opacity:.8;pointer-events:none;}
+  .hb-center-name{font-size:13px;font-weight:800;text-anchor:middle;fill:#fff;pointer-events:none;}
+  .hb-center-score{font-size:9.5px;text-anchor:middle;fill:var(--gold-2);pointer-events:none;}
+  .hb-addhex{font-size:16px;font-weight:800;text-anchor:middle;fill:var(--gold-2);pointer-events:none;}
+  .hb-flowlabel{font-size:10px;font-weight:700;text-anchor:middle;fill:#cfe6ff;pointer-events:none;}
+  .hb-pop{position:absolute;z-index:80;width:240px;background:#0e1824;border:1px solid rgba(255,176,0,.55);border-radius:12px;padding:10px;box-shadow:0 14px 36px rgba(0,0,0,.55);}
+  .hb-pop.purple{border-color:rgba(160,107,255,.6);}
+  .hb-pop:after{content:'';position:absolute;width:12px;height:12px;background:#0e1824;border-left:1px solid rgba(255,176,0,.55);border-bottom:1px solid rgba(255,176,0,.55);transform:rotate(45deg);}
+  .hb-pop.purple:after{border-color:rgba(160,107,255,.6);}
+  .hb-pop.left:after{right:-7px;top:var(--arrow,20px);transform:rotate(-45deg);}
+  .hb-pop.right:after{left:-7px;top:var(--arrow,20px);transform:rotate(135deg);}
+  .hb-pop h4{margin:0 0 8px;font-size:13px;color:#fff;display:flex;align-items:center;gap:8px;}
+  .hb-pop .dot{width:11px;height:11px;border-radius:3px;}
+  .hb-pop .x{margin-left:auto;background:none;border:none;color:#9fb0c4;cursor:pointer;font-size:13px;}
+  .hb-row{display:flex;align-items:center;gap:6px;font-size:10.5px;margin-top:6px;}
+  .hb-row label{color:#9fb0c4;flex:1;}
+  .hb-row input[type=text],.hb-row input[type=number]{background:#0f131c;border:1px solid rgba(255,176,0,.3);color:#c1e8ff;border-radius:4px;padding:2px 4px;font-size:10px;max-width:118px;}
+  .hb-row input.purple{border-color:rgba(160,107,255,.4);}
+  .hb-row input[type=checkbox]{accent-color:#a06bff;}
+  .hb-atoms{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
+  .hb-atom{display:flex;align-items:center;gap:8px;background:#0e1824;border:1px solid #2b3a4a;border-radius:8px;padding:5px 8px;}
+  .hb-atom .ahex{width:16px;height:18px;flex:none;background:linear-gradient(150deg,var(--gold),#8a5e00);clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);}
+  .hb-atom .albl{flex:1;font-size:10px;color:var(--gold-2);font-weight:700;}
+  .hb-atom .adel{background:none;border:none;color:#ff8a80;cursor:pointer;font-size:11px;}
+  .hb-chip{display:block;width:100%;text-align:left;font-size:10.5px;padding:4px 7px;border-radius:6px;cursor:pointer;border:1px solid #2b3a4a;background:#0e1824;color:#cfe6ff;margin-top:4px;}
+  .hb-chip:hover{border-color:var(--gold);background:rgba(255,176,0,.16);}
+  .hb-chip.p:hover{border-color:#a06bff;background:rgba(160,107,255,.16);}
+  .hb-readout{font-size:10px;color:#9fb0c4;line-height:1.6;background:#0e1824;border:1px solid #2b3a4a;border-radius:8px;padding:9px;margin-top:8px;white-space:pre-wrap;}
+  .hb-h{margin-top:12px;}
+  .hb-warn{display:none;margin-top:10px;padding:9px 11px;border-radius:10px;font-size:11px;line-height:1.6;background:rgba(255,138,0,.12);border:1px solid rgba(255,138,0,.5);color:#ffce8a;}
+  .hb-warn.show{display:block;}
+  .hb-warn b{color:#fff;}
+  .hb-warn button{margin-top:8px;font-size:10.5px;padding:4px 9px;border-radius:7px;cursor:pointer;border:1px solid rgba(255,138,0,.6);background:rgba(255,138,0,.18);color:#ffd9a8;}
+  .hb-warn button:hover{background:rgba(255,138,0,.3);}
+</style>
+</head>
+<body>
+  <header class="hb-head">
+    <div>
+      <div class="hb-title">词条锻造 · 六段式流变场中的六边形编排 <small>原型 / Flow-Field</small></div>
+      <div class="hb-sub">外圈六相流场环绕 · 中心可编辑蜂巢 · ROLL 段呈分叉蜂巢</div>
+    </div>
+    <span class="hb-sub">⚙ 保存 · ▶ 模拟 · 完整度 <b id="scoreTop" style="color:var(--gold)">0</b>/100</span>
+  </header>
+
+  <div class="hb-body">
+    <aside class="hb-col">
+      <h3>词条库</h3>
+      <div class="hb-entries" id="entries"></div>
+    </aside>
+
+    <section class="hb-col hb-board-wrap">
+      <h3>六段编排 <em style="font-style:normal;font-size:10px;color:var(--gold-2);opacity:.7">流变场 · 可编辑蜂巢</em></h3>
+      <div class="hb-zoom">
+        <button id="zin" title="放大（或滚轮上滑）">＋</button>
+        <span id="zpct">100%</span>
+        <button id="zout" title="缩小（或滚轮下滑）">－</button>
+        <button id="zreset" title="重置镜头">⤢</button>
+      </div>
+      <svg class="hb-board" id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+      <p class="hb-hint">外圈=六段流向（WHEN→IF→ROLL→DO→AFTER→COST）· 中心=技能蜂巢 · 点相位高亮 / 点原子或枝尾「＋」增改 · <b>触控板两指拖拽=平移</b>、捏合=缩放、鼠标拖拽=平移</p>
+      <div id="skillWarn" class="hb-warn"></div>
+      <div id="popAnchor"></div>
+    </section>
+
+    <aside class="hb-col">
+      <h3>技能说明书 <em style="font-style:normal;font-size:10px;color:var(--gold-2);opacity:.7">实时</em></h3>
+      <div class="hb-readout" id="readout"></div>
+    </aside>
+  </div>
+
+<script>
+const S = 38;
+const ORDER = ['WHEN','IF','ROLL','DO','AFTER','COST'];
+// 布局与截图对齐（顺时针从顶部开始）：IF 上 / WHEN 左上 / COST 左 / AFTER 左下 / DO 下 / ROLL 右上
+const PHASES = [
+  {key:'IF',    cn:'条件门槛', color:'#36c5f0', q:0,  r:-1},
+  {key:'WHEN',  cn:'触发时机', color:'#ffb000', q:-1, r:0},
+  {key:'COST',  cn:'代价',     color:'#ff6b4a', q:-1, r:1},
+  {key:'AFTER', cn:'后效',     color:'#ff7eb0', q:0,  r:1},
+  {key:'DO',    cn:'效果执行', color:'#37e0a0', q:1,  r:0},
+  {key:'ROLL',  cn:'掷骰判定', color:'#a06bff', q:1,  r:-1},
+];
+const PHASE_CN = Object.fromEntries(PHASES.map(p=>[p.key,p.cn]));
+const PHASE_COLOR = Object.fromEntries(PHASES.map(p=>[p.key,p.color]));
+const EFFECT_CATALOG = [
+  {label:'造成 X 伤害',grp:'dmg'},{label:'伤害加成',grp:'dmg_bonus'},{label:'治疗 Y',grp:'heal'},
+  {label:'附加灼烧',grp:'buff'},{label:'击退 1 格',grp:'ctrl'},{label:'命中修正',grp:'acc'},{label:'机动修正',grp:'mob'},
+];
+const ATOM_CATALOG = {
+  WHEN:  [{label:'战斗开始时',grp:'trig'},{label:'回合开始时',grp:'trig'},{label:'受到攻击时',grp:'trig'}],
+  IF:    [{label:'目标为敌方',grp:'cond'},{label:'自身血量>50%',grp:'cond'},{label:'冷却就绪',grp:'cond'}],
+  DO:    [{label:'造成 X 伤害',grp:'dmg'},{label:'附加灼烧',grp:'buff'},{label:'击退 1 格',grp:'ctrl'},{label:'治疗 Y',grp:'heal'}],
+  AFTER: [{label:'回合结束结算',grp:'tick'},{label:'触发连锁',grp:'chain'}],
+  COST:  [{label:'消耗 2 能量',grp:'cost'},{label:'冷却 1 回合',grp:'cost'}],
+};
+function mkRoll(sides,aon,segs){ return {sides,aon,segments:segs}; }
+// roll 段数据结构：每个 segment 是一个分支节点；atoms 里的对象可带 side:'u'|'l'，表示该原子放在分支节点的上柱/下柱
+const SKILLS = {
+  'particle_cannon': {name:'粒子炮', atoms:{
+    WHEN:[{label:'战斗开始时',grp:'trig'}], IF:[{label:'目标为敌方',grp:'cond'}],
+    DO:[{label:'造成 X 伤害',grp:'dmg'},{label:'附加灼烧',grp:'buff'}],
+    AFTER:[], COST:[{label:'消耗 2 能量',grp:'cost'}] },
+    roll: mkRoll(6,false,[ {id:'b0',points:[6],color:'#ff6b4a',miss:false,atoms:[{label:'造成 30 伤害',grp:'dmg',side:'u'},{label:'灼烧 2 层',grp:'buff',side:'l'}]},
+      {id:'b1',points:[4,5],color:'#37e0a0',miss:false,atoms:[{label:'造成 18 伤害',grp:'dmg',side:'u'},{label:'击退 1 格',grp:'ctrl',side:'l'}]},
+      {id:'b2',points:'miss',color:'#6b7a8f',miss:true,atoms:[]},
+      {id:'b3',points:[1,2,3],color:'#36c5f0',miss:false,atoms:[{label:'命中修正',grp:'acc',side:'u'}]} ]) },
+  'shield_wall': {name:'护盾墙', atoms:{
+    WHEN:[{label:'回合开始时',grp:'trig'}], IF:[], DO:[{label:'治疗 Y',grp:'heal'}],
+    AFTER:[{label:'回合结束结算',grp:'tick'}], COST:[{label:'冷却 1 回合',grp:'cost'}] },
+    roll: mkRoll(10,true,[ {id:'b0',points:[10],color:'#ffb000',miss:false,atoms:[{label:'造成 50 伤害',grp:'dmg',side:'u'},{label:'护盾 +20',grp:'buff',side:'l'}]},
+      {id:'b1',points:[7,8,9],color:'#a06bff',miss:false,atoms:[{label:'造成 25 伤害',grp:'dmg',side:'u'},{label:'治疗 Y',grp:'heal',side:'l'}]},
+      {id:'b2',points:'miss',color:'#6b7a8f',miss:true,atoms:[]} ]) },
+  'sweep': {name:'扫射', atoms:{
+    WHEN:[{label:'主动发动',grp:'trig'}], IF:[],
+    DO:[{label:'单体 -2',grp:'dmg'},{label:'范围 -6',grp:'dmg'}],
+    AFTER:[], COST:[] },
+    roll: mkRoll(6,false,[ {id:'b0',points:[1,2,3],color:'#a06bff',miss:false,atoms:[{label:'精准单体 -2',grp:'dmg',side:'u'}]},
+      {id:'b1',points:[4,5,6],color:'#a06bff',miss:false,atoms:[{label:'范围均摊 -6',grp:'dmg',side:'u'}]} ]) },
+};
+let curKey='particle_cannon';
+let selPhase=null;
+const board=document.getElementById('board');
+const wrap=document.querySelector('.hb-board-wrap');
+const anchor=document.getElementById('popAnchor');
+let baseVB={x:0,y:0,w:360,h:400}; // 完整内容范围
+let curVB={x:0,y:0,w:360,h:400};  // 当前显示范围（含缩放/平移）
+const view={z:1, cx:0, cy:0};     // 镜头：缩放因子 + 视野中心
+
+function cellXY(q,r){ return { x:1.5*S*q, y:Math.sqrt(3)*S*(r+q/2) }; }
+function hexPoints(cx,cy,s){ let p=[]; for(let i=0;i<6;i++){ const a=Math.PI/180*60*i; p.push((cx+s*Math.cos(a)).toFixed(1)+','+(cy+s*Math.sin(a)).toFixed(1)); } return p.join(' '); }
+function short(s,n=4){ return s.length>n? s.slice(0,n)+'…':s; }
+function getSkill(){ return SKILLS[curKey]; }
+
+// 收集所有节点（绝对像素坐标）
+// 用轴向坐标 (q,r) 记录占用，子段以所属分支为圆心做近邻扩散（BFS）放置：永远落在离父段最近且空闲的格，
+// 因此子段始终紧贴所属段、绝不压到别的内容；＋ 占位同样做碰撞回避，找不到空位就不画。
+function collectNodes(){
+  const sk=getSkill(); const nodes=[];
+  const occ=new Map();                       // "q,r" -> 是否已被内容占用
+  const K=(q,r)=>q+','+r;
+  occ.set(K(0,0),true);                       // 中心
+  nodes.push({type:'center',q:0,r:0,x:0,y:0});
+
+  PHASES.forEach(p=>{
+    const c=cellXY(p.q,p.r);
+    if(p.key==='ROLL'){
+      const roll=sk.roll;
+      roll.segments.forEach((s,i)=>{
+        // 分支链从 ROLL 枢纽右侧一格开始，向正东延伸，整体落在 ROLL 扇区，避免侵入 IF/DO
+        const bq=p.q+1+i, br=p.r;   // 分支节点轴向坐标（向东延伸的链）
+        occ.set(K(bq,br),true);
+        const bc=cellXY(bq,br);
+        nodes.push({type:'bnode',phase:p,q:bq,r:br,x:bc.x,y:bc.y,seg:s,idx:i});
+        // 上/下两柱：干净的有序列，按 idx 真实顺序串联；遇占用格则跳过该格继续向外（连续、不交叉、不压内容）
+        const upper=[], lower=[];
+        s.atoms.forEach((a,k)=>{ const side=a.side||(k%2===0?'u':'l'); (side==='u'?upper:lower).push({atom:a,idx:k}); });
+        const placeCol=(list,prefR,side)=>{
+          let d=1;
+          list.forEach((o)=>{ while(occ.has(K(bq,br+prefR*d))) d++; occ.set(K(bq,br+prefR*d),true);
+            const pt=cellXY(bq,br+prefR*d); nodes.push({type:'batom',phase:p,q:bq,r:br+prefR*d,x:pt.x,y:pt.y,seg:s,idx:o.idx,atom:o.atom,side}); d++; });
+          let ad=list.length+1; while(occ.has(K(bq,br+prefR*ad))) ad++;
+          if(ad<list.length+12){ occ.set(K(bq,br+prefR*ad),true); const pt=cellXY(bq,br+prefR*ad); nodes.push({type:'badd',phase:p,q:bq,r:br+prefR*ad,x:pt.x,y:pt.y,seg:s,side}); }
+        };
+        placeCol(upper,-1,'u');   // 上柱：r 递减
+        placeCol(lower, 1,'l');   // 下柱：r 递增
+      });
+      // 链尾新增分支占位
+      const ti=roll.segments.length, tq=p.q+1+ti, tr=p.r;
+      if(!occ.has(K(tq,tr))){ const pt=cellXY(tq,tr); nodes.push({type:'bnew',phase:p,q:tq,r:tr,x:pt.x,y:pt.y}); }
+    } else {
+      // ROLL 取代式：ROLL 非空时，主干 DO/AFTER/COST 被分支内部取代（引擎跳过主干），故此处不渲染其原子与 ＋ 占位
+      const rollActive = !!(sk.roll && sk.roll.segments && sk.roll.segments.length);
+      const replaced = rollActive && (p.key==='DO'||p.key==='AFTER'||p.key==='COST');
+      const atoms= replaced ? [] : (sk.atoms[p.key]||[]);
+      occ.set(K(p.q,p.r),true);
+      nodes.push({type:'phase',phase:p,q:p.q,r:p.r,x:c.x,y:c.y, replaced});
+      atoms.forEach((a,i)=>{ let q=p.q*(i+2), r=p.r*(i+2); while(occ.has(K(q,r))){ q+=p.q; r+=p.r; } occ.set(K(q,r),true);
+        const pt=cellXY(q,r); nodes.push({type:'atom',phase:p,q,r,x:pt.x,y:pt.y,idx:i,atom:a}); });
+      let aq=p.q*(atoms.length+2), ar=p.r*(atoms.length+2); while(occ.has(K(aq,ar))){ aq+=p.q; ar+=p.r; }
+      if(!replaced && !occ.has(K(aq,ar))){ const pt=cellXY(aq,ar); nodes.push({type:'add',phase:p,q:aq,r:ar,x:pt.x,y:pt.y}); }
+    }
+  });
+  return nodes;
+}
+
+function renderBoard(){
+  const nodes=collectNodes();
+  const sk=getSkill();
+  let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  nodes.forEach(c=>{ minX=Math.min(minX,c.x);maxX=Math.max(maxX,c.x);minY=Math.min(minY,c.y);maxY=Math.max(maxY,c.y); });
+  const padX=S*1.4, padY=S*1.2;
+  // 外圈流变场半径
+  const maxDist=Math.max(Math.hypot(maxX,maxY),Math.hypot(minX,minY),Math.hypot(maxX,minY),Math.hypot(minX,maxY));
+  const ringR=maxDist+34, hexR=ringR+18, vbPad=ringR+64;
+  baseVB={x:-(vbPad),y:-(vbPad),w:vbPad*2,h:vbPad*2};
+  // 当前视野：以 view.cx/cy 为中心、按 z 缩放
+  const z=view.z;
+  curVB={ x: view.cx - baseVB.w/(2*z), y: view.cy - baseVB.h/(2*z), w: baseVB.w/z, h: baseVB.h/z };
+  board.setAttribute('viewBox',`${curVB.x} ${curVB.y} ${curVB.w} ${curVB.h}`);
+  document.getElementById('zpct').textContent=Math.round(z*100)+'%';
+
+  let defs='<defs>';
+  PHASES.forEach(p=>{ defs+=`<radialGradient id="glow_${p.key}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${p.color}" stop-opacity="0.55"/><stop offset="100%" stop-color="${p.color}" stop-opacity="0"/></radialGradient>`; });
+  defs+='<marker id="arrow" markerWidth="10" markerHeight="10" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#ffd597"/></marker>';
+  defs+='</defs>';
+
+  // 外圈六边形流变场
+  let field='';
+  // 六相光晕
+  PHASES.forEach(p=>{ const c=cellXY(p.q,p.r); const ang=Math.atan2(c.y,c.x); const gx=Math.cos(ang)*ringR*0.72, gy=Math.sin(ang)*ringR*0.72;
+    field+=`<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${(ringR*0.5).toFixed(1)}" fill="url(#glow_${p.key})"><animate attributeName="r" values="${(ringR*0.42).toFixed(1)};${(ringR*0.56).toFixed(1)};${(ringR*0.42).toFixed(1)}" dur="4s" repeatCount="indefinite"/></circle>`; });
+  // 外六边形环
+  field+=`<polygon points="${hexPoints(0,0,hexR)}" fill="none" stroke="rgba(255,176,0,.28)" stroke-width="2"/>`;
+  // 旋转流光环
+  field+=`<circle cx="0" cy="0" r="${ringR.toFixed(1)}" fill="none" stroke="rgba(255,213,151,.5)" stroke-width="2.5" stroke-dasharray="10 14"><animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="26s" repeatCount="indefinite"/></circle>`;
+  // 流向箭头 WHEN→...→COST
+  const angOf={}; PHASES.forEach(p=>{ const c=cellXY(p.q,p.r); angOf[p.key]=Math.atan2(c.y,c.x); });
+  for(let i=0;i<ORDER.length;i++){ const a0=angOf[ORDER[i]], a1=angOf[ORDER[(i+1)%ORDER.length]];
+    const x0=Math.cos(a0)*ringR, y0=Math.sin(a0)*ringR, x1=Math.cos(a1)*ringR, y1=Math.sin(a1)*ringR;
+    field+=`<path d="M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${ringR.toFixed(1)} ${ringR.toFixed(1)} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}" fill="none" stroke="rgba(255,213,151,.35)" stroke-width="1.5" marker-end="url(#arrow)"/>`;
+  }
+
+  // 连线
+  let conn='';
+  PHASES.forEach(p=>{
+    const c=cellXY(p.q,p.r);
+    if(p.key==='ROLL'){
+      const roll=sk.roll;
+      // 分支节点之间串成链
+      let prevNode={x:c.x,y:c.y};
+      roll.segments.forEach((s,i)=>{
+        const b=nodes.find(n=>n.type==='bnode'&&n.seg===s);
+        conn+=line(prevNode,b,p.color);
+        prevNode=b;
+        // 上柱（按真实 idx 顺序串联）
+        const uAtoms=nodes.filter(n=>n.type==='batom'&&n.seg===s&&n.side==='u').sort((a,b)=>a.idx-b.idx);
+        let prev=b; uAtoms.forEach(at=>{ conn+=line(prev,at,p.color); prev=at; });
+        const uAdd=nodes.find(n=>n.type==='badd'&&n.seg===s&&n.side==='u'); if(uAdd) conn+=line(prev,uAdd,p.color);
+        // 下柱（按真实 idx 顺序串联）
+        const lAtoms=nodes.filter(n=>n.type==='batom'&&n.seg===s&&n.side==='l').sort((a,b)=>a.idx-b.idx);
+        prev=b; lAtoms.forEach(at=>{ conn+=line(prev,at,p.color); prev=at; });
+        const lAdd=nodes.find(n=>n.type==='badd'&&n.seg===s&&n.side==='l'); if(lAdd) conn+=line(prev,lAdd,p.color);
+      });
+      // 连到链尾新增占位
+      const tail=nodes.find(n=>n.type==='bnew'); if(tail) conn+=line(prevNode,tail,p.color);
+    } else { const atoms=sk.atoms[p.key]||[]; let prev={x:c.x,y:c.y};
+      atoms.forEach((a,i)=>{ const pt=cellXY(p.q*(i+2),p.r*(i+2)); conn+=line(prev,{x:pt.x,y:pt.y},p.color); prev={x:pt.x,y:pt.y}; });
+      const pt=cellXY(p.q*(atoms.length+2),p.r*(atoms.length+2)); conn+=line(prev,{x:pt.x,y:pt.y},p.color);
+    }
+  });
+
+  // 六边形
+  let hex='';
+  nodes.forEach(c=>{
+    if(c.type==='center'){ const score=computeScore();
+      hex+=`<g class="hb-hex"><polygon class="hb-hexfill" points="${hexPoints(0,0,S*0.9)}" fill="#0e1824" stroke="rgba(255,176,0,.6)" stroke-width="2"/>
+        <text class="hb-center-name" x="0" y="-4">${sk.name}</text><text class="hb-center-score" x="0" y="13">完整度 ${score}/100</text></g>`;
+    } else if(c.type==='phase'){ const n = sk.atoms[c.phase.key]||[];
+      const sel=c.phase.key===selPhase?'sel':'';
+      if(c.replaced){
+        hex+=`<g class="hb-hex ${sel}" data-id="phase:${c.phase.key}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}" opacity="0.5">
+          <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.94)}" fill="${c.phase.color}" fill-opacity="0.35" stroke="rgba(10,22,40,.6)" stroke-width="2" stroke-dasharray="4 3"/>
+          <text class="hb-hexlabel" x="${c.x}" y="${c.y-5}">${c.phase.key}</text><text class="hb-hexcn" x="${c.x}" y="${c.y+8}">${c.phase.cn}</text>
+          <text class="hb-hexrepl" x="${c.x}" y="${c.y+21}">ROLL取代</text></g>`;
+      } else {
+        hex+=`<g class="hb-hex ${sel}" data-id="phase:${c.phase.key}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+          <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.94)}" fill="${c.phase.color}" fill-opacity="0.85" stroke="rgba(10,22,40,.6)" stroke-width="2"/>
+          <text class="hb-hexlabel" x="${c.x}" y="${c.y-5}">${c.phase.key}</text><text class="hb-hexcn" x="${c.x}" y="${c.y+8}">${c.phase.cn}</text>
+          <text class="hb-hexcount" x="${c.x}" y="${c.y+21}">${n.length}</text></g>`;
+      }
+    } else if(c.type==='atom'){ const id=`atom:${c.phase.key}#${c.idx}`;
+      hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}"><polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.88)}" fill="${c.phase.color}" fill-opacity="0.6" stroke="${c.phase.color}" stroke-width="1.5"/>
+        <text class="hb-atomlabel" x="${c.x}" y="${c.y+3}">${short(c.atom.label,5)}</text></g>`;
+    } else if(c.type==='add'){ const id=`add:${c.phase.key}`;
+      hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}"><polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.8)}" fill="none" stroke="${c.phase.color}" stroke-opacity="0.7" stroke-width="2" stroke-dasharray="4 3"/>
+        <text class="hb-addhex" x="${c.x}" y="${c.y+5}">＋</text></g>`;
+    } else if(c.type==='bnode'){
+      const label=c.seg.miss?'未命中':(Array.isArray(c.seg.points)?c.seg.points.join(','):c.seg.points);
+      const isFirst=c.idx===0; const id=`bnode:${c.seg.id}`;
+      hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*1.0)}" fill="${c.phase.color}" fill-opacity="${c.seg.miss?0.45:0.85}" stroke="rgba(10,22,40,.6)" stroke-width="2"/>
+        ${isFirst?`<text class="hb-hexcn" x="${c.x}" y="${c.y-12}" fill="#fff" opacity="0.9">ROLL</text>`:''}
+        <text class="hb-branchlabel" x="${c.x}" y="${c.y-2}">${label}</text>
+        <text class="hb-branchsub" x="${c.x}" y="${c.y+11}">${c.seg.atoms.length} 原子</text></g>`;
+    } else if(c.type==='batom'){ const id=`batom:${c.seg.id}#${c.idx}`;
+      hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.86)}" fill="${c.phase.color}" fill-opacity="0.6" stroke="${c.phase.color}" stroke-width="1.5"/>
+        <text class="hb-atomlabel" x="${c.x}" y="${c.y+3}">${short(c.atom.label,5)}</text></g>`;
+    } else if(c.type==='badd'){ const id=`badd:${c.seg.id}:${c.side}`;
+      hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.78)}" fill="none" stroke="${c.phase.color}" stroke-opacity="0.8" stroke-width="2" stroke-dasharray="4 3"/>
+        <text class="hb-addhex" x="${c.x}" y="${c.y+5}">＋</text></g>`;
+    } else if(c.type==='bnew'){ const id=`bnew:`;
+      hex+=`<g class="hb-hex" data-id="${id}" data-x="${c.x.toFixed(1)}" data-y="${c.y.toFixed(1)}">
+        <polygon class="hb-hexfill" points="${hexPoints(c.x,c.y,S*0.96)}" fill="none" stroke="#a06bff" stroke-opacity="0.85" stroke-width="2" stroke-dasharray="4 3"/>
+        <text class="hb-addhex" x="${c.x}" y="${c.y+5}">＋</text></g>`;
+    }
+  });
+  // 外圈相位标签
+  let labels=''; PHASES.forEach(p=>{ const c=cellXY(p.q,p.r); const ang=Math.atan2(c.y,c.x); const lx=Math.cos(ang)*(ringR+34), ly=Math.sin(ang)*(ringR+34);
+    labels+=`<text class="hb-flowlabel" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="${p.color}">${p.key}</text>`; });
+
+  board.innerHTML = defs + `<g opacity="0.95">${field}</g>` + `<g>${conn}</g>` + `<g>${hex}</g>` + `<g>${labels}</g>`;
+  board.querySelectorAll('.hb-hex').forEach(g=>g.addEventListener('click',ev=>{ ev.stopPropagation(); if(window.__panMoved){window.__panMoved=false;return;} onHexClick(g.dataset.id); }));
+  document.getElementById('scoreTop').textContent=computeScore();
+  renderWarn();
+}
+// ── 编辑器硬校验（ROLL 取代式规则）──────────────────────────────
+// ROLL 分支非空时：主干 DO/AFTER/COST 必须为空（否则引擎静默丢弃），
+// 且分支数应 ≥2（走向至少两种）。
+function validateSkill(sk){
+  const warns=[];
+  const rollActive=!!(sk.roll&&sk.roll.segments&&sk.roll.segments.length);
+  if(rollActive){
+    ['DO','AFTER','COST'].forEach(k=>{ if((sk.atoms[k]||[]).length) warns.push(k); });
+    if(sk.roll.segments.length<2) warns.push('BRANCHES');
+  }
+  return warns;
+}
+function renderWarn(){
+  const sk=getSkill(); const w=validateSkill(sk);
+  const el=document.getElementById('skillWarn');
+  if(!w.length){ el.className='hb-warn'; el.innerHTML=''; return; }
+  const stray=w.filter(x=>x!=='BRANCHES');
+  let msg='';
+  if(stray.length) msg+=`⚠ <b>ROLL 取代式冲突</b>：ROLL 已配置分支，但主干 <b>${stray.join(' / ')}</b> 仍含原子。引擎命中分支时会<b>静默丢弃</b>主干效果，应清空。`;
+  if(w.includes('BRANCHES')) msg+=`⚠ ROLL 非空时走向应<b>至少 2 种</b>（当前仅 ${sk.roll.segments.length} 个分支）。`;
+  el.innerHTML=`<div>${msg}</div>`+(stray.length?`<button id="fixWarn">一键清空主干 ${stray.join('/')}</button>`:'');
+  el.className='hb-warn show';
+  const fb=el.querySelector('#fixWarn');
+  if(fb) fb.onclick=()=>{ stray.forEach(k=>{ getSkill().atoms[k]=[]; }); closePopover(); renderBoard(); renderReadout(); };
+}
+function line(a,b,color){ return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${color}" stroke-opacity="0.4" stroke-width="2"/>`; }
+
+function onHexClick(id){
+  const [type,rest]=id.split(':');
+  if(type==='phase'){
+    // ROLL 取代式：ROLL 非空时主干 DO/AFTER/COST 已被分支取代，禁止直接编辑
+    if((rest==='DO'||rest==='AFTER'||rest==='COST') && !!(getSkill().roll?.segments?.length)) return;
+    selPhase=rest; renderBoard();
+    if(rest==='ROLL') focusRollView(); else resetView();
+  }
+  else if(type==='add'){ openAdd(rest); }
+  else if(type==='atom'){ const [pk,idx]=rest.split('#'); openAtom(pk,+idx); }
+  else if(type==='bnode'){ openBranch(rest); focusRollView(); }
+  else if(type==='batom'){ const [sid,idx]=rest.split('#'); openRAtom(sid,+idx); focusRollView(); }
+  else if(type==='badd'){ const [sid,side]=rest.split('#'); openRAdd(sid,side); focusRollView(); }
+  else if(type==='bnew'){ addRollBranch(); focusRollView(); }
+}
+function viewBoxToScreen(vx,vy){ const sr=board.getBoundingClientRect(),wr=wrap.getBoundingClientRect(); const sx=sr.width/curVB.w,sy=sr.height/curVB.h; return {x:sr.left-wr.left+(vx-curVB.x)*sx,y:sr.top-wr.top+(vy-curVB.y)*sy}; }
+function positionPop(pop,id){ const g=board.querySelector(`.hb-hex[data-id="${CSS.escape(id)}"]`); const vx=+g.dataset.x,vy=+g.dataset.y; const {x:tx,y:ty}=viewBoxToScreen(vx,vy);
+  pop.style.visibility='hidden'; pop.style.display='block'; const ph=pop.offsetHeight,pw=pop.offsetWidth;
+  const left=tx+34+pw>wrap.clientWidth?tx-34-pw:tx+34; const top=Math.max(8,Math.min(ty-ph/2,wrap.clientHeight-ph-8));
+  pop.style.left=left+'px'; pop.style.top=top+'px'; pop.style.visibility='visible'; pop.classList.add(left<tx?'left':'right');
+  pop.style.setProperty('--arrow',Math.max(14,Math.min(ty-top-6,ph-24))+'px'); }
+function closePopover(){ anchor.innerHTML=''; selPhase=null; resetView(); renderBoard(); }
+document.addEventListener('click',e=>{ if(anchor.firstElementChild && !anchor.contains(e.target) && !e.target.closest('.hb-hex')) closePopover(); });
+
+function openAdd(phase){ const cats=ATOM_CATALOG[phase]||[]; anchor.innerHTML=`<div class="hb-pop"><h4><span class="dot" style="background:${PHASE_COLOR[phase]}"></span>${phase} 添加原子 <button class="x">✕</button></h4><div class="hb-atoms" id="list"></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'add:'+phase); pop.querySelector('.x').onclick=closePopover;
+  const box=pop.querySelector('#list'); box.innerHTML=cats.map(a=>`<button class="hb-chip" data-l="${a.label}" data-g="${a.grp}">[${a.grp}] ${a.label}</button>`).join('');
+  box.querySelectorAll('.hb-chip').forEach(b=>b.onclick=()=>{ getSkill().atoms[phase].push({label:b.dataset.l,grp:b.dataset.g}); closePopover(); renderReadout(); }); }
+function openAtom(phase,idx){ const a=getSkill().atoms[phase][idx]; anchor.innerHTML=`<div class="hb-pop"><h4><span class="dot" style="background:${PHASE_COLOR[phase]}"></span>[${a.grp}] ${a.label} <button class="x">✕</button></h4>
+  <div class="hb-row"><label>param_a</label><input type="text" value="示例值"/></div><div class="hb-row"><label>param_b</label><input type="number" value="0"/></div>
+  <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip" id="del" style="border-color:#ff8a80;color:#ffb0c8">✕ 删除原子</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'atom:'+phase+'#'+idx); pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#del').onclick=()=>{ getSkill().atoms[phase].splice(idx,1); closePopover(); renderReadout(); }; }
+function openRollHub(){ const roll=getSkill().roll; anchor.innerHTML=`<div class="hb-pop purple"><h4><span class="dot" style="background:#a06bff"></span>ROLL 掷骰设置 <button class="x">✕</button></h4>
+  <div class="hb-row"><label>骰面数</label><input class="purple" type="number" id="sides" value="${roll.sides}" min="2" max="20"/></div>
+  <div class="hb-row"><label>全失效</label><input type="checkbox" id="aon" ${roll.aon?'checked':''}/></div>
+  <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip p" id="addb">＋ 新增分支</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'rollhub:ROLL'); pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#sides').onchange=e=>{ roll.sides=+e.target.value; renderBoard(); renderReadout(); };
+  pop.querySelector('#aon').onchange=e=>{ roll.aon=e.target.checked; renderBoard(); };
+  pop.querySelector('#addb').onclick=()=>{ roll.segments.push({id:'b'+Date.now(),points:[1],color:'#36c5f0',miss:false,atoms:[]}); renderBoard(); }; }
+function openBranch(segId){ const roll=getSkill().roll; const seg=roll.segments.find(s=>s.id===segId); const pts=seg.miss?'':(Array.isArray(seg.points)?seg.points.join(','):'');
+  const isFirst=roll.segments[0]?.id===segId;
+  anchor.innerHTML=`<div class="hb-pop purple"><h4><span class="dot" style="background:${seg.color}"></span>分支 ${seg.miss?'未命中':pts} <button class="x">✕</button></h4>
+  ${isFirst?`<div class="hb-row"><label>骰面数</label><input class="purple" type="number" id="sides" value="${roll.sides}" min="2" max="20"/></div><div class="hb-row"><label>全失效</label><input type="checkbox" id="aon" ${roll.aon?'checked':''}/></div>`:''}
+  <div class="hb-row"><label>命中骰面</label><input class="purple" type="text" id="pts" value="${pts}" ${seg.miss?'disabled':''}/></div>
+  <div class="hb-row"><label>未命中补集</label><input type="checkbox" id="miss" ${seg.miss?'checked':''}/></div>
+  <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip p" id="del">✕ 删除分支</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'bnode:'+segId); pop.querySelector('.x').onclick=closePopover;
+  if(isFirst){
+    pop.querySelector('#sides').onchange=e=>{ roll.sides=+e.target.value; renderBoard(); renderReadout(); };
+    pop.querySelector('#aon').onchange=e=>{ roll.aon=e.target.checked; renderBoard(); };
+  }
+  pop.querySelector('#pts').onchange=e=>{ seg.points=e.target.value.split(',').map(x=>+x.trim()).filter(n=>!isNaN(n)); renderBoard(); renderReadout(); };
+  pop.querySelector('#miss').onchange=e=>{ seg.miss=e.target.checked; if(seg.miss)seg.points='miss'; else if(!Array.isArray(seg.points))seg.points=[1]; renderBoard(); renderReadout(); };
+  pop.querySelector('#del').onclick=()=>{ roll.segments=roll.segments.filter(s=>s.id!==segId); renderBoard(); renderReadout(); }; }
+function openRAdd(segId,side){ const roll=getSkill().roll; const seg=roll.segments.find(s=>s.id===segId); const sideText=side==='u'?'上柱':'下柱';
+  anchor.innerHTML=`<div class="hb-pop purple"><h4><span class="dot" style="background:${seg.color}"></span>分支${sideText}加原子 <button class="x">✕</button></h4><div class="hb-atoms" id="list"></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'badd:'+segId+':'+side); pop.querySelector('.x').onclick=closePopover;
+  const box=pop.querySelector('#list'); box.innerHTML=EFFECT_CATALOG.map(a=>`<button class="hb-chip p" data-l="${a.label}" data-g="${a.grp}">[${a.grp}] ${a.label}</button>`).join('');
+  box.querySelectorAll('.hb-chip').forEach(b=>b.onclick=()=>{ seg.atoms.push({label:b.dataset.l,grp:b.dataset.g,side}); closePopover(); renderBoard(); renderReadout(); }); }
+function openRAtom(segId,idx){ const roll=getSkill().roll; const seg=roll.segments.find(s=>s.id===segId); const a=seg.atoms[idx]; anchor.innerHTML=`<div class="hb-pop purple"><h4><span class="dot" style="background:${seg.color}"></span>[${a.grp}] ${a.label} <button class="x">✕</button></h4>
+  <div class="hb-row"><label>param_a</label><input class="purple" type="text" value="示例值"/></div><div class="hb-row"><label>param_b</label><input class="purple" type="number" value="0"/></div>
+  <div class="hb-atoms" style="margin-top:8px"><button class="hb-chip p" id="del" style="border-color:#ff8a80;color:#ffb0c8">✕ 删除原子</button></div></div>`;
+  const pop=anchor.firstElementChild; positionPop(pop,'batom:'+segId+'#'+idx); pop.querySelector('.x').onclick=closePopover;
+  pop.querySelector('#del').onclick=()=>{ seg.atoms.splice(idx,1); closePopover(); renderBoard(); renderReadout(); }; }
+function addRollBranch(){ const roll=getSkill().roll;
+  roll.segments.push({id:'b'+Date.now(),points:[roll.sides],color:'#a06bff',miss:false,atoms:[]});
+  renderBoard(); renderReadout(); }
+
+function computeScore(){ const a=getSkill().atoms; const g=k=>a[k]?a[k].length:0; let s=0; if(g('WHEN'))s+=20; if(g('DO'))s+=30; if(g('COST'))s+=20; if(g('IF')||getSkill().roll.segments.length)s+=10; if(g('AFTER'))s+=5; return s; }
+function renderEntries(){ const el=document.getElementById('entries'); el.innerHTML=Object.entries(SKILLS).map(([k,s])=>`<button class="hb-entry ${k===curKey?'on':''}" data-k="${k}"><span class="hb-gem"></span><span class="hb-name">${s.name}</span></button>`).join('');
+  el.querySelectorAll('.hb-entry').forEach(b=>b.onclick=()=>{ curKey=b.dataset.k; view.z=1; view.cx=0; view.cy=0; closePopover(); renderBoard(); renderReadout(); }); }
+function renderReadout(){ const sk=getSkill(); const a=sk.atoms; const line=k=>(a[k]||[]).map(x=>'['+x.grp+'] '+x.label).join('、')||'—';
+  let txt=`【${sk.name}】\nWHEN：当 ${line('WHEN')}\nIF：若 ${line('IF')}\nROLL：骰 d${sk.roll.sides}${sk.roll.aon?' · 全失效':''}\n`;
+  sk.roll.segments.forEach((s,i)=>{ const tag=s.miss?'未命中(补集)':(Array.isArray(s.points)?s.points.join(','):s.points); txt+=`  分支${i+1}[${tag}]：${s.atoms.map(x=>'['+x.grp+'] '+x.label).join('、')||'—'}\n`; });
+  txt+=`DO：执行 ${line('DO')}\nAFTER：后效 ${line('AFTER')}\nCOST：代价 ${line('COST')}`;
+  document.getElementById('readout').textContent=txt; }
+
+renderEntries(); renderBoard(); renderReadout();
+
+// ── 镜头缩放 / 平移 ──────────────────────────────────────────
+let animating=false;
+function animateView(targetZ,targetCX,targetCY,duration=420){
+  if(animating){ animating=false; }
+  const startZ=view.z,startCX=view.cx,startCY=view.cy;
+  const t0=performance.now();
+  animating=true;
+  function step(t){
+    if(!animating) return;
+    const p=Math.min(1,(t-t0)/duration);
+    const e=p*(2-p); // easeOutQuad
+    view.z=startZ+(targetZ-startZ)*e;
+    view.cx=startCX+(targetCX-startCX)*e;
+    view.cy=startCY+(targetCY-startCY)*e;
+    renderBoard();
+    if(p<1) requestAnimationFrame(step); else animating=false;
+  }
+  requestAnimationFrame(step);
+}
+// ROLL 编辑模式：放大并把词条核心格（0,0）放到画面左下角
+function focusRollView(){
+  const z=2.44; // 约 244%
+  const padX=0.20, padY=0.20; // 核心格在视口左侧 20%、底部上方 20%
+  const vw=baseVB.w/z, vh=baseVB.h/z;
+  // 核心格 (0,0) 在视口中的目标比例位置：x=padX, y=1-padY
+  const vx=-padX*vw;
+  const vy=-(1-padY)*vh;
+  animateView(z, vx+vw/2, vy+vh/2);
+}
+function resetView(){ animateView(1,0,0); }
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+function applyZoom(factor, clientX, clientY){
+  const rect=board.getBoundingClientRect();
+  const vx=curVB.x+(clientX-rect.left)/rect.width*curVB.w;
+  const vy=curVB.y+(clientY-rect.top)/rect.height*curVB.h;
+  const nz=clamp(view.z*factor,0.6,8);
+  if(nz===view.z) return;
+  const fracX=(vx-curVB.x)/curVB.w, fracY=(vy-curVB.y)/curVB.h;
+  view.z=nz; view.cx=vx-fracX*(baseVB.w/nz); view.cy=vy-fracY*(baseVB.h/nz);
+  renderBoard();
+}
+document.getElementById('zin').onclick=()=>{ const r=board.getBoundingClientRect(); applyZoom(1.25,r.left+r.width/2,r.top+r.height/2); };
+document.getElementById('zout').onclick=()=>{ const r=board.getBoundingClientRect(); applyZoom(1/1.25,r.left+r.width/2,r.top+r.height/2); };
+document.getElementById('zreset').onclick=()=>{ resetView(); };
+// 触控板 / 滚轮：参考战场 HexGridCanvasEngine 的相机逻辑
+//   · ctrlKey（Mac 触控板捏合 / 鼠标 Ctrl+滚轮）→ 以光标为锚点缩放（doZoomAt）
+//   · 其余 wheel（触控板两指拖拽）→ 平移镜头（doPan，对应战场拖拽移动）
+board.addEventListener('wheel',e=>{ e.preventDefault(); animating=false;
+  const rect=board.getBoundingClientRect();
+  if(e.ctrlKey){
+    applyZoom(e.deltaY<0?1.15:1/1.15, e.clientX, e.clientY);
+  } else {
+    view.cx -= e.deltaX/rect.width*curVB.w;
+    view.cy -= e.deltaY/rect.height*curVB.h;
+    renderBoard();
+  }
+},{passive:false});
+let dragging=false;
+board.addEventListener('mousedown',e=>{ dragging=true; animating=false; window.__panMoved=false; board._lp={x:e.clientX,y:e.clientY}; });
+window.addEventListener('mousemove',e=>{ if(!dragging) return; const dx=e.clientX-board._lp.x, dy=e.clientY-board._lp.y; board._lp={x:e.clientX,y:e.clientY};
+  if(Math.abs(dx)+Math.abs(dy)>4) window.__panMoved=true; const rect=board.getBoundingClientRect(); view.cx-=dx/rect.width*curVB.w; view.cy-=dy/rect.height*curVB.h; renderBoard(); });
+window.addEventListener('mouseup',()=>{ dragging=false; board._lp=null; });
+</script>
+</body>
+</html>

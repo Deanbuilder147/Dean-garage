@@ -271,10 +271,12 @@ async function doAttack(target) {
       skill_key: sk.key ?? null,
       skill_name: sk.name ?? null,
     }
-    await combatAPI.attack(battleId, payload)
+    const res = await combatAPI.attack(battleId, payload)
     actionMode.value = ''
     selectedSkill.value = null
-    showToast('攻击完成')
+    // ★ 时机通电显示：后端 reaction_log（[pre_attack] 决斗/专注射射留痕、[on_damage_taken] 抗性减伤等）
+    const rlogs = Array.isArray(res?.data?.reaction_log) ? res.data.reaction_log : []
+    showToast(rlogs.length ? rlogs.join('；') : '攻击完成')
     await refresh()
   } catch (e) {
     showToast('攻击失败：' + (e?.response?.data?.error || e.message))

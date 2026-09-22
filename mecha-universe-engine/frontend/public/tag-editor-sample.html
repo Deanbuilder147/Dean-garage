@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条编辑器 · tags / checks 可视化编辑（原型 Sample）</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --txt:#e6e9ef; --dim:#8b94a7; --acc:#4da3ff; --ok:#3ecf8e; --warn:#f5a623; --err:#ff5c5c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  header{padding:12px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;background:var(--panel)}
+  header h1{font-size:15px;margin:0;font-weight:600}
+  header .sub{color:var(--dim);font-size:12px}
+  .tabs{display:flex;gap:6px;margin-left:auto}
+  .tab{padding:6px 14px;border-radius:6px;cursor:pointer;color:var(--dim);border:1px solid transparent}
+  .tab.on{background:var(--panel2);color:var(--txt);border-color:var(--line)}
+  .wrap{display:grid;grid-template-columns:240px 1fr 360px;gap:12px;padding:12px;height:calc(100vh - 53px)}
+  .col{background:var(--panel);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
+  .col h3{margin:0;padding:10px 12px;font-size:12px;color:var(--dim);border-bottom:1px solid var(--line);display:flex;align-items:center}
+  .col h3 button{margin-left:auto}
+  .body{overflow:auto;padding:10px 12px;flex:1}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:4px 10px;cursor:pointer;font-size:12px}
+  button:hover{border-color:var(--acc)}
+  button.pri{background:var(--acc);border-color:var(--acc);color:#08101c;font-weight:600}
+  input,select{background:#12151c;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:4px 7px;font-size:12px;width:100%}
+  label{display:block;color:var(--dim);font-size:11px;margin:8px 0 3px}
+  .item{padding:7px 9px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px;cursor:pointer;display:flex;align-items:center;gap:6px}
+  .item:hover{border-color:var(--acc)}
+  .item.on{background:#1c2735;border-color:var(--acc)}
+  .item .nm{font-size:12px}
+  .badge{font-size:10px;padding:1px 6px;border-radius:9px;border:1px solid var(--line);color:var(--dim)}
+  .badge.in{color:var(--dim)}
+  .badge.cfg{color:var(--ok);border-color:var(--ok)}
+  .badge.ov{color:var(--warn);border-color:var(--warn)}
+  .row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  .row>*{flex:1}
+  .row .mini{flex:0 0 auto;width:auto}
+  .card{border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:8px;background:var(--panel2)}
+  .card .hd{display:flex;color:var(--dim);font-size:11px;margin-bottom:6px}
+  .card .hd b{margin-left:auto;color:var(--dim);font-weight:400}
+  pre{margin:0;background:#0b0d12;border:1px solid var(--line);border-radius:6px;padding:10px;font-size:11px;overflow:auto;max-height:100%;color:#b9c4d6}
+  .msg{font-size:11px;padding:6px 8px;border-radius:5px;margin-top:6px}
+  .msg.err{background:#2a1416;color:#ff8f8f;border:1px solid #5a2226}
+  .msg.ok{background:#122a20;color:#7fe0b0;border:1px solid #235c44}
+  .msg.warn{background:#2a2314;color:#f7c777;border:1px solid #5c4a22}
+  .hint{color:var(--dim);font-size:11px}
+  .kv{display:flex;gap:6px}
+  .kv>div{flex:1}
+  .ph{flex:1}
+  .ph small{display:block;color:var(--dim);font-size:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>词条编辑器 · tags / checks</h1>
+  <span class="sub">原型 Sample（数据为演示，不写库）</span>
+  <div class="tabs">
+    <div class="tab on" data-tab="tags">词条 tags</div>
+    <div class="tab" data-tab="checks">字段 checks</div>
+  </div>
+</header>
+
+<div class="wrap">
+  <!-- 左：列表 -->
+  <div class="col">
+    <h3 id="listTitle">词条列表<button class="pri" onclick="newTag()">+ 新建</button></h3>
+    <div class="body" id="list"></div>
+  </div>
+
+  <!-- 中：编辑区 -->
+  <div class="col">
+    <h3 id="editTitle">编辑</h3>
+    <div class="body" id="editor"></div>
+  </div>
+
+  <!-- 右：JSON + 校验 -->
+  <div class="col">
+    <h3>产出 JSON（PUT /combat-glossary/tag-config）</h3>
+    <div class="body" style="display:flex;flex-direction:column">
+      <div style="flex:1;overflow:auto"><pre id="json"></pre></div>
+      <div id="valid"></div>
+      <div style="margin-top:8px"><button class="pri" style="width:100%" onclick="save()">保存（演示：仅校验并打印）</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============ 演示数据（对应 glossary 配置的 tags / checks 段） ============ */
+const BUILTIN = ['execute','duel','plunder','focused_shot','luck','reattack','assist','airdrop','formation_defense','resistance'];
+const PHASES = [
+  {k:'pre_attack',        fired:'网关已点火（决斗/专注射击）'},
+  {k:'on_damage_taken',   fired:'网关已点火（抗性）'},
+  {k:'post_damage',       fired:'斩杀迁移开关开启时点火'},
+  {k:'on_kill',           fired:'旧链路（再动）'},
+  {k:'on_ally_attacked',  fired:'旧链路（援助）'},
+  {k:'turn_start',        fired:'—'},
+  {k:'round_start',       fired:'旧链路（空投）'},
+  {k:'movement_check',    fired:'联防走寻路，不点火'},
+  {k:'on_unit_turn_start',fired:'旧链路（幸运）'},
+  {k:'on_damage_dealt',   fired:'旧链路（抢夺）'},
+];
+const CHECKS_BUILTIN = ['attack_type','target_hp','self_hp','damage_dealt','target_weapon_attack','target_has_weapon',
+ 'move_action_used','moving_unit_faction','blocking_units_count','blocking_units_aligned','ally_in_line_of_sight',
+ 'ally_faction','ally_is_being_attacked','has_armor','armor_resistance_type','attack_damage_type','self_attack_max',
+ 'target_attack_max','target_in_range','self_in_target_range','target_faction','current_round','defending_units_faction',
+ 'self_faction','extra_turn_used_this_round'];
+const OPS = ['addDamage','setDamage','kill','heal','consumeAction','applyStatus','refundDamage','transferWeapon',
+ 'grantExtraTurn','blockMovement','spawnItems','modifyStat','markResult','pendInteraction'];
+
+let state = {
+  tab:'tags',
+  tags:{
+    frost_coat:{ id:'frost_coat', name:'寒霜涂层', trigger:{phase:'on_damage_taken'},
+      conditions:{required:[{check:'target_has_frost_armor', value:true, operator:'=='}]},
+      effects:[{type:'frost_reduce', op:'addDamage', value:-3}],
+      params:{priority:35, requires_ownership:true, owner:'target'} },
+    vampire:{ id:'vampire', name:'汲取', trigger:{phase:'post_damage'},
+      conditions:{required:[{check:'attack_type', value:'melee', operator:'=='}]},
+      effects:[{type:'vamp_heal', op:'heal', value:4}],
+      params:{priority:20, requires_ownership:true, owner:'caster'} },
+  },
+  checks:{
+    target_has_frost_armor:{ path:'target.frostArmor', label:'目标是否装备寒霜装甲' },
+  },
+  cur:null,
+};
+
+/* ============ 工具 ============ */
+const el = s => document.querySelector(s);
+const esc = s => String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+function opts(arr, sel){ return arr.map(v=>`<option ${v===sel?'selected':''}>${esc(v)}</option>`).join(''); }
+
+/* ============ 左栏 ============ */
+function renderList(){
+  const b = el('#list');
+  if(state.tab==='tags'){
+    el('#listTitle').innerHTML = '词条列表<button class="pri" onclick="newTag()">+ 新建</button>';
+    let h = BUILTIN.map(id=>{
+      const ov = state.tags[id];
+      return `<div class="item" onclick="pick('${id}')">
+        <span class="nm">${esc(id)}</span>
+        <span class="badge ${ov?'ov':'in'}">${ov?'已覆盖':'内置·只读'}</span></div>`;
+    }).join('');
+    h += Object.keys(state.tags).filter(k=>!BUILTIN.includes(k)).map(id=>
+      `<div class="item ${state.cur===id?'on':''}" onclick="pick('${id}')">
+        <span class="nm">${esc(state.tags[id].name||id)}</span>
+        <span class="badge cfg">配置</span></div>`).join('');
+    b.innerHTML = h;
+  }else{
+    el('#listTitle').innerHTML = '声明式字段<button class="pri" onclick="newCheck()">+ 新建</button>';
+    b.innerHTML = CHECKS_BUILTIN.map(c=>`<div class="item" style="cursor:default">
+        <span class="nm">${esc(c)}</span><span class="badge in">内置解析器</span></div>`).join('')
+      + Object.keys(state.checks).map(k=>
+      `<div class="item ${state.cur===k?'on':''}" onclick="pick('${k}')">
+        <span class="nm">${esc(k)}</span><span class="badge cfg">路径</span></div>`).join('');
+  }
+}
+
+/* ============ 中栏 ============ */
+function renderEditor(){
+  const e = el('#editor');
+  if(state.tab==='checks'){ renderCheckEditor(e); render(); return; }
+  const t = state.cur ? state.tags[state.cur] : null;
+  if(!t){ e.innerHTML = `<div class="hint">← 左侧选择一个词条，或点「+ 新建」。<br><br>
+    内置 10 个（斩杀/决斗/抢夺/专注射击/幸运/再动/援助/空投/联防/抗性）由代码定义、只读；<br>
+    配置里的词条可自由编辑，同 ID 会覆盖内置。</div>`; render(); return; }
+  const isBuiltin = BUILTIN.includes(t.id);
+  el('#editTitle').textContent = (isBuiltin?'查看（只读） · ':'编辑 · ') + (t.name||t.id);
+
+  e.innerHTML = `
+    <div class="kv">
+      <div><label>词条 ID</label><input id="f_id" value="${esc(t.id)}" ${isBuiltin?'disabled':''}></div>
+      <div><label>名称</label><input id="f_name" value="${esc(t.name||'')}" ${isBuiltin?'disabled':''}></div>
+    </div>
+
+    <label>触发相位（trigger.phase）</label>
+    <select id="f_phase" ${isBuiltin?'disabled':''}>${PHASES.map(p=>
+      `<option value="${p.k}" ${p.k===t.trigger?.phase?'selected':''}>${p.k} — ${p.fired}</option>`).join('')}</select>
+
+    <div class="card" style="margin-top:10px">
+      <div class="hd"><b>归属与优先级 params</b></div>
+      <div class="row">
+        <div><label>requires_ownership（必须装配才触发）</label>
+          <select id="f_own" ${isBuiltin?'disabled':''}>
+            <option value="true" ${t.params?.requires_ownership===true?'selected':''}>true（推荐，防全员触发）</option>
+            <option value="false" ${t.params?.requires_ownership!==true?'selected':''}>false</option></select></div>
+        <div><label>owner（归属方）</label>
+          <select id="f_owner" ${isBuiltin?'disabled':''}>
+            <option value="caster" ${t.params?.owner==='caster'?'selected':''}>caster 攻击方</option>
+            <option value="target" ${t.params?.owner!=='caster'?'selected':''}>target 目标方</option></select></div>
+        <div><label>priority</label><input id="f_prio" type="number" value="${t.params?.priority??0}" ${isBuiltin?'disabled':''}></div>
+      </div>
+      <div class="row">
+        <div><label>legacy_skill_key（桥接旧技能，旧实现仍在生效时留空）</label>
+          <input id="f_legacy" value="${esc(t.params?.legacy_skill_key||'')}" placeholder="如 execute / duel，留空=不桥接" ${isBuiltin?'disabled':''}></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="hd">conditions.required<b><button onclick="addCond()">+ 条件</button></b></div>
+      <div id="conds"></div>
+    </div>
+
+    <div class="card">
+      <div class="hd">effects<b><button onclick="addEff()">+ 效果</button></b></div>
+      <div id="effs"></div>
+      <div class="hint">type 仅作标识；真正执行看 op（= 状态变更口）。未实现的 op 运行时会显式报 NO_APPLIER。</div>
+    </div>`;
+
+  drawConds(); drawEffs();
+  ['f_id','f_name','f_phase','f_own','f_owner','f_prio','f_legacy'].forEach(id=>{
+    const n = el('#'+id); if(n && !n.disabled) n.oninput = syncFromForm;
+  });
+  render();
+}
+
+function drawConds(){
+  const t = state.tags[state.cur]; const box = el('#conds');
+  const allChecks = [...CHECKS_BUILTIN, ...Object.keys(state.checks)];
+  box.innerHTML = (t.conditions?.required||[]).map((c,i)=>`
+    <div class="row">
+      <select onchange="setCond(${i},'check',this.value)">${opts(allChecks,c.check)}</select>
+      <select class="mini" onchange="setCond(${i},'operator',this.value)">
+        ${['','==','!=','>','<','>=','<='].map(o=>`<option value="${o}" ${o===(c.operator||'')?'selected':''}>${o||'(缺省=相等)'}</option>`).join('')}
+      </select>
+      <input value="${c.value!==undefined?esc(c.value):(c.ref!==undefined?esc(c.ref):'')}"
+        placeholder="value（或填 ref 名）" oninput="setCond(${i},'value',this.value)">
+      <button class="mini" onclick="delCond(${i})">×</button>
+    </div>`).join('') || '<div class="hint">无条件 = 相位内必然触发</div>';
+}
+function drawEffs(){
+  const t = state.tags[state.cur]; const box = el('#effs');
+  box.innerHTML = (t.effects||[]).map((f,i)=>`
+    <div class="row">
+      <input value="${esc(f.type||'')}" placeholder="type 标识" oninput="setEff(${i},'type',this.value)">
+      <select onchange="setEff(${i},'op',this.value)">
+        <option value="">(无 op → 走内置)</option>${OPS.map(o=>`<option ${o===f.op?'selected':''}>${o}</option>`).join('')}
+      </select>
+      <input value="${f.value!==undefined?esc(f.value):''}" placeholder="value" oninput="setEff(${i},'value',this.value)">
+      <button class="mini" onclick="delEff(${i})">×</button>
+    </div>`).join('') || '<div class="hint">至少需要一个效果</div>';
+}
+
+/* ============ 事件 ============ */
+window.pick = id=>{ state.cur=id; renderList(); renderEditor(); };
+window.newTag = ()=>{ const id='new_tag_'+Date.now().toString().slice(-4);
+  state.tags[id]={id,name:'新词条',trigger:{phase:'on_damage_taken'},conditions:{required:[]},
+    effects:[{type:'custom',op:'addDamage',value:0}],params:{priority:10,requires_ownership:true,owner:'caster'}};
+  state.cur=id; renderList(); renderEditor(); };
+window.newCheck = ()=>{ const k='new_check_'+Date.now().toString().slice(-4);
+  state.checks[k]={path:'target.hp',label:''}; state.cur=k; renderList(); renderEditor(); };
+window.addCond = ()=>{ state.tags[state.cur].conditions.required.push({check:'target_hp',operator:'<',value:5}); drawConds(); render(); };
+window.addEff  = ()=>{ state.tags[state.cur].effects.push({type:'custom',op:'addDamage',value:0}); drawEffs(); render(); };
+window.delCond = i=>{ state.tags[state.cur].conditions.required.splice(i,1); drawConds(); render(); };
+window.delEff  = i=>{ state.tags[state.cur].effects.splice(i,1); drawEffs(); render(); };
+window.setCond = (i,k,v)=>{ const c=state.tags[state.cur].conditions.required[i];
+  if(k==='value'){ const n=Number(v); (v!==''&&!isNaN(n))?c.value=n:(v===''?delete c.value:c.value=v); delete c.ref; } else c[k]=v; render(); };
+window.setEff  = (i,k,v)=>{ const f=state.tags[state.cur].effects[i];
+  if(k==='value'){ const n=Number(v); (v!==''&&!isNaN(n))?f.value=n:(v===''?delete f.value:f.value=v); } else f[k]=v; render(); };
+
+function syncFromForm(){
+  const t = state.tags[state.cur];
+  t.name = el('#f_name').value;
+  t.trigger.phase = el('#f_phase').value;
+  t.params.requires_ownership = el('#f_own').value==='true';
+  t.params.owner = el('#f_owner').value;
+  t.params.priority = Number(el('#f_prio').value)||0;
+  const lg = el('#f_legacy').value.trim();
+  if(lg) t.params.legacy_skill_key = lg; else delete t.params.legacy_skill_key;
+  render();
+}
+
+/* ============ 右栏：JSON + 校验 ============ */
+function render(){
+  const out = state.tab==='tags'
+    ? { tags: state.cur? {[state.cur]: state.tags[state.cur]} : state.tags }
+    : { checks: state.cur? {[state.cur]: state.checks[state.cur]} : state.checks };
+  el('#json').textContent = JSON.stringify(out, null, 2);
+
+  // 校验（与后端 registerTag / applier 规则一致）
+  let h = '';
+  if(state.tab==='tags'){
+    const t = state.tags[state.cur];
+    if(t){
+      if(!t.id) h += msg('err','缺少 id');
+      if(!t.trigger?.phase) h += msg('err','缺少 trigger.phase');
+      if(!t.effects?.length) h += msg('err','effects 为空 → 后端将拒绝注册');
+      const bad = (t.effects||[]).filter(f=>f.op && !OPS.includes(f.op));
+      if(bad.length) h += msg('err','op 不在白名单：'+bad.map(f=>f.op).join(',')+' → 运行时 NO_APPLIER');
+      const noOp = (t.effects||[]).filter(f=>!f.op);
+      if(noOp.length) h += msg('warn',`${noOp.length} 个效果未声明 op → 只能匹配内置 type（${noOp.map(f=>f.type).join(',')}），否则不生效`);
+      const unknown = (t.conditions?.required||[]).filter(c=>!CHECKS_BUILTIN.includes(c.check) && !state.checks[c.check]);
+      if(unknown.length) h += msg('warn','check 无解析器也无声明路径：'+unknown.map(c=>c.check).join(',')+' → 恒 null，条件不成立');
+      if(t.params?.requires_ownership!==true) h += msg('warn','未开启 requires_ownership → 所有单位都会触发（曾导致"全员斩杀"）');
+      if(!h) h += msg('ok','校验通过 · 保存后 10 秒内热装载生效');
+    }
+  }else{
+    const c = state.checks[state.cur];
+    if(c){
+      if(!c.path) h += msg('err','缺少 path');
+      const v = getByPath(SAMPLE_CTX, c.path);
+      h += (v===null? msg('warn',`示例上下文取值为 null：${c.path} → 条件将不成立`)
+                    : msg('ok',`示例取值：${c.path} = ${JSON.stringify(v)}`));
+    }
+  }
+  el('#valid').innerHTML = h;
+}
+const msg = (k,t)=>`<div class="msg ${k}">${esc(t)}</div>`;
+
+/* 与 tagProcessor.getByPath 同语义 */
+function getByPath(ctx, p){
+  if(!p) return null; let cur = ctx;
+  for(const seg of String(p).split('.')){ if(cur==null) return null; if(seg==='context'){cur=ctx;continue;} cur=cur[seg]; }
+  return cur===undefined?null:cur;
+}
+const SAMPLE_CTX = { attacker:{hp:40,skills:['execute'],currentStats:{hp:40,melee:12}},
+  target:{hp:12,frostArmor:true,currentStats:{hp:12,melee:10}}, battle:{round:2}, attackType:'melee' };
+
+/* checks 编辑 */
+function renderCheckEditor(e){
+  el('#editTitle').textContent = '声明式字段 check';
+  const k = state.cur, c = k? state.checks[k] : null;
+  if(!c){ e.innerHTML = `<div class="hint">← 选一个声明式字段，或新建。<br><br>
+    check = 条件里可引用的"取值"。内置 check 由后端解析器提供；<br>
+    新增 check 只需声明<b>字段路径</b>，无需写后端代码。<br><br>
+    示例上下文：<pre style="margin-top:6px">${esc(JSON.stringify(SAMPLE_CTX,null,1))}</pre></div>`; return; }
+  e.innerHTML = `
+    <label>check 名称（条件里引用）</label><input id="c_name" value="${esc(k)}">
+    <label>字段路径 path</label><input id="c_path" value="${esc(c.path||'')}" placeholder="target.currentStats.hp">
+    <label>说明 label</label><input id="c_label" value="${esc(c.label||'')}">
+    <div class="hint" style="margin-top:8px">取值示例（右侧实时校验）：attacker / target / battle / moveContext…</div>`;
+  el('#c_name').oninput = ev=>{ const n=ev.target.value.trim(); if(n&&n!==k){ state.checks[n]=state.checks[k]; delete state.checks[k]; state.cur=n; renderList(); renderCheckEditor(e);} };
+  el('#c_path').oninput  = ev=>{ c.path=ev.target.value.trim(); render(); };
+  el('#c_label').oninput = ev=>{ c.label=ev.target.value; };
+}
+
+window.save = ()=>{
+  const bad = el('#valid').querySelector('.err');
+  console.log('PUT /combat-glossary/tag-config', JSON.parse(el('#json').textContent));
+  alert(bad ? '校验未通过，已阻止保存（后端同样会拒绝）' : '校验通过 → 将 PUT /combat-glossary/tag-config\n（原型不写库，完整 JSON 已打印到控制台）');
+};
+
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+  t.classList.add('on'); state.tab=t.dataset.tab; state.cur=null; renderList(); renderEditor();
+});
+
+renderList(); renderEditor();
+</script>
+</body>
+</html>

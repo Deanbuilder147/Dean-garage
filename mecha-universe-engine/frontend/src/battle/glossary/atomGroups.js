@@ -1,6 +1,6 @@
 // ================================================================
 // battle/glossary/atomGroups.js
-// 语义原子面板数据（从 GlossaryStudio.vue L1624-1757 逐字抽出，13 组 / 90 个原子）
+// 语义原子面板数据（从 GlossaryStudio.vue L1624-1757 逐字抽出，13 组 / 97 个原子）
 // 约束（源注释 L1620-1623）：
 //   ★ effectType 必须是引擎 effectExecutor handler 真名（或已注册别名），
 //     写回词条时直接作为 effect.type，禁止再用 UI 分类名(status/damage/meta/cost)。
@@ -17,13 +17,37 @@ export const atomGroups = [
     { grp: 'A', key: 'on_kill', label: 'A4 击杀时', enLabel: 'On Kill', effectType: 'trigger', st: 'ok', fields: [{ key: 'source', label: '击杀者', type: 'select', options: ['self'], default: 'self' }] },
     { grp: 'A', key: 'on_attack_start', label: 'A5 攻击开始时', enLabel: 'On Attack Start', effectType: 'trigger', st: 'ok', fields: [] },
     { grp: 'A', key: 'on_target_selected', label: 'A6 目标选定时', enLabel: 'On Target Selected', effectType: 'trigger', st: 'ok', fields: [{ key: 'gate', label: '可否决选定', type: 'bool', default: false }] },
-    { grp: 'A', key: 'on_turn_start', label: 'A7 回合开始', enLabel: 'On Turn Start', effectType: 'trigger', st: 'alias', fields: [{ key: 'faction', label: '所属阵营', type: 'text', default: 'self 自身' }] },
-    { grp: 'A', key: 'on_round_start', label: 'A8 轮次开始', enLabel: 'On Round Start', effectType: 'trigger', st: 'alias', fields: [{ key: 'from_round', label: '生效起始轮', type: 'number', default: 1 }] },
+    { grp: 'A', key: 'on_turn_start', label: 'A7 回合开始', enLabel: 'On Turn Start', effectType: 'trigger', st: 'new', fields: [{ key: 'faction', label: '所属阵营', type: 'text', default: 'self 自身' }] },
+    { grp: 'A', key: 'on_round_start', label: 'A8 轮次开始', enLabel: 'On Round Start', effectType: 'trigger', st: 'ok', fields: [{ key: 'from_round', label: '生效起始轮', type: 'number', default: 1 }] },
     { grp: 'A', key: 'on_ally_attacked', label: 'A9 友军受击时', enLabel: 'On Ally Attacked', effectType: 'trigger', st: 'ok', fields: [{ key: 'radius', label: '感知半径·格', type: 'number', default: 99 }] },
     { grp: 'A', key: 'on_move_path', label: 'A10 移动路径计算时', enLabel: 'On Move Path', effectType: 'trigger', st: 'ok', fields: [] },
-    { grp: 'A', key: 'on_airdrop_received', label: 'A11 获得空投时', enLabel: 'On Airdrop Received', effectType: 'trigger', st: 'ok', fields: [{ key: 'from_round', label: '生效起始轮', type: 'number', default: 2 }] },
-    { grp: 'A', key: 'on_step_point', label: 'A12 踩点时', enLabel: 'On Step Point', effectType: 'trigger', st: 'ok', fields: [{ key: 'point_type', label: '标记点类型', type: 'text', default: 'recon 侦察点' }] },
-    { grp: 'A', key: 'manual', label: '手动释放', enLabel: 'Manual', effectType: 'trigger', st: 'ok', fields: [{ key: 'phase', label: '可释放相位', type: 'select', options: ['any', 'turn_start', 'turn_end'], default: 'any' }] }
+    { grp: 'A', key: 'on_airdrop_received', label: 'A11 获得空投时', enLabel: 'On Airdrop Received', effectType: 'trigger', st: 'new', fields: [{ key: 'from_round', label: '生效起始轮', type: 'number', default: 2 }] },
+    { grp: 'A', key: 'on_step_point', label: 'A12 踩点时', enLabel: 'On Step Point', effectType: 'trigger', st: 'new', fields: [{ key: 'point_type', label: '标记点类型', type: 'text', default: 'recon 侦察点' }] },
+    { grp: 'A', key: 'manual', label: '手动释放', enLabel: 'Manual', effectType: 'trigger', st: 'ok', fields: [{ key: 'phase', label: '可释放相位', type: 'select', options: ['any', 'turn_start', 'turn_end'], default: 'any' }] },
+    // ★ 2026-09-17 补齐：对齐 tagDatabaseManager.validPhases 权威全集（17 相位）+ 真实在跑的 on_unit_turn_start
+    //   st 语义：ok=后端已真实点火 / alias=命名漂移·应归并到标准名 / new=后端尚无点火点（引擎需新建，选了不触发）
+    { grp: 'A', key: 'on_damage_taken', label: 'A14 受到伤害时', enLabel: 'On Damage Taken', effectType: 'trigger', st: 'ok', fields: [{ key: 'damage_type', label: '伤害类型', type: 'select', options: ['any', 'kinetic', 'beam'], default: 'any' }] },
+    { grp: 'A', key: 'pre_attack', label: 'A15 攻击开始前', enLabel: 'Pre Attack', effectType: 'trigger', st: 'ok', fields: [{ key: 'attack_type', label: '攻击属性', type: 'select', options: ['any', 'melee', 'ranged'], default: 'any' }] },
+    { grp: 'A', key: 'on_unit_turn_start', label: 'A16 己方单位回合开始', enLabel: 'On Unit Turn Start', effectType: 'trigger', st: 'ok', fields: [] },
+    { grp: 'A', key: 'post_damage', label: 'A17 伤害结算后', enLabel: 'Post Damage', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'on_attack', label: 'A18 攻击命中时', enLabel: 'On Attack', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'post_attack', label: 'A19 攻击结束后', enLabel: 'Post Attack', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'pre_damage', label: 'A20 伤害计算前', enLabel: 'Pre Damage', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'on_damage', label: 'A21 伤害计算时', enLabel: 'On Damage', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'on_death', label: 'A22 单位死亡时', enLabel: 'On Death', effectType: 'trigger', st: 'new', fields: [{ key: 'source', label: '死亡方', type: 'select', options: ['any', 'self', 'enemy'], default: 'any' }] },
+    { grp: 'A', key: 'on_defended', label: 'A23 被防御/格挡时', enLabel: 'On Defended', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'turn_start', label: 'A24 回合开始（标准名）', enLabel: 'Turn Start', effectType: 'trigger', st: 'new', fields: [{ key: 'faction', label: '所属阵营', type: 'text', default: 'self 自身' }] },
+    { grp: 'A', key: 'turn_end', label: 'A25 回合结束', enLabel: 'Turn End', effectType: 'trigger', st: 'new', fields: [] },
+    { grp: 'A', key: 'round_start', label: 'A26 轮次开始（标准名）', enLabel: 'Round Start', effectType: 'trigger', st: 'new', fields: [{ key: 'from_round', label: '生效起始轮', type: 'number', default: 1 }] },
+    { grp: 'A', key: 'movement_check', label: 'A27 移动判定时', enLabel: 'Movement Check', effectType: 'trigger', st: 'new', fields: [{ key: 'min_blockers', label: '最少阻挡单位数', type: 'number', default: 3 }] },
+    { grp: 'A', key: 'on_airdrop_receive', label: 'A28 获得空投时（标准名）', enLabel: 'On Airdrop Receive', effectType: 'trigger', st: 'new', fields: [{ key: 'from_round', label: '生效起始轮', type: 'number', default: 2 }] },
+    { grp: 'A', key: 'on_buff_expire', label: 'A29 增益过期时', enLabel: 'On Buff Expire', effectType: 'trigger', st: 'new', fields: [] },
+    // ★ 反向缺口补齐：以下 5 个是后端 combat.ts 已真实 fireReaction 点火、但 WHEN 段此前从未暴露的时机
+    { grp: 'A', key: 'on_turn_end', label: 'A30 回合结束', enLabel: 'On Turn End', effectType: 'trigger', st: 'ok', fields: [] },
+    { grp: 'A', key: 'on_battle_start', label: 'A31 战斗开始时', enLabel: 'On Battle Start', effectType: 'trigger', st: 'ok', fields: [] },
+    { grp: 'A', key: 'on_item_pickup', label: 'A32 拾取道具时', enLabel: 'On Item Pickup', effectType: 'trigger', st: 'ok', fields: [] },
+    { grp: 'A', key: 'on_action_order_changed', label: 'A33 行动序变更时', enLabel: 'On Action Order Changed', effectType: 'trigger', st: 'ok', fields: [] },
+    { grp: 'A', key: 'pre_damage_apply', label: 'A34 伤害写回前', enLabel: 'Pre Damage Apply', effectType: 'trigger', st: 'ok', fields: [] }
   ] },
   { grp: 'B', title: 'B · 条件门槛 IF', enTitle: 'Condition Gate', atoms: [
     { grp: 'B', key: 'in_range', label: 'B1 射程内', enLabel: 'In Range', effectType: 'condition', st: 'ok', fields: [{ key: 'from', label: '起点', type: 'select', options: ['self'], default: 'self' }, { key: 'to', label: '终点', type: 'select', options: ['target'], default: 'target' }, { key: 'min_range', label: '最小射程·格', type: 'number', default: 1 }, { key: 'max_range', label: '最大射程·格', type: 'number', default: 3 }] },
@@ -48,7 +72,7 @@ export const atomGroups = [
     { grp: 'C', key: 'manual_roll', label: '手动掷骰', enLabel: 'Manual Roll', effectType: 'roll_segment', st: 'ok', fields: [{ key: 'prompt', label: '提示文案', type: 'text', default: '请掷骰' }] }
   ] },
   { grp: 'D', title: 'D · 效果·伤害 DO', enTitle: 'Damage', atoms: [
-    { grp: 'D', key: 'direct_damage', label: 'D1 伤害加减值', enLabel: 'Direct Damage', effectType: 'direct_damage', st: 'ok', fields: [{ key: 'damage_mode', label: '伤害模式', type: 'select', options: [{ label: '固定值', value: 'flat' }, { label: '覆盖', value: 'override' }, { label: '倍率', value: 'multiplier' }], default: 'flat' }, { key: 'flat_value', label: '伤害数值·负为减', type: 'number', default: 10 }, { key: 'fixed_rate_multiplier', label: '伤害倍率', type: 'number', default: 1 }, { key: 'armor_pen', label: '护甲穿透', type: 'number', default: 0 }] },
+    { grp: 'D', key: 'direct_damage', label: 'D1 伤害加减值', enLabel: 'Direct Damage', effectType: 'direct_damage', st: 'ok', fields: [{ key: 'damage_mode', label: '伤害模式', type: 'select', options: [{ label: '固定值', value: 'flat' }, { label: '覆盖', value: 'override' }, { label: '倍率', value: 'multiplier' }], default: 'flat' }, { key: 'flat_value', label: '伤害数值·负为减', type: 'number', default: 10 }, { key: 'is_fixed', label: '固定值（死数字·不随属性浮动）', type: 'bool', default: false }, { key: 'fixed_rate_multiplier', label: '伤害倍率', type: 'number', default: 1 }, { key: 'armor_pen', label: '护甲穿透', type: 'number', default: 0 }] },
     { grp: 'D', key: 'damage_reduction', label: 'D2 按 kind 减免', enLabel: 'Damage Reduction', effectType: 'damage_reduction', st: 'ok', fields: [{ key: 'kind', label: '伤害种类', type: 'select', options: ['kinetic', 'beam'], default: 'kinetic' }, { key: 'flat_reduction', label: '固定减免值', type: 'number', default: 3 }, { key: 'rate', label: '减免系数', type: 'number', default: 1 }] },
     { grp: 'D', key: 'direct_damage_split', label: 'D3 伤害均摊', enLabel: 'Direct Damage Split', effectType: 'direct_damage_split', st: 'ok', fields: [{ key: 'total_damage', label: '待均摊总伤害', type: 'number', default: 10 }, { key: 'split', label: '均摊方式', type: 'select', options: ['equally', 'weighted'], default: 'equally' }, { key: 'target_scope', label: '作用范围', type: 'select', options: ['area'], default: 'area' }, { key: 'min_per_target', label: '每目标最低伤害', type: 'number', default: 0 }] },
     { grp: 'D', key: 'damage_share', label: 'D4 伤害分担', enLabel: 'Damage Share', effectType: 'damage_share', st: 'ok', fields: [{ key: 'ratio', label: '分担比例', type: 'number', default: 0.5 }, { key: 'scope', label: '承接方', type: 'select', options: ['ally', 'self'], default: 'ally' }] },
@@ -56,7 +80,10 @@ export const atomGroups = [
     { grp: 'D', key: 'armor_pierce', label: 'D6 护甲穿透', enLabel: 'Armor Pierce', effectType: 'armor_pierce', st: 'ok', fields: [{ key: 'pierce_ratio', label: '穿透比例', type: 'number', default: 0.5 }, { key: 'min_armor', label: '保留护甲下限比', type: 'number', default: 0.2 }] },
     { grp: 'D', key: 'reflect_damage', label: 'D7 伤害反伤', enLabel: 'Reflect Damage', effectType: 'reflect_damage', st: 'ok', fields: [{ key: 'ratio', label: '反伤比例', type: 'number', default: 0.5 }, { key: 'guard', label: '递归防护层', type: 'number', default: 3 }] },
     { grp: 'D', key: 'duel_resolution_k', label: 'D8 同归于尽', enLabel: 'Duel Resolution Mutual', effectType: 'duel_resolution', st: 'ok', fields: [{ key: 'targets', label: '同归对象', type: 'text', default: 'self 自身,enemy 敌方' }] },
-    { grp: 'D', key: 'modify_stat_delay', label: 'D9 延迟易伤标记', enLabel: 'Modify Stat Delayed', effectType: 'modify_stat', st: 'ok', fields: [{ key: 'target_stat', label: '修改属性', type: 'text', default: 'DMG_TAKEN 受到伤害' }, { key: 'value', label: '增减值', type: 'number', default: 5 }, { key: 'delay', label: '延迟回合数', type: 'number', default: 1 }, { key: 'duration', label: '持续回合数', type: 'number', default: 1 }] }
+    { grp: 'D', key: 'modify_stat_delay', label: 'D9 延迟易伤标记', enLabel: 'Modify Stat Delayed', effectType: 'modify_stat', st: 'ok', fields: [{ key: 'target_stat', label: '修改属性', type: 'text', default: 'DMG_TAKEN 受到伤害' }, { key: 'value', label: '增减值', type: 'number', default: 5 }, { key: 'delay', label: '延迟回合数', type: 'number', default: 1 }, { key: 'duration', label: '持续回合数', type: 'number', default: 1 }] },
+    // ★ 2026-09-21 新增（六段+原子模型补完）：抢夺「接受后伤害减半」需要一个"按已造成伤害回补"的积木，
+    //   此前只能写固定减伤值，无法表达"返还本次伤害的一半"。运行时对应 mutator：refundDamage。
+    { grp: 'D', key: 'damage_refund', label: 'D10 伤害回补（按比例返还）', enLabel: 'Damage Refund', effectType: 'refund_damage', st: 'ok', fields: [{ key: 'ratio', label: '返还比例', type: 'number', default: 0.5 }, { key: 'cap', label: '返还上限·0不限', type: 'number', default: 0 }] }
   ] },
   { grp: 'E', title: 'E · 效果·资源 DO', enTitle: 'Resource', atoms: [
     { grp: 'E', key: 'resource_recovery', label: 'E1 HP 回复', enLabel: 'Resource Recovery', effectType: 'resource_recovery', st: 'ok', fields: [{ key: 'resource', label: '回复资源', type: 'select', options: ['hp', 'energy', 'ap', 'shield'], default: 'hp' }, { key: 'amount', label: '回复量', type: 'number', default: 8 }, { key: 'by', label: '计算方式', type: 'select', options: ['flat', 'stat_coeff', 'terrain'], default: 'flat' }, { key: 'coefficient', label: '系数', type: 'number', default: 1 }] },

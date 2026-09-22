@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条晶体 · popover 驱动（概念原型 v2 · 真实数据）</title>
+<style>
+  :root{
+    --gold:#ffb000; --gold-2:#ffd597; --deep:#0a1628; --cyan:#5ad0ff;
+    --WHEN:#ffb000; --IF:#36c5f0; --ROLL:#a06bff; --DO:#37e0a0; --AFTER:#ff7eb0; --COST:#ff6b4a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1200px 620px at 78% -12%, #1d2a44 0%, #0a1628 55%),#0a1628;
+    color:#cfe6ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;min-height:100vh;padding:14px 18px 40px}
+  h1{font-size:17px;color:#fff;letter-spacing:1px}
+  .sub{font-size:11.5px;color:var(--gold-2);opacity:.85;margin:3px 0 10px}
+  .topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 14px;border-radius:12px;margin-bottom:12px;
+    background:linear-gradient(180deg,rgba(255,176,0,.10),rgba(10,22,40,.6));border:1px solid rgba(255,176,0,.32)}
+  .topbar .score{font-size:12px;color:var(--gold);font-weight:700}
+  .topbar button{background:rgba(54,197,240,.1);border:1px solid rgba(54,197,240,.4);color:#cdeefb;
+    padding:6px 12px;border-radius:8px;font-size:12px;cursor:pointer}
+  .topbar button:hover{background:rgba(54,197,240,.22)}
+  .topbar .primary{background:linear-gradient(180deg,var(--gold),#c48400);border-color:var(--gold-2);color:#1a1020;font-weight:700}
+  .layout{display:grid;grid-template-columns:230px minmax(420px,1fr) 300px;gap:12px;align-items:start}
+  .panel{background:rgba(14,22,34,.72);border:1px solid rgba(255,176,0,.20);border-radius:13px;padding:12px}
+  .panel h3{font-size:12px;color:var(--gold);margin:0 0 9px;letter-spacing:.6px;border-bottom:1px solid rgba(255,176,0,.22);padding-bottom:7px}
+
+  .stage{position:relative;display:flex;align-items:center;justify-content:center;min-height:300px}
+  .hex-main{position:relative;width:210px;height:242px;flex-shrink:0}
+  .hex-outer{position:absolute;inset:-5px;background:var(--gold);clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%)}
+  .hex-inner{position:absolute;inset:0;background:#0a1628;clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%)}
+  .sector{position:absolute;inset:0;pointer-events:none}
+  .sector-front{position:absolute;inset:0;background:var(--c);opacity:.92;transition:filter .2s;clip-path:inherit}
+  .sector.open .sector-front{filter:brightness(1.3)}
+  .sector-back{position:absolute;inset:0;background:rgba(180,195,210,.32)}
+  .sector-label{position:absolute;transform:translate(-50%,-50%);font-size:10px;font-weight:800;color:#14243c;pointer-events:none;white-space:nowrap}
+  .sector[data-i="0"]{--c:var(--WHEN)} .sector[data-i="1"]{--c:var(--IF)} .sector[data-i="2"]{--c:var(--ROLL)}
+  .sector[data-i="3"]{--c:var(--DO)} .sector[data-i="4"]{--c:var(--AFTER)} .sector[data-i="5"]{--c:var(--COST)}
+  .sector[data-i="0"] .sector-front,.sector[data-i="0"] .sector-back{clip-path:polygon(50% 50%,50% 0%,100% 25%)}
+  .sector[data-i="1"] .sector-front,.sector[data-i="1"] .sector-back{clip-path:polygon(50% 50%,100% 25%,100% 75%)}
+  .sector[data-i="2"] .sector-front,.sector[data-i="2"] .sector-back{clip-path:polygon(50% 50%,100% 75%,50% 100%)}
+  .sector[data-i="3"] .sector-front,.sector[data-i="3"] .sector-back{clip-path:polygon(50% 50%,50% 100%,0% 75%)}
+  .sector[data-i="4"] .sector-front,.sector[data-i="4"] .sector-back{clip-path:polygon(50% 50%,0% 75%,0% 25%)}
+  .sector[data-i="5"] .sector-front,.sector[data-i="5"] .sector-back{clip-path:polygon(50% 50%,0% 25%,50% 0%)}
+  .sector[data-i="0"] .sector-label{left:66.67%;top:25%} .sector[data-i="1"] .sector-label{left:83.33%;top:50%}
+  .sector[data-i="2"] .sector-label{left:66.67%;top:75%} .sector[data-i="3"] .sector-label{left:33.33%;top:75%}
+  .sector[data-i="4"] .sector-label{left:16.67%;top:50%} .sector[data-i="5"] .sector-label{left:33.33%;top:25%}
+  .hex-center{position:absolute;left:50%;top:50%;width:46px;height:46px;transform:translate(-50%,-50%);cursor:pointer;z-index:30;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;color:var(--gold);font-size:18px;background:radial-gradient(circle,rgba(255,176,0,.2),transparent 70%)}
+  .hex-center:hover{background:radial-gradient(circle,rgba(255,176,0,.42),transparent 70%)}
+  .hint{font-size:10.5px;color:#7fa8c8;line-height:1.6;margin-top:8px}
+
+  .cards{display:flex;flex-direction:column;gap:9px}
+  .seg-card{border-radius:11px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.02);padding:9px 11px;transition:border-color .2s,box-shadow .2s}
+  .seg-card.active{border-color:var(--gold);box-shadow:0 0 0 1px rgba(255,176,0,.35)}
+  .seg-head{display:flex;align-items:center;gap:8px}
+  .seg-dot{width:11px;height:11px;border-radius:3px}
+  .seg-name{font-size:12px;font-weight:800;color:#fff}
+  .seg-cn{font-size:10.5px;color:#9fb0c4}
+  .seg-cnt{margin-left:auto;font-size:10px;color:#9fb0c4;background:rgba(255,255,255,.06);padding:1px 8px;border-radius:9px}
+  .add-btn{background:rgba(255,176,0,.14);border:1px solid rgba(255,176,0,.45);color:var(--gold-2);border-radius:7px;
+    width:26px;height:26px;font-size:16px;cursor:pointer;line-height:1;flex-shrink:0}
+  .add-btn:hover{background:rgba(255,176,0,.3)}
+  .atom-list{margin-top:7px;display:flex;flex-direction:column;gap:5px}
+  .atom-row{background:#0e1824;border:1px solid #2b3a4a;border-left:3px solid var(--gold);border-radius:7px;padding:5px 8px}
+  .atom-row-top{display:flex;align-items:center;gap:6px;font-size:10.5px}
+  .atom-row-top .at{color:var(--gold-2);font-weight:700;flex:1;cursor:pointer}
+  .atom-row-top .gear{background:none;border:none;color:#9fb0c4;cursor:pointer;font-size:12px}
+  .atom-row-top .del{background:none;border:none;color:#ff8a80;cursor:pointer;font-size:11px}
+  .atom-desc{font-size:9.5px;color:#9fb0c4;margin-top:1px}
+  .empty{font-size:9.5px;color:#6b7a8f;font-style:italic;margin-top:6px}
+
+  .param-pop{margin-top:6px;background:rgba(255,176,0,.05);border:1px solid rgba(255,176,0,.28);border-radius:8px;padding:8px 9px}
+  .param-pop .pp-h{font-size:10px;color:var(--gold);font-weight:700;margin-bottom:4px}
+  .pf{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:10.5px}
+  .pf label{color:#9fb0c4;flex:1}
+  .pf select,.pf input{background:#0f131c;color:#c1e8ff;border:1px solid rgba(255,176,0,.25);border-radius:4px;padding:2px 4px;font-size:10px;max-width:140px}
+  .pf input.bad{border-color:#ff3b7c}
+  .pf .lock{color:#9fb0c4;font-size:9px}
+  .pp-note{font-size:9.5px;color:#ffd28a;background:rgba(255,176,0,.08);border:1px dashed rgba(255,176,0,.3);border-radius:6px;padding:5px 7px;margin-top:7px;line-height:1.5}
+
+  .add-pop{position:fixed;z-index:80;width:248px;max-height:320px;overflow:auto;background:#0e1824;border:1px solid rgba(255,176,0,.5);
+    border-radius:10px;padding:8px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .add-pop .ap-search{width:100%;background:#0f131c;border:1px solid rgba(255,176,0,.3);color:#cfe6ff;border-radius:6px;padding:4px 7px;font-size:11px;margin-bottom:6px}
+  .add-pop .ap-title{font-size:10px;color:var(--gold-2);margin-bottom:5px}
+  .ap-chip{display:block;width:100%;text-align:left;font-size:10.5px;padding:4px 7px;margin-bottom:4px;border-radius:6px;cursor:pointer;
+    border:1px solid #2b3a4a;background:#0e1824;color:#cfe6ff}
+  .ap-chip:hover{border-color:var(--gold);background:rgba(255,176,0,.16)}
+  .ap-chip .lane{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:middle}
+  .ap-chip .grp{color:#7fa8c8;font-size:9px;margin-right:4px}
+
+  .readout{font-size:11px;line-height:1.85;margin-top:8px;background:rgba(255,176,0,.05);border:1px solid rgba(255,176,0,.18);border-radius:8px;padding:9px 11px}
+  .readout b{color:var(--gold)} .readout .seg{color:#fff;font-weight:700}
+  .readout .warn{color:#ff8a80}
+  .readout .debatable{color:#ffd28a;font-size:10px}
+</style>
+</head>
+<body>
+  <h1>⚙ 词条晶体 · popover 驱动<span class="sub">v2 · 真实数据（atomGroups.js × laneSkeleton.phaseOfEffect，97 个原子）· 各段数量以官方归段为准</span></h1>
+
+  <div class="topbar">
+    <span class="score">完整度 <b id="score">0</b>/100</span>
+    <button id="btnOpenAll">⊕ 晶体全开</button>
+    <button id="btnReset">清空</button>
+    <button class="primary" id="btnSim">▶ 模拟预览（钩子）</button>
+    <span id="simOut" style="font-size:11px;color:var(--cyan)"></span>
+  </div>
+
+  <div class="layout">
+    <div class="panel">
+      <h3>词条晶体（导航）</h3>
+      <div class="stage">
+        <div class="hex-main" id="hexMain">
+          <div class="hex-outer"></div><div class="hex-inner"></div>
+          <div class="sector" data-i="0" data-name="WHEN"><div class="sector-front"><div class="sector-label">WHEN</div></div><div class="sector-back"></div></div>
+          <div class="sector" data-i="1" data-name="IF"><div class="sector-front"><div class="sector-label">IF</div></div><div class="sector-back"></div></div>
+          <div class="sector" data-i="2" data-name="ROLL"><div class="sector-front"><div class="sector-label">ROLL</div></div><div class="sector-back"></div></div>
+          <div class="sector" data-i="3" data-name="DO"><div class="sector-front"><div class="sector-label">DO</div></div><div class="sector-back"></div></div>
+          <div class="sector" data-i="4" data-name="AFTER"><div class="sector-front"><div class="sector-label">AFTER</div></div><div class="sector-back"></div></div>
+          <div class="sector" data-i="5" data-name="COST"><div class="sector-front"><div class="sector-label">COST</div></div><div class="sector-back"></div></div>
+          <div class="hex-center" title="点中心 · 六片全开">⊕</div>
+        </div>
+      </div>
+      <p class="hint">点六边形某片 = 聚焦该段（卡片高亮并滚入视野）。每段「＋」弹该段<b>合法原子</b>（数量见浮层标题），点原子卡「⚙」展开参数。</p>
+    </div>
+
+    <div class="panel">
+      <h3>六段卡片 <span style="font-weight:400;color:var(--gold-2);opacity:.7">点「＋」弹出该段合法原子 · 点原子展开参数</span></h3>
+      <div class="cards" id="cards"></div>
+    </div>
+
+    <div class="panel">
+      <h3>技能说明书（实时）</h3>
+      <div class="readout" id="readout"></div>
+      <p class="readout debatable" style="margin-top:8px">注：归段严格采用 laneSkeleton.phaseOfEffect（单段归属）。源映射中少数原子语义与段名略偏（如 E1 HP 回复落在 COST、整个 G 组落 AFTER），如需调整应改 laneSkeleton.js 而非本原型。</p>
+    </div>
+  </div>
+
+  <div class="add-pop" id="addPop" style="display:none"></div>
+
+<!-- 真实数据（由 scripts/_verify_lanes.mjs 依据官方映射生成） -->
+<script src="atoms.data.js"></script>
+<script>
+/* ============ 常量 ============ */
+const PHASES=['WHEN','IF','ROLL','DO','AFTER','COST'];
+const PHASE_CN={WHEN:'触发时机',IF:'条件门槛',ROLL:'掷骰判定',DO:'效果执行',AFTER:'后效',COST:'代价'};
+const COLORS={WHEN:'var(--WHEN)',IF:'var(--IF)',ROLL:'var(--ROLL)',DO:'var(--DO)',AFTER:'var(--AFTER)',COST:'var(--COST)'};
+const byKey=k=>ATOMS.find(a=>a.key===k);
+
+/* ============ 状态 ============ */
+let activePhase='DO';
+const columns={WHEN:[],IF:[],ROLL:[],DO:[],AFTER:[],COST:[]};
+let uidc=0, openAddPhase=null, expandedUid=null;
+
+/* ============ 渲染：段卡片 ============ */
+const cards=document.getElementById('cards');
+function renderCards(){
+  cards.innerHTML='';
+  PHASES.forEach(p=>{
+    const col=document.createElement('div');
+    col.className='seg-card'+(p===activePhase?' active':'');
+    col.dataset.phase=p;
+    col.innerHTML=`<div class="seg-head">
+        <span class="seg-dot" style="background:${COLORS[p]}"></span>
+        <span class="seg-name">${p}</span><span class="seg-cn">${PHASE_CN[p]}</span>
+        <span class="seg-cnt">${columns[p].length}</span>
+        <button class="add-btn" data-add="${p}" title="弹出该段合法原子">＋</button>
+      </div>`;
+    if(!columns[p].length){
+      const e=document.createElement('div');e.className='empty';e.textContent='空 · 点「＋」选原子';col.appendChild(e);
+    }
+    columns[p].forEach(a=>{
+      const wrap=document.createElement('div');wrap.className='atom-list';
+      const exp=expandedUid===a.uid;
+      wrap.innerHTML=`<div class="atom-row">
+          <div class="atom-row-top">
+            <span class="at" data-exp="${a.uid}">[${a.grp}] ${a.label}</span>
+            <button class="gear" data-exp="${a.uid}" title="展开参数">${exp?'▾':'⚙'}</button>
+            <button class="del" data-del="${a.uid}">✕</button>
+          </div>
+          ${a.values?`<div class="atom-desc">${summarize(a)}</div>`:''}
+          ${exp?paramPopHtml(a):''}
+        </div>`;
+      col.appendChild(wrap.firstChild);
+    });
+    cards.appendChild(col);
+  });
+  bindCardEvents();
+}
+function normOpts(f){
+  return (f.options||[]).map(o=>typeof o==='object'?{label:o.label,value:o.value}:{label:String(o),value:String(o)});
+}
+function paramPopHtml(a){
+  let h=`<div class="param-pop"><div class="pp-h">[${a.grp}] ${a.label} · 参数</div>`;
+  if(!a.fields.length) h+='<div class="atom-desc">（无参数）</div>';
+  a.fields.forEach(f=>{
+    const v=a.values[f.key];
+    const lock=f.fixed?' 🔒':'';
+    const dis=f.fixed?' disabled title="固定值"':'';
+    h+=`<div class="pf"><label>${lock}${f.label}</label>`;
+    if(f.type==='select'){
+      const opts=normOpts(f);
+      h+=`<select data-k="${f.key}"${dis}>`+opts.map(o=>`<option value="${o.value}" ${String(o.value)===String(v)?'selected':''}>${o.label}</option>`).join('')+`</select>`;
+    } else if(f.type==='bool'){ h+=`<input type="checkbox" data-k="${f.key}" ${v?'checked':''}${dis}>`; }
+    else if(f.type==='number'){
+      const bad=(typeof v==='number'&&v<0)?' bad':''; h+=`<input class="${bad}" type="number" data-k="${f.key}" value="${v??0}"${dis}>`;
+    } else { h+=`<input type="text" data-k="${f.key}" value="${v??''}"${dis}>`; }
+    h+='</div>';
+  });
+  h+='</div>';
+  return h;
+}
+function summarize(a){
+  const v=a.values; if(!v)return '';
+  return Object.keys(v).map(k=>{const f=a.fields.find(x=>x.key===k);return `${f?f.label:k}=${v[k]}`;}).slice(0,3).join('，');
+}
+function bindCardEvents(){
+  cards.querySelectorAll('[data-add]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();openAdd(b.dataset.add,b);});
+  cards.querySelectorAll('[data-exp]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();const u=b.dataset.exp;expandedUid=(expandedUid===u?null:u);renderCards();});
+  cards.querySelectorAll('[data-del]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();delAtom(b.dataset.del);});
+  cards.querySelectorAll('.param-pop [data-k]').forEach(el=>{
+    el.oninput=el.onchange=(e)=>{
+      e.stopPropagation();
+      const a=findUid(expandedUid); if(!a)return;
+      const k=el.dataset.k; a.values[k]=el.type==='checkbox'?el.checked:(el.type==='number'?Number(el.value):el.value);
+      renderCards(); renderReadout(); updateScore();
+    };
+  });
+}
+
+/* ============ 添加 dropdown 浮层 ============ */
+const addPop=document.getElementById('addPop');
+let addPopFilter='';
+function openAdd(phase,btn){
+  openAddPhase=phase; activePhase=phase; setHex(phase);
+  renderCards();
+  const rect=btn.getBoundingClientRect();
+  addPop.style.display='block';
+  addPop.style.left=Math.min(rect.left,window.innerWidth-258)+'px';
+  addPop.style.top=(rect.bottom+6)+'px';
+  renderAddPop();
+}
+function renderAddPop(){
+  const phase=openAddPhase;
+  const list=ATOMS.filter(a=>a.phase===phase&&a.label.toLowerCase().includes(addPopFilter.toLowerCase()));
+  addPop.innerHTML=`<input class="ap-search" placeholder="搜索原子…" value="${addPopFilter}">
+    <div class="ap-title">→ ${phase} · ${PHASE_CN[phase]} 合法原子（${list.length}）</div>`+
+    (list.length?list.map(a=>`<button class="ap-chip" data-key="${a.key}"><span class="lane" style="background:${COLORS[a.phase]}"></span><span class="grp">[${a.grp}]</span>${a.label}</button>`).join(''):'<div class="empty">无匹配</div>');
+  const s=addPop.querySelector('.ap-search');
+  s.oninput=()=>{addPopFilter=s.value;renderAddPop();};
+  s.focus();
+  addPop.querySelectorAll('.ap-chip').forEach(c=>c.onclick=(e)=>{e.stopPropagation();addAtom(c.dataset.key);closeAdd();});
+}
+function closeAdd(){addPop.style.display='none';openAddPhase=null;}
+document.addEventListener('click',(e)=>{ if(addPop.style.display==='block'&&!addPop.contains(e.target)&&!e.target.closest('[data-add]')) closeAdd(); });
+document.addEventListener('keydown',(e)=>{ if(e.key==='Escape')closeAdd(); });
+
+/* ============ 行为 ============ */
+function setHex(p){document.querySelectorAll('.sector').forEach(s=>s.classList.toggle('open',s.dataset.name===p));}
+function setPhase(p){activePhase=p;setHex(p);renderCards();const c=cards.querySelector(`[data-phase="${p}"]`);if(c)c.scrollIntoView({behavior:'smooth',block:'nearest'});}
+function addAtom(key){
+  const def=byKey(key); if(!def)return;
+  const target=def.phase;                 // 官方单段归属
+  const inst={uid:'u'+(uidc++),key:def.key,label:def.label,grp:def.grp,phase:target,fields:def.fields,values:{}};
+  (def.fields||[]).forEach(f=>inst.values[f.key]=f.default);
+  columns[target].push(inst);
+  if(target!==activePhase){activePhase=target;setHex(target);}
+  expandedUid=inst.uid;
+  renderCards();renderReadout();updateScore();
+}
+function delAtom(uid){for(const p of PHASES){const i=columns[p].findIndex(a=>a.uid===uid);if(i>=0){columns[p].splice(i,1);break;}}if(expandedUid===uid)expandedUid=null;renderCards();renderReadout();updateScore();}
+function findUid(uid){for(const p of PHASES){const f=columns[p].find(a=>a.uid===uid);if(f)return f;}return null;}
+
+/* ============ 说明书 ============ */
+const readout=document.getElementById('readout');
+const SEG_WORD={WHEN:'当',IF:'若',ROLL:'掷',DO:'对',AFTER:'之后',COST:'消耗'};
+function renderReadout(){
+  const segs=PHASES.map(p=>{
+    const list=columns[p]; if(!list.length) return null;
+    const items=list.map(a=>{
+      const v=a.values; let d=a.label.replace(/^[A-KW]\d*\s*/,'');
+      if(a.key==='resource_recovery')d=`回复 ${v.resource} ${v.amount}`; else if(a.key==='cost_ap')d=`消耗 ${v.amount} AP`;
+      else if(a.key==='cost_energy')d=`消耗 ${v.amount} 能量`; else if(a.key==='cost_durability')d=`消耗 ${v.amount} 耐久`;
+      else if(a.key==='direct_damage')d=`造成 ${v.flat_value} 伤害(${v.damage_mode})`; else if(a.key==='in_range')d=`射程 ${v.min_range}~${v.max_range}`;
+      else if(a.key==='hp_compare')d=`HP ${v.op} ${v.value}`; else if(a.key==='cooldown')d=`冷却 ${v.cooldown} 回合`;
+      else if(a.key==='roll_segments')d=`d${v.sides} 二分`; else if(a.key==='manual_roll')d='手动掷骰';
+      else if(a.key==='modify_stat')d=`属性 ${v.target_stat} ${v.value>0?'+':''}${v.value}`; else if(a.key==='shield')d=`护盾 ${v.value}`;
+      else if(a.key==='displace')d=`位移 ${v.mode} ${v.distance} 格`; else if(a.key==='spawn_unit')d=`生成 ${v.count} 单位`;
+      else if(a.key==='trigger_entry')d=`联动词条 ${v.entry_id||'(未填)'}`; else if(a.key==='hit_callback')d=`命中/击杀回调(${v.on})`;
+      else if(a.key==='cleanup')d=`驱散 ${v.scope}`; else if(a.key==='grant_extra_turn')d=`额外 ${v.count} 回合`;
+      const warn=a.fields.some(f=>f.type==='text'&&!String(v[f.key]??'').trim());
+      return `<span class="seg">${d}</span>${warn?' <span class="warn">⚠未填</span>':''}`;
+    }).join('；');
+    return `<div><b>${SEG_WORD[p]}</b> ${items}</div>`;
+  }).filter(Boolean);
+  readout.innerHTML=segs.length?segs.join(''):'<span class="warn">尚未添加任何原子</span>';
+}
+function updateScore(){
+  let s=0;
+  if(columns.WHEN.length)s+=20; if(columns.DO.length)s+=30; if(columns.COST.length)s+=20;
+  if(columns.IF.length||columns.ROLL.length)s+=10; if(columns.AFTER.length)s+=5;
+  let bad=0; PHASES.forEach(p=>columns[p].forEach(a=>a.fields.forEach(f=>{if(f.type==='text'&&!String(a.values[f.key]??'').trim())bad++;})));
+  document.getElementById('score').textContent=Math.max(0,s-bad*5);
+}
+
+/* ============ 六边形命中 ============ */
+const hexMain=document.getElementById('hexMain');
+const sectors=[...document.querySelectorAll('.sector')];
+const center=document.querySelector('.hex-center');
+function sectorIndexAt(cx,cy){
+  const r=hexMain.getBoundingClientRect();
+  const dx=(cx-r.left)-r.width/2, dy=(cy-r.top)-r.height/2;
+  const R=r.height/2,a=R*Math.sqrt(3)/2;
+  const inHex=Math.abs(dx)<=a+1&&Math.abs(dx*0.5+dy*-0.866)<=a+1&&Math.abs(dx*0.5+dy*0.866)<=a+1;
+  if(!inHex)return -1;
+  let ang=Math.atan2(dy,dx)*180/Math.PI; if(ang<0)ang+=360;
+  for(let i=0;i<6;i++){const st=(270+i*60)%360; if((ang-st+360)%360<60)return i;}
+  return -1;
+}
+hexMain.addEventListener('click',e=>{
+  if(e.target.closest('.hex-center'))return;
+  const idx=sectorIndexAt(e.clientX,e.clientY); if(idx<0)return;
+  setPhase(sectors[idx].dataset.name);
+});
+center.addEventListener('click',e=>{e.stopPropagation();const all=[...sectors].every(s=>s.classList.contains('open'));sectors.forEach(s=>s.classList.toggle('open',!all));});
+document.getElementById('btnOpenAll').onclick=()=>sectors.forEach(s=>s.classList.add('open'));
+document.getElementById('btnReset').onclick=()=>{PHASES.forEach(p=>columns[p]=[]);expandedUid=null;sectors.forEach(s=>s.classList.remove('open'));closeAdd();renderCards();renderReadout();updateScore();};
+document.getElementById('btnSim').onclick=()=>{
+  const out=document.getElementById('simOut');
+  out.textContent=(columns.WHEN.length&&columns.DO.length)?'✔ 已发送 dry-run：WHEN→DO（接 /hub-config/test-skill）':'⚠ 至少需 WHEN + DO';
+};
+
+/* ============ 初始化 ============ */
+setPhase('DO');renderCards();renderReadout();updateScore();
+</script>
+</body>
+</html>

@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条靶场 · Tag Range（独立测试页）</title>
+<style>
+  :root{ --gold:#ffb000; --gold2:#ffd597; --bg:#0a1628; --panel:rgba(14,22,40,.85);
+         --line:rgba(255,176,0,.22); --txt:#ffe9c2; --dim:#8ba0c0; --ok:#3ecf8e; --err:#ff6b6b; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:12px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  header{padding:9px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+  header b{color:var(--gold)}
+  header .sub{color:var(--dim);font-size:11px}
+  .wrap{display:grid;grid-template-columns:280px 1fr 330px;gap:8px;padding:8px;height:calc(100vh - 42px)}
+  .col{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+       display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .ch{padding:7px 10px;color:var(--gold2);font-size:11px;border-bottom:1px solid var(--line)}
+  .cb{flex:1;overflow:auto;padding:8px 10px}
+  label{display:block;color:var(--dim);font-size:11px;margin:7px 0 3px}
+  input,select,textarea{width:100%;background:rgba(6,12,24,.85);color:var(--txt);
+       border:1px solid var(--line);border-radius:5px;padding:4px 6px;font-size:11px}
+  .row{display:flex;gap:5px}
+  .row>*{flex:1}
+  button{background:rgba(255,176,0,.12);border:1px solid rgba(255,176,0,.35);color:var(--gold2);
+       border-radius:6px;padding:5px 9px;cursor:pointer;font-size:11px}
+  button:hover{border-color:var(--gold)}
+  button.p{background:var(--gold);color:#0a1628;font-weight:600;border-color:var(--gold)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .btns{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+  .card{border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px}
+  .card h4{margin:0 0 6px;color:var(--gold2);font-size:11px;font-weight:600}
+  /* 棋盘：真实六边形（轴向坐标 q,r 尖顶六边形，15×15） */
+  .boardwrap{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;min-height:0}
+  svg#board{background:rgba(6,12,24,.55);border:1px solid var(--line);border-radius:8px}
+  .hex{cursor:pointer}
+  .hex:hover{stroke:var(--gold);stroke-width:2}
+  .hex.sel{stroke:var(--gold);stroke-width:3}
+  .unit-badge{stroke-width:2}
+  .hpbar-bg{fill:rgba(255,255,255,.18)}
+  .hpbar{fill:var(--ok)}
+  pre{margin:0;padding:8px;background:rgba(6,12,24,.85);border:1px solid var(--line);
+      border-radius:6px;font-size:10.5px;color:#b9cbe6;max-height:100%;overflow:auto;white-space:pre-wrap}
+  .log-line{padding:3px 6px;border-radius:4px;margin-bottom:3px;font-size:11px}
+  .log-line.ok{background:rgba(16,48,34,.7);color:#8fe3b6}
+  .log-line.err{background:rgba(60,16,20,.7);color:#ff9a9a}
+  .log-line.tag{background:rgba(255,176,0,.12);color:var(--gold2)}
+  .hint{color:var(--dim);font-size:10.5px}
+  /* 词条下拉勾选（选项来自运行时 /combat-glossary/tag-config） */
+  .picker{max-height:104px;overflow:auto;border:1px solid var(--line);border-radius:5px;
+          padding:4px 6px;background:rgba(6,12,24,.6)}
+  .picker label{display:flex;align-items:center;gap:5px;margin:2px 0;color:var(--txt);font-size:11px;cursor:pointer}
+  .picker input{width:auto;flex:none;accent-color:var(--gold)}
+  .picker .none{color:var(--dim);font-size:10.5px}
+  .picker label b{font-weight:600}
+  .picker label i{color:var(--dim);font-style:normal;font-size:9.5px;margin-left:auto}
+  /* 逐个体靶子配置表 */
+  .trows{display:flex;flex-direction:column;gap:4px}
+  .trow{display:grid;grid-template-columns:34px 30px 30px 38px 34px 34px 1fr 62px 1fr 22px;
+        gap:4px;align-items:center}
+  .trow .idx{color:var(--gold2);font-size:10px}
+  .trow input,.trow select{padding:3px 4px;font-size:10.5px}
+  .trow .x{background:transparent;border:1px solid rgba(255,92,92,.45);color:#ff8f8f;
+           border-radius:4px;cursor:pointer;padding:1px 4px;font-size:11px}
+  .card h4 .mini{margin-left:6px;background:rgba(255,176,0,.15);border:1px solid rgba(255,176,0,.35);
+                 color:var(--gold2);border-radius:5px;padding:1px 6px;cursor:pointer;font-size:10.5px}
+  .tagline{display:flex;align-items:center;gap:4px;font-size:10px}
+</style>
+</head>
+<body>
+<header>
+  <b>词条靶场 · Tag Range</b>
+  <span class="sub">独立测试页 · 直连真实战斗核心（同源 /api/ → 网关）</span>
+  <span class="sub" id="who" style="margin-left:auto"></span>
+</header>
+
+<div class="wrap">
+  <!-- 左：登录 + 配置 -->
+  <div class="col">
+    <div class="ch">① 登录 / 靶场配置</div>
+    <div class="cb">
+      <div class="card">
+        <h4>登录（需现有账号）</h4>
+        <div class="row"><input id="user" placeholder="用户名" /><input id="pass" type="password" placeholder="密码" /></div>
+        <div class="btns"><button class="p" onclick="login()">登录</button>
+          <button onclick="register()">注册测试账号</button></div>
+        <div class="hint">注册会创建 username/email/password 的普通账号</div>
+      </div>
+
+      <div class="card">
+        <h4>战场</h4>
+        <select id="bf"></select>
+        <div class="btns"><button onclick="loadBf()">刷新战场列表</button></div>
+      </div>
+
+      <div class="card">
+        <h4>攻击方（基准机甲）</h4>
+        <div class="row"><label style="flex:1">近战<input id="atkMelee" type="number" value="12" /></label>
+          <label style="flex:1">射击<input id="atkRanged" type="number" value="8" /></label></div>
+        <label>攻击手段（必须由技能承载，无「普通攻击」）</label>
+        <select id="atkSkill">
+          <option value="basic_melee">近战攻击（近战 · 射程1 · kinetic）</option>
+          <option value="basic_ranged">远程攻击（远程 · 射程3 · kinetic）</option>
+          <option value="sweep">扫射 Sweep（远程 · 射程3 · 1d6：1-3 精准单体 -2 / 4-6 范围均摊）</option>
+        </select>
+        <label>脚底地形 terrain</label>
+        <select id="atkTerrain" class="terr"></select>
+        <label>攻击方装配词条（可多选）</label>
+        <div class="picker" id="atkTagsSel"><span class="none">（登录后加载）</span></div>
+      </div>
+
+      <div class="card">
+        <h4>靶子（逐个体配置）
+          <button class="mini" onclick="addTarget()">＋ 加靶</button>
+          <button class="mini" onclick="fillDefault()">默认站位</button>
+        </h4>
+        <div id="tRows" class="trows"></div>
+        <div class="hint" style="margin-top:5px">
+          每行一个靶子：坐标 q / r · HP · AP · 可移动 · 抗性 · 地形 · 词条（<b>填中文名</b>，逗号分隔）
+        </div>
+        <datalist id="tagList"></datalist>
+      </div>
+
+      <div class="btns">
+        <button class="p" onclick="setup()">② 建局并部署</button>
+        <button onclick="endDeploy()">③ 结束部署</button>
+        <button onclick="refresh()">刷新状态</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 中：棋盘 -->
+  <div class="col">
+    <div class="ch">棋盘（点靶子选目标 · 点空格把攻击方移过去）</div>
+    <div class="cb" style="display:flex;flex-direction:column;align-items:center">
+      <div class="boardwrap"><svg id="board"></svg></div>
+      <div class="hint" style="margin-top:4px">六边形战场 15×15 · 轴向坐标 (q,r) · 点六边形=移动攻击方 / 点靶子=选目标</div>
+      <div class="btns" style="justify-content:center">
+        <button class="p" onclick="attack()">④ 发起攻击</button>
+        <button onclick="endTurn()">结束回合</button>
+        <button onclick="reset()">重置靶场</button>
+      </div>
+      <div class="hint" id="selInfo" style="margin-top:6px"></div>
+    </div>
+  </div>
+
+  <!-- 右：战报 -->
+  <div class="col">
+    <div class="ch">结算与战报</div>
+    <div class="cb" style="display:flex;flex-direction:column">
+      <div id="logs" style="flex:1;overflow:auto"></div>
+      <div class="ch" style="border-top:1px solid var(--line);border-bottom:none">原始响应</div>
+      <pre id="raw" style="max-height:220px"></pre>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = '/api';
+let token = localStorage.getItem('tr_token') || '';
+let battleId = '';
+let attackerId = '';
+let selTarget = '';
+let units = [];
+
+function hdr(){ return { 'Content-Type':'application/json', ...(token?{Authorization:'Bearer '+token}:{}) }; }
+async function api(method, path, body){
+  const r = await fetch(API+path, { method, headers: hdr(), body: body?JSON.stringify(body):undefined });
+  let j=null; try{ j = await r.json(); }catch{ j = { _text:'(非 JSON)' }; }
+  if(r.status===401) log('err','未授权 401 —— 请先登录');
+  return { status:r.status, data:j };
+}
+function log(kind, text){
+  const d=document.createElement('div'); d.className='log-line '+kind; d.textContent=text;
+  $('logs').appendChild(d); $('logs').scrollTop = $('logs').scrollHeight;
+}
+function raw(o){ $('raw').textContent = JSON.stringify(o,null,2); }
+
+async function login(){
+  const u=$('user').value.trim(), p=$('pass').value;
+  if(!u||!p){ log('err','请填用户名与密码'); return; }
+  const r = await api('post','/auth/login',{ username:u, password:p });
+  if(r.data && r.data.token){ token=r.data.token; localStorage.setItem('tr_token',token);
+    $('who').textContent = '已登录：'+(r.data.user?.username||u); log('ok','登录成功'); await loadBf(); }
+  else log('err','登录失败：'+(r.data?.message||r.data?.error||r.status));
+}
+async function register(){
+  const u=$('user').value.trim()||('range'+Date.now().toString().slice(-5));
+  const p=$('pass').value||'range123456';
+  const r = await api('post','/auth/register',{ username:u, email:u+'@range.local', password:p });
+  if(r.data && r.data.token){ token=r.data.token; localStorage.setItem('tr_token',token);
+    $('user').value=u; $('pass').value=p;
+    $('who').textContent='已注册并登录：'+u; log('ok','注册成功（账号 '+u+' / 密码 '+p+'）'); await loadBf(); }
+  else log('err','注册失败：'+(r.data?.message||r.data?.error||r.status));
+}
+async function loadBf(){
+  const r = await api('get','/map/battlefields');
+  const list = (r.data && (r.data.battlefields||r.data.data||r.data)) || [];
+  $('bf').innerHTML = list.map(b=>`<option value="${b.id}">${b.name||b.id}</option>`).join('')
+    || '<option value="">（无可用战场）</option>';
+  log(r.status===200?'ok':'err', `战场列表 ${list.length} 项`);
+  await loadTagOptions();
+}
+
+/* ---- 站位：攻击方固定 (8,8)，靶子可手动指定坐标 ---- */
+const ATK_Q = 8, ATK_R = 8;                       // ★ 攻击方固定站位
+const RING = [[7,8],[9,8],[8,7],[8,9],[7,7],[9,9],[6,8],[10,8],[6,9],[10,7],[7,9],[9,7]];
+function clamp(v){ return Math.max(0, Math.min(14, Math.round(+v || 0))); }
+/** ★ 棋盘标注：unitId → 显示名（测试机 / 靶1…） */
+const UNIT_LABEL = {};
+/** ★ 逐个体靶子配置：数量/坐标/HP/AP/可移动/抗性/地形/词条 均个别设置 */
+let TARGETS = [];
+function mkTarget(o){
+  return { q: 8, r: 6, hp: 30, ap: 1, move: 0, res: '', terrain: 'moon', tags: '', ...(o || {}) };
+}
+function defaultTargets(n){
+  return Array.from({ length: n }, (_, i) => mkTarget({ q: RING[i % RING.length][0], r: RING[i % RING.length][1] }));
+}
+function setT(i, k, v){
+  const t = TARGETS[i]; if (!t) return;
+  t[k] = ['q', 'r', 'hp', 'ap', 'move'].includes(k) ? (v === '' ? '' : Number(v)) : v;
+}
+function addTarget(){ TARGETS.push(mkTarget({ q: 8, r: 6 })); renderTargets(); }
+function delTarget(i){ TARGETS.splice(i, 1); renderTargets(); }
+function fillDefault(){
+  const n = TARGETS.length || 3;
+  TARGETS = Array.from({ length: n }, (_, i) => mkTarget({ ...(TARGETS[i] || {}), q: RING[i % RING.length][0], r: RING[i % RING.length][1] }));
+  renderTargets();
+  log('ok', `已重置 ${n} 个靶子站位（环绕 ${ATK_Q},${ATK_R}）`);
+}
+function renderTargets(){
+  const box = $('tRows'); if (!box) return;
+  box.innerHTML = TARGETS.map((t, i) => `
+    <div class="trow">
+      <span class="idx">靶${i + 1}</span>
+      <input title="q" value="${t.q}" oninput="setT(${i},'q',this.value)" />
+      <input title="r" value="${t.r}" oninput="setT(${i},'r',this.value)" />
+      <input title="HP" type="number" value="${t.hp}" oninput="setT(${i},'hp',this.value)" />
+      <input title="行动点AP" type="number" value="${t.ap}" oninput="setT(${i},'ap',this.value)" />
+      <input title="可移动" type="number" value="${t.move}" oninput="setT(${i},'move',this.value)" />
+      <select title="防具抗性" onchange="setT(${i},'res',this.value)">
+        <option value="" ${t.res === '' ? 'selected' : ''}>无抗性</option>
+        <option value="kinetic" ${t.res === 'kinetic' ? 'selected' : ''}>kinetic</option>
+        <option value="beam" ${t.res === 'beam' ? 'selected' : ''}>beam</option>
+      </select>
+      <select class="terr" title="脚底地形" onchange="setT(${i},'terrain',this.value)"></select>
+      <input title="装配词条（中文名，逗号分隔）" list="tagList" placeholder="词条" value="${t.tags}" oninput="setT(${i},'tags',this.value)" />
+      <button class="x" title="删除该靶" onclick="delTarget(${i})">×</button>
+    </div>`).join('');
+  [...box.querySelectorAll('select.terr')].forEach((sel, i) => {
+    const cur = TARGETS[i]?.terrain || 'moon';
+    sel.innerHTML = TERRAIN_OPTS.map(([v, l]) =>
+      `<option value="${v}" ${cur === v ? 'selected' : ''}>${l.replace(/（.*$/, '')}</option>`).join('');
+  });
+}
+
+/* ---- 脚底地形：可选择性设置（写入 battle.map.cells[].terrain，供引擎算掩体/地形减伤）---- */
+const TERRAIN_OPTS = [
+  ['moon','月面（默认 · 无额外减伤）'], ['plain','平原'], ['forest','森林'], ['mountain','山地'],
+  ['water','水域'], ['ruin','废墟'], ['crystal','晶体'],
+];
+const TERR_COLOR = { moon:'#2b2b33', plain:'#1b2a44', forest:'#1d3a2c', mountain:'#2e2a3d',
+                     water:'#16304a', ruin:'#243a4a', crystal:'#1a2f3a' };
+const TERRAIN_AT = {};                 // "q,r" → terrainId（棋盘着色 + 提交用）
+function initTerrainSelects(){
+  const html = TERRAIN_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  ['atkTerrain', 'tTerrain'].forEach(id => {
+    const el = $(id);
+    if (el && !el.options.length) el.innerHTML = html;
+  });
+}
+
+/* ---- 装配词条下拉勾选：选项来自运行时（内置 + 编辑器配置出来的），一律显示中文名 ---- */
+let TAG_OPTS = [], TAG_LABELS = {}, selAtkTags = [], selTgtTags = [];
+/** 英文 id → 中文名（缺失时回退 id） */
+function tagCn(id){ return TAG_LABELS[id] || id; }
+/** 中文名 / 英文 id → 规范 id（靶子行输入的容错） */
+function tagIdOf(token){
+  const s = String(token || '').trim(); if (!s) return '';
+  if (TAG_LABELS[s]) return s;                                     // 已是 id
+  const hit = Object.keys(TAG_LABELS).find(k => TAG_LABELS[k] === s);
+  return hit || s;
+}
+async function loadTagOptions(){
+  const r = await api('get','/combat-glossary/tag-config');
+  const bi = r.data?.builtinIds || [], cfg = Object.keys(r.data?.tags || {});
+  TAG_OPTS = [...new Set([...bi, ...cfg])];
+  TAG_LABELS = r.data?.labels || {};
+  renderPickers();
+  const missing = TAG_OPTS.filter(t => !TAG_LABELS[t]);
+  log(TAG_OPTS.length ? 'ok' : 'err',
+    `可装配词条 ${TAG_OPTS.length} 项（中文名 ${TAG_OPTS.length - missing.length} 项${missing.length ? '，缺名：' + missing.join('/') : ''}）`);
+}
+function renderPickers(){
+  const build = (box, arr, set) => {
+    $(box).innerHTML = TAG_OPTS.length
+      ? TAG_OPTS.map(t => `<label title="${t}"><input type="checkbox" ${arr.includes(t) ? 'checked' : ''} `
+        + `onchange="toggleTag('${set}','${t}',this.checked)"/>`
+        + `<b>${tagCn(t)}</b><i>${t}</i></label>`).join('')
+      : '<span class="none">（未加载到词条，请先登录）</span>';
+  };
+  build('atkTagsSel', selAtkTags, 'atk');
+  const dl = $('tagList');
+  if (dl) dl.innerHTML = TAG_OPTS.map(t => `<option value="${tagCn(t)}">${t}</option>`).join('');
+}
+function toggleTag(set, t, on){
+  const arr = set === 'atk' ? selAtkTags : selTgtTags;
+  const i = arr.indexOf(t);
+  if (on && i < 0) arr.push(t);
+  if (!on && i >= 0) arr.splice(i, 1);
+}
+
+function mkUnit(id, name, faction, q, r, cfg){
+  // ★ 字段映射必须贴合引擎真实读取位置（已核查 combat.ts deploy-unit + battleStateFactory）：
+  //   currentStats 由 unitData.stats 构建；equipState 由 attributes.parts 重建；
+  //   equipped_tags 顶层透传；skills 顶层透传。
+  const u = {
+    id, unitId: id, name, faction,
+    stats: { hp: cfg.hp, melee: cfg.melee || 6, ranged: cfg.ranged || 6, mobility: 4, speed: 4, range: 1 },
+    skills: cfg.skills || [],
+    equipped_tags: cfg.tags || [],
+    actionPoints: { MOVE: cfg.move || 0, ATTACK: 1, DEFEND: 1 },
+  };
+  // ★ 装备必须走 attributes.parts：引擎用 buildEquipmentFromParts(parts) 重建 equipState，
+  //   部件上的 resistance 会经 resolveOwnedTags 自动映射为 resistance 词条。
+  if (cfg.armor || (cfg.partTags && cfg.partTags.length)) {
+    u.attributes = { parts: { '左手': {
+      slot: '左手', name: '防具', type: '防具', normalizedType: '防具',
+      resistance: cfg.res || null,
+      defense: 0, hp: 20, maxHp: 20, durability: 5, maxDurability: 5, isShield: true,
+      tags: cfg.partTags || [],
+    } } };
+  }
+  return u;
+}
+
+/** ★ 攻击手段：网关明确「无普通攻击，攻击必须由技能承载」（attack_type=melee/ranged 会被 SKILL_REQUIRED 拒绝）。
+ *  故测试机必须携带技能对象；这里给出 4 个可选（基础近战/远程 + 扫射 + 斩杀）。 */
+const ATK_SKILLS = {
+  basic_melee:  { key:'basic_melee',  name:'近战攻击', type:'近战', category:'melee',  damageType:'KINETIC', max_range:1, min_range:1 },
+  basic_ranged: { key:'basic_ranged', name:'远程攻击', type:'远程', category:'ranged', damageType:'KINETIC', max_range:3, min_range:1 },
+  sweep:        { key:'sweep',        name:'扫射',     type:'远程', category:'ranged', damageType:'KINETIC', max_range:3, min_range:1 },
+};
+function mkSkills(keys){
+  return keys.map((k, i) => ({ id: 'sk_' + k, ...(ATK_SKILLS[k] || { key:k, name:k, type:'被动', category:'passive' }), slot: null }));
+}
+
+async function setup(){
+  if(!token){ log('err','请先登录'); return; }
+  const bf = $('bf').value || [...$('bf').options].map(o=>o.value).filter(Boolean)[0];
+  if(!bf){ log('err','请选择战场（无可用战场则先创建一张）'); return; }
+  const r = await api('post','/combat',{ battlefield_id:bf });
+  // ★ 响应结构为 { success:true, battle:{ id, battlefield_id, mapName } }，id 在 battle.id 里
+  battleId = r.data?.battle?.id || r.data?.battleId || r.data?.id || '';
+  if(!battleId){ log('err','建局失败：'+JSON.stringify(r.data)); raw(r.data); return; }
+  log('ok','战局已创建 '+battleId + (r.data?.battle?.mapName ? '（地图 '+r.data.battle.mapName+'）' : ''));
+
+  attackerId = 'ATK_'+Date.now().toString().slice(-5);
+  const atk = mkUnit(attackerId,'基准机甲','earth',ATK_Q,ATK_R,{
+    hp:50, melee:+$('atkMelee').value, ranged:+$('atkRanged').value,
+    ap:2, move:3, tags:selAtkTags.slice(),
+    // 基础近战/远程 + 扫射（可选） + execute（斩杀：旧链路经 unitHasSkill 桥接）
+    skills: mkSkills(['basic_melee','basic_ranged','sweep','execute']),
+    armor:true, res:null
+  });
+  let d = await api('post',`/combat/${battleId}/deploy-unit`,{ unitId:attackerId, q:ATK_Q, r:ATK_R, unit_data:atk });
+  UNIT_LABEL[attackerId] = '测试机';
+  log(d.status<300?'ok':'err', `部署 测试机 (${ATK_Q},${ATK_R}) ${d.status} ${d.data?.error||d.data?.message||''}`);
+  if(d.status>=300) raw(d.data);
+
+  const coords = [];
+  for (let i = 0; i < TARGETS.length; i++) {
+    const cfgT = TARGETS[i];
+    const tid = 'TGT_' + i + '_' + Date.now().toString().slice(-4);
+    let q = clamp(cfgT.q), r = clamp(cfgT.r);
+    if (q === ATK_Q && r === ATK_R) r = clamp(r + 1);        // 避开测试机所在格
+    while (coords.some(c => c[0] === q && c[1] === r)) r = clamp(r + 1);
+    coords.push([q, r]);
+    const u = mkUnit(tid, '靶' + (i + 1), 'balon', q, r, {
+      hp: Number(cfgT.hp) || 30, melee: 6, ranged: 6,
+      ap: Number(cfgT.ap) || 1, move: Number(cfgT.move) || 0,
+      tags: (cfgT.tags || '').split(',').map(s => s.trim()).filter(Boolean).map(tagIdOf).filter(Boolean),
+      partTags: [], armor: !!cfgT.res, res: cfgT.res || null, skills: [],
+    });
+    const dr = await api('post', `/combat/${battleId}/deploy-unit`, { unitId: tid, q, r, unit_data: u });
+    UNIT_LABEL[tid] = '靶' + (i + 1);
+    const cn = u.equipped_tags.map(tagCn).join('+') || '无';
+    log(dr.status < 300 ? 'ok' : 'err',
+      `部署 靶${i + 1} (${q},${r}) HP${cfgT.hp} 抗性${cfgT.res || '无'} 地形${cfgT.terrain || 'moon'} 词条${cn} ${dr.status} ${dr.data?.error || dr.data?.message || ''}`);
+    if (dr.status >= 300) raw(dr.data);
+  }
+
+  // ★ 逐个体设置脚底地形（写入 battle.map.cells[].terrain；/attack 会用它算掩体减伤）
+  const at = $('atkTerrain')?.value || 'moon';
+  const terrCells = [{ q: ATK_Q, r: ATK_R, terrain: at }];
+  TERRAIN_AT[ATK_Q + ',' + ATK_R] = at;
+  TARGETS.forEach((cfgT, i) => {
+    const [q, r] = coords[i];
+    const tt = cfgT.terrain || 'moon';
+    terrCells.push({ q, r, terrain: tt });
+    TERRAIN_AT[q + ',' + r] = tt;
+  });
+  const tr = await api('post', `/combat/${battleId}/terrain-cell`, { cells: terrCells });
+  log(tr.status < 300 ? 'ok' : 'err', `地形设置 ${tr.status}（测试机 ${at} · 靶子逐个）`);
+
+  await refresh();
+}
+async function endDeploy(){
+  if(!battleId){ log('err','尚未建局'); return; }
+  const r = await api('post',`/combat/${battleId}/end-deployment`,{});
+  log(r.status<300?'ok':'err', `结束部署 ${r.status} ${r.data?.message||r.data?.error||''}`); raw(r.data);
+}
+async function refresh(){
+  if(!battleId) return;
+  const r = await api('get',`/combat/${battleId}/state`);
+  raw(r.data);
+  units = (r.data?.units && Array.isArray(r.data.units)) ? r.data.units
+        : Object.values(r.data?.units||{});
+  draw();
+}
+function uid(u){ return u.unitId || u.id; }
+function uhp(u){ return u.currentStats?.hp ?? u.hp ?? 0; }
+function umax(u){ return u.currentStats?.maxHp ?? u.maxHp ?? uhp(u); }
+
+/* ★ 真实六边形战场：轴向坐标 (q,r)，尖顶六边形，与战斗核心坐标系一致 */
+const N = 15;      // 15 × 15
+const S = 24;      // 六边形外接半径(px)
+const HW = Math.sqrt(3) * S;          // 六边形宽
+function hx(q, r){ return HW * (q + r / 2) + HW; }
+function hy(r){ return 1.5 * S * r + S; }
+function hexPath(cx, cy){
+  const p = [];
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 180 * (60 * i - 30);
+    p.push((cx + S * Math.cos(a)).toFixed(1) + ',' + (cy + S * Math.sin(a)).toFixed(1));
+  }
+  return p.join(' ');
+}
+/** 地形配色（按坐标确定性生成，营造真实战场观感） */
+const TERRAIN = ['#1b2a44','#1d3a2c','#16304a','#2e2a3d','#243a4a','#1a2f3a','#223044'];
+const TNAME  = ['平原','森林','水域','山地','废墟','晶地','平原'];
+function terrainIdx(q, r){ return (q * 31 + r * 17) % TERRAIN.length; }
+
+function draw(){
+  const svg = $('board');
+  const w = HW * (N + N / 2) + HW * 2, h = 1.5 * S * N + S * 2;
+  svg.setAttribute('width', w); svg.setAttribute('height', h);
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+  let s = '';
+  // 地形层
+  for (let r = 0; r < N; r++) for (let q = 0; q < N; q++) {
+    const cx = hx(q, r), cy = hy(r), ti = terrainIdx(q, r);
+    const over = TERRAIN_AT[q + ',' + r];                 // 手动选定的脚底地形优先
+    const fill = over ? (TERR_COLOR[over] || TERRAIN[ti]) : TERRAIN[ti];
+    const label = over ? over : TNAME[ti];
+    s += `<polygon class="hex" data-q="${q}" data-r="${r}" points="${hexPath(cx, cy)}" `
+       + `fill="${fill}" stroke="${over ? 'rgba(255,176,0,.5)' : 'rgba(255,176,0,.15)'}" stroke-width="1">`
+       + `<title>${q},${r} ${label}</title></polygon>`;
+  }
+  // 坐标标注
+  for (let r = 0; r < N; r++) for (let q = 0; q < N; q++) {
+    s += `<text x="${hx(q, r)}" y="${hy(r) + S - 4}" text-anchor="middle" font-size="7" fill="#5c7a9e">${q},${r}</text>`;
+  }
+  // 单位层
+  const occupied = new Set();
+  units.forEach(u => {
+    const q = +(u.position?.q ?? u.q ?? 0), r = +(u.position?.r ?? u.r ?? 0);
+    const cx = hx(q, r), cy = hy(r);
+    occupied.add(q + ',' + r);
+    const isAtk = uid(u) === attackerId;
+    const dead = uhp(u) <= 0;
+    const col = isAtk ? '#3ecf8e' : '#ff8f6b';
+    const pct = Math.max(0, Math.min(1, uhp(u) / Math.max(1, umax(u))));
+    const label = UNIT_LABEL[uid(u)] || (isAtk ? '测试机' : '靶');
+    s += `<g opacity="${dead ? .35 : 1}" data-u="${uid(u)}" style="cursor:pointer">`
+       + `<circle cx="${cx}" cy="${cy - 7}" r="${S * 0.6}" fill="${isAtk ? 'rgba(62,207,142,.28)' : 'rgba(255,143,107,.25)'}" `
+       + `stroke="${col}" stroke-width="${selTarget === uid(u) ? 3 : 2}"/>`
+       + `<text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="10" font-weight="700" fill="#ffe9c2">${uhp(u)}</text>`
+       + `<rect x="${cx - S * 0.42}" y="${cy + 2}" width="${S * 0.84}" height="4" fill="rgba(255,255,255,.18)" rx="2"/>`
+       + `<rect x="${cx - S * 0.42}" y="${cy + 2}" width="${(S * 0.84 * pct).toFixed(1)}" height="4" fill="${dead ? '#ff6b6b' : '#3ecf8e'}" rx="2"/>`
+       + `<text x="${cx}" y="${cy + S * 0.9}" text-anchor="middle" font-size="9.5" font-weight="700" `
+       + `fill="${isAtk ? '#8fe3b6' : '#ffb08a'}" stroke="rgba(0,0,0,.55)" stroke-width="2.5" paint-order="stroke">${label}</text></g>`;
+  });
+  svg.innerHTML = s;
+
+  [...svg.querySelectorAll('.hex')].forEach(el => {
+    el.onclick = () => {
+      const q = +el.dataset.q, r = +el.dataset.r;
+      if (occupied.has(q + ',' + r)) return;     // 有单位的格子不触发移动
+      moveTo(q, r);
+    };
+  });
+  [...svg.querySelectorAll('[data-u]')].forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const id = el.dataset.u;
+      if (id === attackerId) return;
+      selTarget = id;
+      const u = units.find(x => uid(x) === id);
+      $('selInfo').textContent = '已选目标：' + id + (u ? `（HP ${uhp(u)} / ${umax(u)}）` : '');
+      draw();
+    };
+  });
+}
+async function moveTo(q,r){
+  if(!battleId||!attackerId){ log('err','尚未建局'); return; }
+  const res=await api('post',`/combat/${battleId}/move`,{ unit_id:attackerId, q, r });
+  log(res.status<300?'ok':'err', `移动到 ${q},${r} → ${res.status} ${res.data?.message||res.data?.error||''}`);
+  raw(res.data); await refresh();
+}
+async function attack(){
+  if(!battleId){ log('err','尚未建局'); return; }
+  if(!selTarget){ log('err','请先在棋盘上点选一个靶子'); return; }
+  const key = $('atkSkill').value;
+  const sk = ATK_SKILLS[key] || { name:key };
+  const res = await api('post',`/combat/${battleId}/attack`,{
+    attacker_id: attackerId, target_id: selTarget,
+    attack_type: 'skill', skill_key: key, skill_name: sk.name,
+  });
+  const d = res.data || {};
+  const cr = d.combat_result || d.result || {};      // ★ 真实响应把结算放在 combat_result
+  const dmg = cr.final_damage ?? d.final_damage ?? '?';
+  const mode = cr.damage_mode || cr.mode || '';
+  log(res.status<300?'ok':'err',
+    `${sk.name} → ${UNIT_LABEL[selTarget]||selTarget} · ${res.status} · 伤害=${dmg}`
+    + (mode?` · 伤害模式=${mode}`:'') + ` ${cr.message||d.error||d.message||''}`);
+  if (res.status>=300 && /AP/.test(String(d.error||'')))
+    log('tag','提示：每回合仅 1 点攻击行动点 —— 点「结束回合」后可再次攻击');
+  // 掷骰（扫射：1-3 精准单体 -2 / 4-6 范围均摊）
+  const dice = cr.dice || d.dice;
+  if (dice) log('tag', `掷骰 ${dice.diceType||'1d6'}=${dice.roll}（successLine ${dice.successLine ?? '-'}）`);
+  // 伤害构成（能看到 Segment 是否 override 了谓语主伤害）
+  if (Array.isArray(cr.formula) && cr.formula.length)
+    log('tag','伤害构成：' + cr.formula.filter(f=>!f.isSubtotal).map(f=>`${f.label}=${f.value}`).join(' | '));
+  // 范围类：命中的多个目标
+  const tgs = cr.targets || d.targets;
+  if (Array.isArray(tgs) && tgs.length)
+    log('tag', `命中 ${tgs.length} 个：` + tgs.map(t =>
+      `${UNIT_LABEL[t.unitId||t.id]||t.unitId||t.id}(${t.damage ?? t.final_damage ?? '?'})`).join(' · '));
+  // Segment / 效果轨迹
+  (cr.log||[]).forEach(m=>log('tag', String(m)));
+  (d.reaction_log||[]).forEach(m=>log('tag', String(m)));
+  ((d.reaction_events)||[]).forEach(e=>log('ok','事件 '+(e.evt||JSON.stringify(e))));
+  raw(d); await refresh();
+}
+async function endTurn(){
+  if(!battleId){ log('err','尚未建局'); return; }
+  const r=await api('post',`/combat/${battleId}/end-turn`,{});
+  log(r.status<300?'ok':'err',`结束回合 ${r.status} ${r.data?.message||r.data?.error||''}`); raw(r.data); await refresh();
+}
+function reset(){ battleId=''; attackerId=''; selTarget=''; units=[]; $('logs').innerHTML=''; $('raw').textContent=''; $('selInfo').textContent=''; draw(); log('ok','已重置'); }
+
+initTerrainSelects();
+if (!TARGETS.length) TARGETS = defaultTargets(3);
+renderTargets();
+draw();
+if(token){ api('get','/auth/me').then(r=>{ if(r.data?.username){ $('who').textContent='已登录：'+r.data.username; loadBf(); } }); }
+</script>
+</body>
+</html>

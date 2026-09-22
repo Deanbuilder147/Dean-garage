@@ -57,6 +57,20 @@ const { resolveCover } = nodeRequire('../../services/combat-service/src/services
 const { pickupAirdrops } = nodeRequire('../../services/combat-service/src/services/combatCore/reactionHandlers/airdrop_drop.cjs');
 const BuffManager = nodeRequire('../../services/combat-service/src/services/combatCore/buffManager.cjs');
 const atomRegistry = nodeRequire('../../services/combat-service/src/services/combatCore/atomRegistry.cjs');
+// ★ 激活死层（防双发·统一收口）：标准 tag 处理器。仅用于 pre_attack / on_damage_taken 等
+//   与 reactionHandlers 无重叠的相位；它只"决策"不"改值"，需调用方手动应用返回的效果。
+const tagProcessor = nodeRequire('../../services/combat-service/src/services/combatCore/tagProcessor.cjs');
+// ★ M1：词条效果应用层（把「effect type → 状态变更」集中实现，调用方只声明 mutators）
+const tagEffectApplier = nodeRequire('../../services/combat-service/src/services/combatCore/tagEffectApplier.cjs');
+
+// ★ M2 迁移开关：五词条逐个迁移，**绝不同时双开**旧链路与新链路（严防双发雪崩）。
+//   置 1 = 该词条改走标准 tag 链路，并同时停掉对应旧 fireReaction 派发。
+//   MIGRATED_TAG_IDS 只放行已迁移的 tagId —— 因同一相位常挂载多个 tag
+//   （如 post_damage 同时有 execute 与 plunder），不过滤会让未迁移词条被一并评估而双发。
+const TAG_MIGRATION_EXECUTE = process.env.TAG_MIGRATION_EXECUTE === '1';
+const MIGRATED_TAG_IDS = new Set<string>([
+  ...(TAG_MIGRATION_EXECUTE ? ['execute'] : []),
+]);
 
 // ── Phase B：事件总线归一 ──────────────────────────────────────
 // 网关层面"官方点火清单"。任何 register(trigger) 不在该清单内 → 启动自检告警（死代码旁路防护）。
@@ -83,6 +97,38 @@ const DiceService = nodeRequire('../../services/combat-service/src/services/comb
 // ★ Week3：每战局掷骰 nonce 计数器（确定性种子第三步），保证同战局不同攻击步骤的掷骰序列可复现且互不串扰。
 const _battleDiceNonce = new Map<string, number>();
 const { getGlossaryConfig, saveGlossaryConfig, checkCost, consumeCost } = nodeRequire('../../services/combat-service/src/services/combatCore/configLoader.cjs');
+
+// ★ 词条配置化（2026-09-21）：把编辑器（存储A）里配置的词条定义 / 声明式 check 装载进标准 tag 链路，
+//   使策划新建词条**无需后端改码**即可参与触发与结算（方案乙）。
+//   tags   : { [id]: { name, trigger:{phase}, conditions:{required:[{check,value|ref,operator}]},
+//                      effects:[{ op:'addDamage'|'setDamage'|'kill'|..., value|args }],
+//                      params:{ priority, requires_ownership, owner, legacy_skill_key, extra_phases } } }
+//   checks : { [checkName]: { path: 'target.currentStats.hp' } }   ← 新增 check 免写解析器
+function loadTagConfigFromGlossary(): void {
+  try {
+    const cfg = (typeof getGlossaryConfig === 'function' ? getGlossaryConfig() : null) || {};
+    const reg = tagProcessor.registry;
+    if (cfg.tags && typeof cfg.tags === 'object' && reg && typeof reg.loadFromConfig === 'function') {
+      const r = reg.loadFromConfig(cfg.tags);
+      console.log(`[TagConfig] 配置化词条装载 ${r.loaded} 个` + (r.errors && r.errors.length ? `，跳过的非法定义：${JSON.stringify(r.errors)}` : ''));
+    }
+    if (cfg.checks && typeof cfg.checks === 'object') {
+      const n = tagProcessor.setDeclaredChecks(cfg.checks);
+      if (n) console.log(`[TagConfig] 声明式 check 装载 ${n} 个`);
+    }
+  } catch (err: any) {
+    console.warn('[TagConfig] 装载失败（忽略，回退内置词条）:', err && err.message);
+  }
+}
+let __tagConfigLoadedAt = 0;
+/** 热装载：节流 10s，使编辑器保存后无需重启网关即可生效 */
+function ensureTagConfigFresh(): void {
+  const now = Date.now();
+  if (now - __tagConfigLoadedAt < 10000) return;
+  __tagConfigLoadedAt = now;
+  loadTagConfigFromGlossary();
+}
+loadTagConfigFromGlossary();
 import { pushBattleState } from '../services/commPush.js';
 import { applySizeConfigOverride, snapshotSizeConfig, applySizeHp } from '../unitSize.js';
 
@@ -1504,6 +1550,14 @@ router.post('/api/combat/:battleId/initialize', authenticate, (req: Request, res
       main_射击: u.main_射击,
       main_格斗: u.main_格斗,
       main_机动: u.main_机动,
+      // ★ M5（2026-09-19）：补齐 parts 透传。
+      //   此前 initialize 建单位时不传 parts → buildEquipmentFromParts(undefined) → equipState 为空，
+      //   导致从快照/重载恢复的战斗里，装备耐久、独立 HP、防具抗性全部失效（与 deploy-unit 不一致）。
+      //   与 deploy-unit（本文件约 3321 行）保持同源：attributes.parts 优先，回退顶层 parts。
+      parts: safeParseValue(u.attributes)?.parts ?? safeParseValue(u.parts) ?? undefined,
+      // ★ M3/U1：词条装配透传（归属门控依据）；兼容直接放在 attributes 内
+      equipped_tags: Array.isArray(u.equipped_tags) ? u.equipped_tags
+        : (safeParseValue(u.attributes)?.equipped_tags ?? undefined),
     });
     // 登场即隐匿：从存档/快照载入的偷袭单位同样开局即隐匿
     if (isStealthCapableUnit(u, u.factionRoles)) applySpawnStealth(bu);
@@ -2353,7 +2407,31 @@ function runAttackInternal(battle: any, opts: any): any {
     if (ownedSkillForWeapon?.slot && isEquipmentLocked(casterUnit, ownedSkillForWeapon.slot)) {
       return { ok: false, code: 'EQUIPMENT_LOCKED', status: 400, message: `装备槽 ${ownedSkillForWeapon.slot} 已损毁锁定，技能不可用` };
     }
+    ensureTagConfigFresh(); // 配置化词条热装载（节流 10s）
     const weaponInfo = computeWeaponMobilityBonus(exeCaster, ownedSkillForWeapon?.slot || null);
+    // ★ 激活死层（防双发·统一收口）：pre_attack 相位通电（决斗/专注射击）
+    //   reactionHandlers 未注册 pre_attack（仅 post_melee_damage/on_damage_dealt/on_kill/
+    //   on_ally_attacked/on_unit_turn_start）→ 与旧派发零重叠，不会双发。
+    //   tagProcessor 仅"决策"不"改值"，故效果由本函数按返回值显式应用（见下方「pre_attack 效果应用」段）。
+    // ★ 射程信息：决斗条件依赖 target_in_range / self_in_target_range，必须由本函数补齐，
+    //   否则 TagProcessor 取到 context.targetInRange ?? false → 决斗永不触发。
+    const rfPre = ownedSkillForWeapon ? getSkillRangeFields(ownedSkillForWeapon as any) : null;
+    const attackerRange = rfPre?.maxRange ?? (casterUnit as any)?.range ?? 1;
+    const targetRange = (writeBackTarget as any)?.range ?? 1;
+    const preDist = (casterUnit?.position && writeBackTarget?.position)
+      ? hexDistanceOffset(casterUnit.position.q, casterUnit.position.r, writeBackTarget.position.q, writeBackTarget.position.r)
+      : Number.POSITIVE_INFINITY;
+    const preAttackResults = tagProcessor.processPhase('pre_attack', {
+      attacker: casterUnit,
+      target: writeBackTarget,
+      battle,
+      attackType: opts.attack_type,
+      attackDamageType: opts.attack_type === 'ranged' ? 'beam' : 'kinetic',
+      targetInRange: preDist <= attackerRange,
+      selfInTargetRange: preDist <= targetRange,
+      // 专注射击条件：本次未使用移动动作（行动池 MOVE 仍有余量即视为未移动）
+      moveActionUsed: ((casterUnit as any)?.action_points?.MOVE ?? 1) <= 0,
+    });
     const result = executor.executeUniversalSkill(
       skillKey,
       exeCaster,
@@ -2374,6 +2452,44 @@ function runAttackInternal(battle: any, opts: any): any {
       result.final_damage = Math.floor(result.final_damage * opts.damageMultiplier);
     }
 
+    // 反应事件容器（★必须先于写回区声明：on_damage_taken 抗性留痕在下方就要 push，避免 TDZ 崩溃）
+    const reactionEvents: any[] = [];
+    const reactionLog: string[] = [];
+
+    // ★ pre_attack 效果应用（防双发：pre_attack 在 reactionHandlers 无任何注册，本处是唯一应用点）
+    //   - 专注射击(focused_shot) → effect: damage_bonus_dice，取 damageBonus 加到最终伤害。
+    //   - 决斗(duel) → effect: duel_resolution，tag 声明 interrupt:true：
+    //       防御方胜 → 本次攻击伤害归零（攻击方攻击不继续）；攻击方胜 → 正常结算；
+    //       平局     → 仅记录，不自动执行卡面"同归于尽"（致死语义需设计确认，避免误杀）。
+    //     注：玩家主动决斗仍走专用端点 /resolve-duel（reactionHandlers/duel.cjs，不经过本函数），
+    //       与本处的自动判定互不干扰，不会双发。
+    // 本函数只声明"本次结算允许的状态变更口"，具体效果实现全部在 TagEffectApplier。
+    if (result) {
+      const preCtx: any = {
+        attacker: casterUnit, target: writeBackTarget, battle,
+        attackType: opts.attack_type,
+        attackDamageType: opts.attack_type === 'ranged' ? 'beam' : 'kinetic',
+      };
+      tagEffectApplier.applyTagEffects('pre_attack', preCtx, preAttackResults, {
+        addDamage: (n: number) => {
+          if (typeof result.final_damage === 'number') result.final_damage = Math.max(0, result.final_damage + n);
+        },
+        setDamage: (n: number) => { result.final_damage = Math.max(0, n); },
+        // 致死：经 applyHpDelta 同步顶层 hp 与 currentStats.hp（前端棋子真实阵亡、evaluateVictory 能读到）
+        kill: (u: any) => {
+          if (!u) return;
+          const hp = u.currentStats?.hp ?? u.hp ?? 0;
+          if (hp > 0) applyHpDelta(u, -hp);
+          if (u === writeBackTarget) result.killed = true;
+        },
+        // 代价：放弃本回合移动（consumeActionPoint 不足返回 false，不扣成负数；
+        //      MOVE+ATTACK 用满后由既有 markStandbyIfDone 置待机）
+        consumeAction: (u: any, key: string) => consumeActionPoint(u, key, 1),
+        markResult: (k: string, v: any) => { result[k] = v; },
+        log: (msg: string) => reactionLog.push(msg),
+      });
+    }
+
     // ★ Phase 32-AOE：多目标批量写回（runAttackInternal 路径）
     if (result && result.triggered !== false) {
       if (Array.isArray(result.targets) && result.targets.length > 0) {
@@ -2382,6 +2498,20 @@ function runAttackInternal(battle: any, opts: any): any {
           const bu = battle ? battle.units.get(String(t.unitId)) : null;
           if (!bu) return;
           if (typeof t.finalDamage === 'number' && t.finalDamage > 0) {
+            // ★ M1：on_damage_taken 效果经 TagEffectApplier 应用（抗性减伤等）
+            let aoeDmg = t.finalDamage;
+            const dtCtx: any = {
+              attacker: casterUnit, target: bu, battle,
+              attackType: opts.attack_type,
+              attackDamageType: result?.damage_kind || (opts.attack_type === 'ranged' ? 'beam' : 'kinetic'),
+              damageDealt: t.finalDamage,
+            };
+            tagEffectApplier.applyTagEffects('on_damage_taken', dtCtx, tagProcessor.processPhase('on_damage_taken', dtCtx), {
+              addDamage: (n: number) => { aoeDmg = Math.max(0, aoeDmg + n); },
+              setDamage: (n: number) => { aoeDmg = Math.max(0, n); },
+              log: (msg: string) => reactionLog.push(msg),
+            });
+            t.finalDamage = aoeDmg;
             // ★ 统一 HP 写回（同步顶层 hp 与 currentStats.hp，使前端棋子真实扣血）
             applyHpDelta(bu, -t.finalDamage);
             t.killed = ((bu.currentStats?.hp ?? 0) <= 0);
@@ -2410,6 +2540,18 @@ function runAttackInternal(battle: any, opts: any): any {
       } else if (writeBackTarget) {
         // 单目标写回 ★ 统一经 applyHpDelta 同步顶层
         if (typeof result.final_damage === 'number' && result.final_damage > 0) {
+          // ★ M1：on_damage_taken 效果经 TagEffectApplier 应用（抗性减伤等）
+          const dtCtx: any = {
+            attacker: casterUnit, target: writeBackTarget, battle,
+            attackType: opts.attack_type,
+            attackDamageType: result?.damage_kind || (opts.attack_type === 'ranged' ? 'beam' : 'kinetic'),
+            damageDealt: result.final_damage,
+          };
+          tagEffectApplier.applyTagEffects('on_damage_taken', dtCtx, tagProcessor.processPhase('on_damage_taken', dtCtx), {
+            addDamage: (n: number) => { result.final_damage = Math.max(0, result.final_damage + n); },
+            setDamage: (n: number) => { result.final_damage = Math.max(0, n); },
+            log: (msg: string) => reactionLog.push(msg),
+          });
           applyHpDelta(writeBackTarget, -result.final_damage);
         }
         if (typeof result.heal_amount === 'number' && result.heal_amount > 0) {
@@ -2437,10 +2579,24 @@ function runAttackInternal(battle: any, opts: any): any {
     }
 
     // ===== H2/H3/H5 反应钩子派发（斩杀/再动/抢夺/援助/幸运）=====
-    const reactionEvents: any[] = [];
-    const reactionLog: string[] = [];
+    // 【去重与桥接门控 · 严防双发雪崩】
+    // 以下 5 个 fireReaction 触发是这些词条的【唯一生效实现】：
+    //   post_melee_damage=斩杀 / on_damage_dealt=抢夺 / on_kill=再动 / on_ally_attacked=援助 / on_unit_turn_start=幸运。
+    // 标准 tag 系统（tags/execute, tags/plunder, tags/reattack, tags/assist, tags/luck）虽挂在
+    //   post_damage / on_kill / on_ally_attacked / turn_start 上，但 tagProcessor 仅"决策"不"改值"
+    //   （instant_kill 不置 HP=0、plunder_attempt 不夺武、grant_extra_turn 不授回合），属未接执行器的空壳。
+    // 因此：斩杀/抢夺/再动/援助/幸运 继续走 reactionHandlers（唯一真相源），其对应标准 tag 保持休眠；
+    //   绝不再补 fire tagProcessor('post_damage'/'on_kill'/'on_ally_attacked')，否则与旧派发双发雪崩。
+    // 新通电的死层仅限与 reactionHandlers 无重叠的相位：pre_attack（决斗/专注射射）、on_damage_taken（抗性）。
+    // （reactionEvents/reactionLog 已在上方写回区前声明，此处仅挂广播/日志闭包）
     const broadcast = (evt: string, payload: any) => { reactionEvents.push({ evt, payload }); };
     const rlog = (m: string) => { reactionLog.push(m); };
+    // 合并 pre_attack 通电留痕（仅可视化，不应用效果；防双发）
+    (preAttackResults || []).forEach((r: any) => {
+      if (r && r.effects && r.effects.length) {
+        reactionLog.push(`[pre_attack] ${r.tagName}: ${(r.effects || []).map((e: any) => e.message || e.type).join('; ')}`);
+      }
+    });
     const dmg = result?.final_damage ?? 0;
     const reactionCtx: any = {
       battleState: battle,
@@ -2472,8 +2628,74 @@ function runAttackInternal(battle: any, opts: any): any {
       }
     }
     // H2 斩杀：近战伤害结算后，目标 HP<5 掷骰致死
+    // ★ M2 迁移：TAG_MIGRATION_EXECUTE=1 时改走标准 tag（post_damage → execute），
+    //   并**停掉**旧 post_melee_damage 派发（二选一，绝不双开）。
+    //   只放行 MIGRATED_TAG_IDS（当前仅 execute），避免同相位的 plunder 被一并评估
+    //   而与 on_damage_dealt 的 steal 双发。
     if (writeBackTarget && dmg > 0) {
-      fireReaction('post_melee_damage', reactionCtx);
+      if (TAG_MIGRATION_EXECUTE) {
+        const pdCtx: any = {
+          attacker: casterUnit,
+          target: writeBackTarget,
+          battle,
+          attackType: opts.attack_type,
+          attackDamageType: opts.attack_type === 'ranged' ? 'beam' : 'kinetic',
+          damageDealt: dmg,
+        };
+        const pdResults = tagProcessor
+          .processPhase('post_damage', pdCtx)
+          .filter((r: any) => MIGRATED_TAG_IDS.has(r.tagId));
+        if (pdResults.length) {
+          const pdOut: any = tagEffectApplier.applyTagEffects('post_damage', pdCtx, pdResults, {
+            // 斩杀致死：把 HP 直接归零（经 applyHpDelta 保证顶层与 currentStats 同步，
+            // 使下方 on_kill 判定 hp<=0 成立 → 再动能正常接续）
+            kill: (u: any) => {
+              const hp = (u?.currentStats?.hp ?? u?.hp ?? 0);
+              if (hp > 0) applyHpDelta(u, -hp);
+            },
+            // 汲取类（resource_recovery 原子）：治疗攻击方
+            heal: (n: number) => {
+              const amt = Math.max(0, Math.round(Number(n) || 0));
+              if (amt > 0 && casterUnit) applyHpDelta(casterUnit, amt);
+              return amt > 0;
+            },
+            // 抢夺「接受后伤害减半」（refund_damage 原子）：ratio 已在 applier 按本次伤害折算为绝对值
+            refundDamage: (n: number) => {
+              const amt = Math.max(0, Math.round(Number(n) || 0));
+              if (!amt || !writeBackTarget) return false;
+              applyHpDelta(writeBackTarget, amt);
+              if (typeof result?.final_damage === 'number') {
+                result.final_damage = Math.max(0, result.final_damage - amt);
+              }
+              return true;
+            },
+            // 待决交互（援助/抢夺/幸运）：挂起到 battle + 广播弹窗，10s 超时按「放弃」处理
+            // 注：第二段结算需走 resolvePending（配套端点待建，见 docs 方案第九节）
+            pendInteraction: (info: any) => {
+              const pend = {
+                ...(info || {}),
+                attackerId: (casterUnit as any)?.unitId ?? (casterUnit as any)?.id ?? null,
+                expireAt: Date.now() + 10000,
+                resolved: false,
+              };
+              // rawDamage：本次实际伤害，供第二段按"伤害减半"回补（resolvePending plunder 分支消费）
+              pend.rawDamage = dmg;
+              if (battle) (battle as any).pendingTagReaction = pend;
+              broadcast('tag_pending', pend);
+              reactionLog.push(`[pending] ${info?.tagName || info?.kind || '待决交互'}：等待玩家选择（10s 超时自动放弃）`);
+              return true;
+            },
+            markResult: (k: string, v: any) => { if (result) (result as any)[k] = v; },
+            log: (msg: string) => reactionLog.push(msg),
+          });
+          // 前端战报/弹窗依赖 execute_lethal 事件（旧链路由 lethal.cjs 广播），迁移后须补齐
+          if (pdOut?.applied?.some((a: any) => a.tagId === 'execute' && a.applied)) {
+            broadcast('execute_lethal', { targetId: (writeBackTarget as any)?.unitId ?? (writeBackTarget as any)?.id });
+          }
+        }
+      } else {
+        fireReaction('post_melee_damage', reactionCtx);
+      }
     }
     // 击杀 → 再动（reactivate）
     if (writeBackTarget && (writeBackTarget.currentStats?.hp ?? 0) <= 0) {
@@ -3185,7 +3407,8 @@ router.post('/api/combat/:battleId/deploy-unit', authenticate, (req: Request, re
     currentStats: safeParseValue(unitData.stats ?? unit_data?.stats) ?? { attack: 10, defense: 10, mobility: 5, speed: 5, hp: 100 },
     skills: safeParseValue(unitData.skills ?? unit_data?.skills) ?? [],
     statusEffects: [],
-    actionPoints: { MOVE: 1, ATTACK: 1, DEFEND: 1 },
+    // ★ 靶场需要：允许 unit_data 覆盖行动点配置（缺省仍为 MOVE/ATTACK/DEFEND 各 1）
+    actionPoints: safeParseValue(unitData.actionPoints ?? unit_data?.actionPoints) ?? { MOVE: 1, ATTACK: 1, DEFEND: 1 },
     // Phase 30-Cover: 战场端渲染补全字段（faction/name/codename/type + 七视图 viewUrls）
     faction: unitData.faction ?? unit_data?.faction,
     // 方案A：部署即写入轮转角色（与 factionRoles 还原同源），作为后续逻辑判定依据
@@ -3203,6 +3426,12 @@ router.post('/api/combat/:battleId/deploy-unit', authenticate, (req: Request, re
     main_机动: unitData.main_机动 ?? unit_data?.main_机动,
     // 阶段二：传入归一化部件以构建装备耐久/独立 HP 状态
     parts: safeParseValue(unitData.attributes)?.parts ?? safeParseValue(unit_data?.attributes)?.parts,
+    // ★ M3/U1：词条装配透传（归属门控依据）
+    equipped_tags: (() => {
+      const arr = unitData.equipped_tags ?? safeParseValue(unitData.attributes)?.equipped_tags
+        ?? unit_data?.equipped_tags ?? safeParseValue(unit_data?.attributes)?.equipped_tags;
+      return Array.isArray(arr) ? arr : undefined;
+    })(),
   });
 
   battle.units.set(String(unitId), deployedUnit);
@@ -4209,5 +4438,100 @@ router.post('/api/combat/:battleId/resolve-cover', (req: any, res: any) => {
     return res.json({ resolved: result.resolved, choice: result.choice, shared: result.shared, countered: result.countered });
   } catch (err: any) {
     return res.status(500).json({ error: 'RESOLVE_COVER_FAILED', message: err?.message || String(err) });
+  }
+});
+
+// ★ 待决交互（PENDING）第二段：通用 tag 结算端点（援助 assist / 抢夺 plunder / 幸运 luck）
+//   第一段由 post_damage 的 pendInteraction 挂起到 battle.pendingTagReaction 并广播 tag_pending；
+//   本端点按玩家选择结算。**超时以 expireAt 绝对时间戳为权威判定**（与 cover.cjs 同策略），
+//   setTimeout 仅作触发器——避免时钟/请求延迟导致误判。
+router.post('/api/combat/:battleId/resolve-tag-pending', (req: any, res: any) => {
+  try {
+    const { battleId } = req.params;
+    const battle = requireBattle(battleId);
+    if (!battle) return res.status(404).json({ error: 'BATTLE_NOT_FOUND' });
+    const pend = (battle as any).pendingTagReaction;
+    if (!pend) return res.status(409).json({ resolved: false, reason: 'NO_PENDING' });
+    if (pend.resolved) return res.status(409).json({ resolved: false, reason: 'ALREADY_RESOLVED' });
+
+    const expired = Date.now() > Number(pend.expireAt || 0);
+    let choice = req.body?.choice;
+    if (expired) choice = { mode: 'give_up', accept: false }; // 超时 → 按"放弃"继续
+
+    const units: any = (battle as any).units;
+    const getUnit = (id: any) => (units && typeof units.get === 'function' && id != null ? units.get(String(id)) : null);
+    const target = getUnit(pend.targetId);
+    const attacker = getUnit(pend.attackerId);
+
+    const logs: string[] = [];
+    const out: any = tagEffectApplier.resolvePending(
+      pend.kind || pend.tagName,
+      choice,
+      { target, attacker, helper: attacker, rawDamage: Number(pend.rawDamage || 0), battle },
+      {
+        // 抢夺「接受」→ 回补本次伤害的一半（伤害已扣过，故回补=把血加回来）
+        refundDamage: (v: number) => {
+          const amt = Math.max(0, Math.round(Number(v) || 0));
+          if (amt > 0 && target) applyHpDelta(target, amt);
+          return amt > 0;
+        },
+        // 抢夺 → 转移武器部件（目标 → 攻击方）
+        transferWeapon: (from: any, to: any) => {
+          if (!from || !to) return false;
+          const eq = Array.isArray(from.equipState) ? from.equipState : null;
+          if (!eq) return false;
+          const idx = eq.findIndex((p: any) => p && (p.type === '武器' || p.type === 'weapon') && !p.destroyed);
+          if (idx < 0) return false;
+          const [weapon] = eq.splice(idx, 1);
+          if (!Array.isArray(to.equipState)) to.equipState = [];
+          to.equipState.push(weapon);
+          return true;
+        },
+        addDamage: (v: number) => {
+          const amt = Math.round(Number(v) || 0);
+          if (amt !== 0 && target) applyHpDelta(target, -amt);
+          return true;
+        },
+        consumeAction: () => true,
+        log: (m: string) => logs.push(m),
+      },
+    );
+
+    (battle as any).pendingTagReaction = null;
+    battleStore.set(battleId, battle); // 触发实时推送
+    return res.json({ resolved: true, expired, kind: pend.kind || pend.tagName, choice, logs, reason: out?.reason || null });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'RESOLVE_TAG_PENDING_FAILED', message: err?.message || String(err) });
+  }
+});
+
+// ★ 靶场用：设置指定格子的地形（供测试「脚底地形」的掩体/地形减伤）。
+//   原理：/attack 会把 buildTerrainMap(battle) 传给引擎，而地形图从 battle.map.cells[].terrain 构建。
+router.post('/api/combat/:battleId/terrain-cell', authenticate, (req: any, res: any) => {
+  try {
+    const { battleId } = req.params;
+    const battle = requireBattle(battleId);
+    if (!battle) return res.status(404).json({ error: 'BATTLE_NOT_FOUND' });
+    const cellsIn = req.body?.cells;
+    if (!Array.isArray(cellsIn) || !cellsIn.length) {
+      return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'cells 必填（[{q,r,terrain}]）' });
+    }
+    const b: any = battle;
+    b.map = b.map || {};
+    if (!Array.isArray(b.map.cells)) b.map.cells = [];
+    const applied: string[] = [];
+    for (const c of cellsIn) {
+      const q = Number(c?.q), r = Number(c?.r);
+      if (!Number.isFinite(q) || !Number.isFinite(r) || !c?.terrain) continue;
+      const found = b.map.cells.find((x: any) => Number(x.q) === q && Number(x.r) === r);
+      if (found) found.terrain = c.terrain;
+      else b.map.cells.push({ q, r, terrain: c.terrain });
+      applied.push(`${q},${r}=${c.terrain}`);
+    }
+    battleStore.set(battleId, battle); // 触发实时推送
+    const tm = buildTerrainMap(battle);
+    return res.json({ success: true, applied, terrainMapCount: Object.keys(tm).length, terrainMap: tm });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'TERRAIN_SET_FAILED', message: err?.message || String(err) });
   }
 });

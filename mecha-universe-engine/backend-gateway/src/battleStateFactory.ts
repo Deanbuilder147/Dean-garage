@@ -117,6 +117,8 @@ export interface CreateBattleUnitParams {
   statusEffects?: StatusEffect[];
   /** 自定义行动点配置，不传则使用默认 { MOVE: 1, ATTACK: 1 } */
   actionPoints?: Record<string, number>;
+  /** ★ M3/U1：词条装配（机体天生携带的被动词条 id），归属门控依据 */
+  equipped_tags?: string[];
   // Phase 30-Cover: 战场端渲染补全字段
   faction?: string;
   /** 方案A：轮转角色(attack/defense/ambush)，逻辑判定(敌我/可见/胜负)唯一依据。缺省由 resolveRole 从 factionRoles 推导。 */
@@ -227,6 +229,8 @@ export function createBattleUnit(params: CreateBattleUnitParams): BattleUnit {
     main_机动: params.main_机动,
     // 阶段二：从部件构建装备状态；移动范围与基准机动取自 stats
     equipState: buildEquipmentFromParts(params.parts),
+    // ★ M3/U1：词条装配透传（归属门控依据）
+    equipped_tags: Array.isArray(params.equipped_tags) ? [...params.equipped_tags] : undefined,
     // 系统性修复（2026-07-24 链路级修正）：moveRange 与 mobility 同源唯一，均由 computeMobility 产出。
     // 规则：机体 2:1（基础最低 5）；装备(载具/背包) 3:1；Royroy 等不计入。
     // 无部件数据时回退 stats.mobility / stats.speed（旧语义，移动点即数值）。
@@ -272,6 +276,10 @@ function buildEquipmentFromParts(parts: Record<string, any>): any[] {
       maxDurability: p.maxDurability ?? (p.durability ?? 0),
       destroyed: false,
       isShield: !!p.isShield,
+      // ★ 2026-09-18：透传防具防御/抗性（此前构建期被丢弃，导致 equipmentDurability 读到的
+      //   e.defense / e.resistance 恒为 0/null，抗性词条永远无法满足 has_armor 条件）
+      defense: p.defense ?? p.防御 ?? 0,
+      resistance: p.resistance ?? p.resistance_type ?? p.抗性 ?? null,
     });
   }
   return eq;

@@ -14,10 +14,26 @@ const airdrop = require('./tags/airdrop.cjs');
 const formationDefense = require('./tags/formation_defense.cjs');
 const resistance = require('./tags/resistance.cjs');
 
+/**
+ * 内置词条的「附加触发相位」基线（无法从 trigger.phase 推导的多相位登记）。
+ * 配置化词条若需多相位，可在定义中声明 extra_phases: ['x','y']。
+ */
+const BASE_BY_PHASE = {
+  round_start: ['airdrop'],
+  turn_start: ['luck'],
+  pre_attack: ['duel', 'focused_shot'],
+  post_damage: ['execute', 'plunder'],
+  on_kill: ['reattack'],
+  on_ally_attacked: ['assist'],
+  on_damage_taken: ['resistance'],
+  on_airdrop_receive: ['luck'],
+  movement_check: ['formation_defense']
+};
+
 class TagRegistry {
   constructor() {
-    // 注册所有词条
-    this.tags = {
+    // 内置词条（代码定义：兜底 + 默认集合）
+    this.builtin = {
       execute,
       duel,
       plunder,
@@ -29,48 +45,85 @@ class TagRegistry {
       formation_defense: formationDefense,
       resistance
     };
+    // ★ 配置化（2026-09-21）：this.tags = 内置 ∪ 配置装载；配置可覆盖同名内置。
+    this.tags = { ...this.builtin };
+    this.configTags = {};
+    this.rebuildIndexes();
+  }
 
-    // 按触发阶段索引
-    this.byPhase = {
-      round_start: ['airdrop'],
-      turn_start: ['luck'],
-      pre_attack: ['duel', 'focused_shot'],
-      post_damage: ['execute', 'plunder'],
-      on_kill: ['reattack'],
-      on_ally_attacked: ['assist'],
-      on_damage_taken: ['resistance'],
-      on_airdrop_receive: ['luck'],
-      movement_check: ['formation_defense']
+  /** 依据 this.tags 重建全部索引（byPhase / byPriority / byEffect） */
+  rebuildIndexes() {
+    const byPhase = {};
+    for (const k of Object.keys(BASE_BY_PHASE)) byPhase[k] = [...BASE_BY_PHASE[k]];
+    const push = (phase, id) => {
+      if (!phase) return;
+      if (!byPhase[phase]) byPhase[phase] = [];
+      if (!byPhase[phase].includes(id)) byPhase[phase].push(id);
     };
+    for (const [id, tag] of Object.entries(this.tags)) {
+      const t = tag || {};
+      push(t.trigger && t.trigger.phase, id);
+      const extras = (t.params && t.params.extra_phases) || t.extra_phases || [];
+      if (Array.isArray(extras)) for (const p of extras) push(p, id);
+    }
+    this.byPhase = byPhase;
 
-    // 按优先级排序
-    this.byPriority = [
-      { id: 'formation_defense', name: '联防', priority: 95 },
-      { id: 'reattack', name: '再动', priority: 90 },
-      { id: 'luck', name: '幸运', priority: 80 },
-      { id: 'assist', name: '援助', priority: 70 },
-      { id: 'execute', name: '斩杀', priority: 60 },
-      { id: 'plunder', name: '抢夺', priority: 50 },
-      { id: 'focused_shot', name: '专注射击', priority: 40 },
-      { id: 'resistance', name: '抗性', priority: 30 },
-      { id: 'duel', name: '决斗', priority: 10 },
-      { id: 'airdrop', name: '空投', priority: 5 }
-    ];
+    this.byPriority = Object.entries(this.tags)
+      .map(([id, t]) => ({
+        id,
+        name: (t && t.name) || id,
+        priority: Number((t && t.params && t.params.priority) ?? 0) || 0,
+      }))
+      .sort((a, b) => (b.priority - a.priority) || String(a.id).localeCompare(String(b.id)));
 
-    // 按效果类型索引
-    this.byEffect = {
-      instant_kill: ['execute'],
-      duel_resolution: ['duel'],
-      plunder_attempt: ['plunder'],
-      damage_bonus_dice: ['focused_shot'],
-      luck_resolution: ['luck'],
-      grant_extra_turn: ['reattack'],
-      assist_choice: ['assist'],
-      spawn_items: ['airdrop'],
-      trigger_if_occupied: ['airdrop'],
-      block_movement: ['formation_defense'],
-      damage_reduction: ['resistance']
-    };
+    const byEffect = {};
+    for (const [id, t] of Object.entries(this.tags)) {
+      for (const e of ((t && t.effects) || [])) {
+        const ty = e && e.type;
+        if (!ty) continue;
+        if (!byEffect[ty]) byEffect[ty] = [];
+        if (!byEffect[ty].includes(id)) byEffect[ty].push(id);
+      }
+    }
+    this.byEffect = byEffect;
+  }
+
+  /**
+   * 单条注册（配置或代码均可调用）
+   * @returns {{ok:boolean, id?:string, reason?:string}}
+   */
+  registerTag(def) {
+    if (!def || !def.id) return { ok: false, reason: 'MISSING_ID' };
+    if (!def.trigger || !def.trigger.phase) return { ok: false, reason: 'MISSING_PHASE' };
+    if (!Array.isArray(def.effects) || !def.effects.length) return { ok: false, reason: 'MISSING_EFFECTS' };
+    this.tags[def.id] = { ...def, params: { priority: 0, ...(def.params || {}) } };
+    this.rebuildIndexes();
+    return { ok: true, id: def.id };
+  }
+
+  /**
+   * ★ 配置化装载：把配置中的词条定义并入注册表。
+   *   使策划在编辑器里新建的词条**无需后端改码**即可参与触发。同 id 覆盖内置（配置优先）。
+   * @param {object} map 形如 { [id]: tagDef }
+   * @returns {{loaded:number, errors:string[]}}
+   */
+  loadFromConfig(map) {
+    if (!map || typeof map !== 'object') return { loaded: 0, errors: [] };
+    const errors = [];
+    let loaded = 0;
+    for (const [key, def] of Object.entries(map)) {
+      if (!def || typeof def !== 'object') continue;
+      const d = { ...def, id: def.id || key };
+      const r = this.registerTag(d);
+      if (r.ok) { this.configTags[d.id] = d; loaded++; }
+      else errors.push(`${key}: ${r.reason}`);
+    }
+    return { loaded, errors };
+  }
+
+  /** 已装载的配置化词条数量（自检用） */
+  getConfigCount() {
+    return Object.keys(this.configTags || {}).length;
   }
 
   /**

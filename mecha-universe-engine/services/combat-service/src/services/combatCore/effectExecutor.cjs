@@ -362,6 +362,10 @@ class EffectExecutor {
     //   注：阶段一 Segment 走 direct_damage 旁路（与谓语主伤害独立），override 与 bonus 在旁路下
     //   除战报标注外数值行为一致；真正"override 并回主伤害线"由阶段二 C 架构改造实现。
     const damageMode = params.damage_mode === 'override' ? 'override' : 'bonus';
+    // ★ 固定值标记：词条数值默认走管线叠加机体属性（baseDamage=flat_value + 机动差/高地/地形等，
+    //   由 useMainPipe 开启）；若效果显式声明 is_fixed:true 或 damage_mode:'fixed'，则 flat_value
+    //   作为死数字，不进 DamagePipe、不叠加任何属性，对每个目标直接生效。
+    const isFixed = params.is_fixed === true || params.damage_mode === 'fixed';
 
     // ★ 阶段一 D：效果级目标重定向（target_scope）。
     //   SINGLE_ENEMY / 未声明 → 原单体逻辑；AREA_ENEMY → 敌方全体；ALL_UNITS → 除施法者外全体。
@@ -410,10 +414,17 @@ class EffectExecutor {
     //   先经 splitDamageAmongTargets 做整数均摊（余数给首个目标），保证总额守恒且分布为 [4,3,3] 形态；
     //   每个目标再各自走 DamagePipe 真实减伤（或占位公式），多目标独立减伤而非对总额稀释。
     //   非均摊时每份基础值 = raw（完整 flat_value）。
-    const perTargetBase = (params.split_mode === 'equal' && targets.length > 1)
-      ? splitDamageAmongTargets(raw, nTargets)
-      : [raw];
+    // ★ 固定值：flat_value 即每个目标的死数字，既不进管线、也不按目标数均摊（split 对固定值无意义）。
+    const perTargetBase = isFixed
+      ? targets.map(() => raw)
+      : ((params.split_mode === 'equal' && targets.length > 1)
+        ? splitDamageAmongTargets(raw, nTargets)
+        : [raw]);
     const dealOne = (defender, baseVal) => {
+      if (isFixed) {
+        // 固定值：死数字，不过管线、不叠加属性、不随机动/高地/地形浮动。
+        return baseVal;
+      }
       if (!useMainPipe) {
         // 占位简化减伤：armor 默认 0，pen 每点抵消 5% 减免（阶段一原行为）
         return Math.round(baseVal * (1 + pen * 0.05));
@@ -458,6 +469,7 @@ class EffectExecutor {
       type: 'direct_damage',
       success: true,
       damageMode,
+      isFixed,
       useMainPipe,
       targetScope,
       totalDealt,

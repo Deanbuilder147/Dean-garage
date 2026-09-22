@@ -3361,6 +3361,10 @@ async function handleAttackResponse(result, attacker, target) {
       addLog('action', `🔄 再动！${uName} 行动点已重置`)
     }
   }
+  // ★ 时机通电显示：消费后端 reaction_log（[pre_attack] 决斗/专注射射留痕、[on_damage_taken] 抗性减伤等）入战报
+  if (Array.isArray(data.reaction_log) && data.reaction_log.length) {
+    data.reaction_log.forEach((m) => addLog('action', m))
+  }
   if (data.lucky_effect) reactionUI.lucky = data.lucky_effect
   if (data.pending_snatch) {
     const ps = data.pending_snatch

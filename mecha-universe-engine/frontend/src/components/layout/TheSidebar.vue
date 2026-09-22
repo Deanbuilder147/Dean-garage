@@ -159,8 +159,7 @@ const navItems = [
   { to: '/home', label: '首页' },
   { to: '/units', label: '格纳库' },
   { to: '/battlefield-edit', label: '地图档案' },
-  { to: '/glossary-studio', label: '词条库' },
-  { to: '/glossary2/', label: '词条展示', external: true },
+  { to: '/glossary-forge-crystal', label: '词条锻造' },
   { to: '/admin-center', label: '后台管理', admin: true, match: (p) => p.startsWith('/admin') },
 ]
 

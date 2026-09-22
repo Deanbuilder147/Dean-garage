@@ -7,7 +7,7 @@
  *   但分支内部只能挂 effects[]，不能再嵌一层完整六段。
  *
  * v2（schema_version = 2）引入递归段树：
- *   tree: PhaseNode[]（顶层按 WHEN/IF/WHO/ROLL/DO/COST 六段各一节点）
+ *   tree: PhaseNode[]（顶层按 WHEN/IF/ROLL/DO/AFTER/COST 六段各一节点）
  *   PhaseNode = { phase, atoms[], branches[], children[] }
  *   PhaseBranch = { label, when?, lower?, upper?, effects[], children[] }
  *     - IF 段分支用 `when`（条件表达式/条件原子标识），留空视为 else 兜底分支

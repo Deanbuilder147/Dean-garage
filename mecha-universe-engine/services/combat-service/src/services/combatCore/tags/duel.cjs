@@ -39,6 +39,14 @@ module.exports = {
   params: {
     priority: 10,
     optional: false,
-    interrupt: true
+    interrupt: true,
+    // ★ 2026-09-21：开启归属门控。此前未声明 → 任何「互相在射程内且 HP 互低于对方攻击值」的
+    //   一对单位都会自动进入决斗（严重过度触发）。
+    //   归属方=攻击方（与 reactionHandlers/duel.cjs 的 duelCheck 一致：unitHasSkill(caster,'duel')）。
+    requires_ownership: true,
+    owner: 'caster',
+    // 桥接旧数据源：旧链路判定依据是 unit.skills 中的 'duel'（玩家经 /resolve-duel 端点主动发起，
+    //   与本处的攻击前自动判定不是同一次结算，故桥接不会重复）。
+    legacy_skill_key: 'duel'
   }
 };

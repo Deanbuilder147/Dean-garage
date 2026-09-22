@@ -12,3 +12,9 @@ __pycache__/
 *.pkl
 .env
 *.tsbuildinfo
+
+# 服务器数据备份（110M，含生产库/图片，不入库）
+/mecha-server-data-20260922/
+
+# 数据库文件（运行时数据，不入库）
+*.db

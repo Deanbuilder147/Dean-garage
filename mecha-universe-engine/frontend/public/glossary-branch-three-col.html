@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>词条晶体 · 分支编辑器（以原本 RollBranchEditor 样式为准）</title>
+<style>
+  :root{ --gold:#ffb000; --gold-2:#ffd597; --deep:#0a1628; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1200px 620px at 78% -12%, #1d2a44 0%, #0a1628 55%),#0a1628;
+    color:#cfe6ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;min-height:100vh;padding:14px 18px 40px}
+  h1{font-size:17px;color:#fff;letter-spacing:1px}
+  .sub{font-size:11.5px;color:var(--gold-2);opacity:.85;margin:3px 0 10px}
+
+  /* ===== PhaseHexagon 六段六边形导航（原样照搬） ===== */
+  .nav-wrap{display:flex;align-items:center;gap:14px;margin:4px 0 14px}
+  .phx{position:relative;width:200px;height:230px;margin:0;user-select:none;flex:none}
+  .phx-outer{position:absolute;inset:-5px;background:var(--gold,#ffb000);clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%)}
+  .phx-inner{position:absolute;inset:0;background:#0a1628;clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%)}
+  .phx-sector{position:absolute;inset:0;pointer-events:none}
+  .phx-front{position:absolute;inset:0;opacity:.92;transition:filter .2s;clip-path:inherit;background:var(--c)}
+  .phx-sector.open .phx-front{filter:brightness(1.35)}
+  .phx-back{position:absolute;inset:0;background:rgba(180,195,210,.32);clip-path:inherit}
+  .phx-label{position:absolute;transform:translate(-50%,-50%);font-size:10px;font-weight:800;color:#14243c;pointer-events:none;white-space:nowrap}
+  .phx-sector[data-i="0"]{--c:#ffb000}.phx-sector[data-i="1"]{--c:#36c5f0}.phx-sector[data-i="2"]{--c:#a06bff}
+  .phx-sector[data-i="3"]{--c:#37e0a0}.phx-sector[data-i="4"]{--c:#ff7eb0}.phx-sector[data-i="5"]{--c:#ff6b4a}
+  .phx-sector[data-i="0"] .phx-front,.phx-sector[data-i="0"] .phx-back{clip-path:polygon(50% 50%,50% 0%,100% 25%)}
+  .phx-sector[data-i="1"] .phx-front,.phx-sector[data-i="1"] .phx-back{clip-path:polygon(50% 50%,100% 25%,100% 75%)}
+  .phx-sector[data-i="2"] .phx-front,.phx-sector[data-i="2"] .phx-back{clip-path:polygon(50% 50%,100% 75%,50% 100%)}
+  .phx-sector[data-i="3"] .phx-front,.phx-sector[data-i="3"] .phx-back{clip-path:polygon(50% 50%,50% 100%,0% 75%)}
+  .phx-sector[data-i="4"] .phx-front,.phx-sector[data-i="4"] .phx-back{clip-path:polygon(50% 50%,0% 75%,0% 25%)}
+  .phx-sector[data-i="5"] .phx-front,.phx-sector[data-i="5"] .phx-back{clip-path:polygon(50% 50%,0% 25%,50% 0%)}
+  .phx-sector[data-i="0"] .phx-label{left:66.67%;top:25%}.phx-sector[data-i="1"] .phx-label{left:83.33%;top:50%}
+  .phx-sector[data-i="2"] .phx-label{left:66.67%;top:75%}.phx-sector[data-i="3"] .phx-label{left:33.33%;top:75%}
+  .phx-sector[data-i="4"] .phx-label{left:16.67%;top:50%}.phx-sector[data-i="5"] .phx-label{left:33.33%;top:25%}
+  .phx-center{position:absolute;left:50%;top:50%;width:46px;height:46px;transform:translate(-50%,-50%);cursor:pointer;z-index:30;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;color:var(--gold,#ffb000);font-size:18px;background:radial-gradient(circle,rgba(255,176,0,.2),transparent 70%)}
+  .nav-note{font-size:11px;color:#9fb0c4;line-height:1.7}
+  .nav-note b{color:#d9c2ff}
+
+  /* ===== RollBranchEditor 样式（原样照搬 scoped CSS，仅去 scoped） ===== */
+  .rbe{margin-top:8px;border-radius:11px;padding:9px 10px 11px}
+  .rbe.fork{border:1px solid #a06bff;background:linear-gradient(180deg,rgba(160,107,255,.10) 0%,rgba(160,107,255,.02) 42%,rgba(160,107,255,0) 72%),rgba(255,255,255,.02);
+    box-shadow:0 0 0 1px rgba(160,107,255,.20),inset 0 -20px 22px -22px rgba(160,107,255,.55)}
+  .rbe-head{display:flex;align-items:center;gap:8px}
+  .rbe-fork{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:#d9c2ff}
+  .rbe-fork svg{width:13px;height:13px}
+  .rbe-badge{font-size:10px;color:#d9c2ff;background:rgba(160,107,255,.18);border:1px solid rgba(160,107,255,.5);border-radius:9px;padding:1px 8px;font-weight:700}
+  .rbe-aon{font-size:10px;color:#9fb0c4;display:inline-flex;align-items:center;gap:4px;margin-left:auto}
+  .rbe-aon input{accent-color:#a06bff}
+  .rbe-add{background:rgba(160,107,255,.16);border:1px solid rgba(160,107,255,.5);color:#e7dbff;border-radius:7px;width:26px;height:24px;font-size:15px;cursor:pointer;line-height:1;flex:none}
+  .rbe-add:hover{background:rgba(160,107,255,.3)}
+  .rbe-hint{font-size:10px;color:#7fa8c8;margin:7px 2px 0}
+
+  .rbe-tree{position:relative;margin:9px 0 2px 14px;padding-left:14px;border-left:2px solid rgba(160,107,255,.45)}
+  .prong{position:relative;margin:9px 0;border-radius:9px;padding:7px 9px;background:rgba(10,18,28,.55);border:1px solid rgba(255,255,255,.08);transition:.18s}
+  .prong::before{content:'';position:absolute;left:-14px;top:18px;width:14px;height:2px;background:rgba(160,107,255,.45)}
+  .prong .node{position:absolute;left:-20px;top:13px;width:11px;height:11px;border-radius:50%;background:var(--pc);box-shadow:0 0 8px var(--pc)}
+  .prong.hit{border-color:var(--pc);box-shadow:0 0 0 1px var(--pc),0 0 18px -4px var(--pc)}
+  .prong.miss{opacity:.72;filter:grayscale(.4)}
+  .prong.miss .prong-preview{text-decoration:line-through}
+
+  .prong-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .pts{display:flex;align-items:center;gap:3px}
+  .die{width:24px;height:24px;font-size:15px;border-radius:6px;cursor:pointer;line-height:1;background:rgba(255,255,255,.05);border:1px solid #2b3a4a;color:#9fb0c4;transition:.12s}
+  .die.on{background:color-mix(in srgb,var(--pc) 22%,transparent);border-color:var(--pc);color:#fff}
+  .pts-tip{font-size:9px;color:#7fa8c8;margin-left:3px}
+  .miss-chk{font-size:9.5px;color:#9fb0c4;display:inline-flex;align-items:center;gap:3px}
+  .miss-chk input{accent-color:#6b7a8f}
+  .prong-del{margin-left:auto;background:none;border:none;color:#ff8a80;cursor:pointer;font-size:12px}
+
+  /* 分支内三栏（在原本 .br-atoms 基础上分组为 DO/AFTER/COST） */
+  .br-atoms{margin-top:7px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .br-col{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .col-head{font-size:9.5px;font-weight:800;color:#0a1628;border-radius:6px;padding:3px 6px;text-align:center;letter-spacing:.5px}
+  .br-col .br-empty{font-size:9px;color:#6b7a8f;font-style:italic;padding:2px 2px 4px}
+
+  .br-atom{background:#0e1824;border:1px solid #2b3a4a;border-left:3px solid var(--pc);border-radius:7px;padding:5px 8px}
+  .ba-head{display:flex;align-items:center;gap:6px}
+  .ba-label{color:var(--gold-2,#ffd597);font-weight:700;font-size:10.5px;cursor:pointer;flex:1}
+  .ba-gear{background:none;border:none;color:#9fb0c4;cursor:pointer;font-size:12px}
+  .ba-del{background:none;border:none;color:#ff8a80;cursor:pointer;font-size:11px}
+  .ba-pop{margin-top:6px;background:rgba(255,176,0,.05);border:1px solid rgba(255,176,0,.28);border-radius:8px;padding:7px 8px;display:none}
+  .br-atom.open .ba-pop{display:block}
+  .ba-nofield{font-size:10px;color:#6b7a8f}
+  .ba-field{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:10.5px}
+  .ba-field label{color:#9fb0c4;flex:1}
+  .ba-field select,.ba-field input[type=text],.ba-field input[type=number]{background:#0f131c;color:#c1e8ff;border:1px solid rgba(255,176,0,.25);border-radius:4px;padding:2px 4px;font-size:10px;max-width:150px}
+  .ba-field input[type=checkbox]{accent-color:#a06bff}
+  .ba-field input.bad{border-color:#ff3b7c}
+
+  .br-addwrap{position:relative;margin-top:5px}
+  .eff-add{background:rgba(255,255,255,.05);border:1px dashed #2b3a4a;color:#cfe6ff;border-radius:6px;padding:2px 9px;font-size:10px;cursor:pointer;width:100%}
+  .eff-add:hover{border-color:var(--pc)}
+  .br-pop{position:absolute;top:30px;left:0;z-index:60;width:240px;max-height:300px;overflow:auto;background:#0e1824;border:1px solid rgba(160,107,255,.5);border-radius:10px;padding:8px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .br-popsearch{width:100%;background:#0f131c;border:1px solid rgba(160,107,255,.3);color:#cfe6ff;border-radius:6px;padding:4px 7px;font-size:11px;margin-bottom:6px}
+  .br-poptitle{font-size:10px;color:#d9c2ff;margin-bottom:5px}
+  .br-poplist{display:flex;flex-direction:column;gap:4px}
+  .br-popchip{display:block;width:100%;text-align:left;font-size:10.5px;padding:4px 7px;border-radius:6px;cursor:pointer;border:1px solid #2b3a4a;background:#0e1824;color:#cfe6ff}
+  .br-popchip:hover{border-color:#a06bff;background:rgba(160,107,255,.16)}
+  .br-lane{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:middle}
+
+  .prong-preview{font-size:10px;color:#9fb0c4;margin-top:6px;line-height:1.5}
+  .rbe-empty{font-size:9.5px;color:#6b7a8f;font-style:italic;margin:4px 2px 0}
+  .rbe-sim{margin-top:8px;display:flex;align-items:center;gap:8px}
+  .rbe-sim button{background:rgba(160,107,255,.14);border:1px solid rgba(160,107,255,.5);color:#e7dbff;border-radius:8px;padding:5px 12px;font-size:11px;cursor:pointer}
+  .rbe-sim button:hover{background:rgba(160,107,255,.28)}
+  .rbe-simout{font-size:10.5px;color:#5ad0ff}
+  .rbe-overlay{position:fixed;inset:0;z-index:50}
+</style>
+</head>
+<body>
+  <h1>⚄ 词条晶体 · 分支编辑器 <span class="sub">以原本 RollBranchEditor 样式为准 · 分支内原子按 DO/AFTER/COST 三栏归组</span></h1>
+
+  <div class="nav-wrap">
+    <div class="phx">
+      <div class="phx-outer"></div><div class="phx-inner"></div>
+      <div class="phx-sector" data-i="0"><div class="phx-front"><span class="phx-label">WHEN</span></div><div class="phx-back"></div></div>
+      <div class="phx-sector" data-i="1"><div class="phx-front"><span class="phx-label">IF</span></div><div class="phx-back"></div></div>
+      <div class="phx-sector open" data-i="2"><div class="phx-front"><span class="phx-label">ROLL</span></div><div class="phx-back"></div></div>
+      <div class="phx-sector" data-i="3"><div class="phx-front"><span class="phx-label">DO</span></div><div class="phx-back"></div></div>
+      <div class="phx-sector" data-i="4"><div class="phx-front"><span class="phx-label">AFTER</span></div><div class="phx-back"></div></div>
+      <div class="phx-sector" data-i="5"><div class="phx-front"><span class="phx-label">COST</span></div><div class="phx-back"></div></div>
+      <div class="phx-center" title="六片全开">⊕</div>
+    </div>
+    <div class="nav-note">六段六边形导航：当前聚焦 <b>ROLL</b> 段（紫色高亮）。下方为该段的 <b>RollBranchEditor</b> 分叉编辑器，样式与原 app 完全一致；分支内原子按 <b style="color:#37e0a0">DO</b> / <b style="color:#ff7eb0">AFTER</b> / <b style="color:#ff6b4a">COST</b> 三栏归组。</div>
+  </div>
+
+  <div class="rbe fork" id="rbe">
+    <div class="rbe-head">
+      <span class="rbe-fork"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12 H12 M12 12 L19 5 M12 12 L19 12 M12 12 L19 19"/></svg>分叉节点</span>
+      <span class="rbe-badge" id="badge">分叉 ×0</span>
+      <label class="rbe-aon"><input type="checkbox" id="aon">全失效</label>
+      <button class="rbe-add" id="addBranch" title="新增一个分支">＋</button>
+    </div>
+    <p class="rbe-hint">点选骰面（可多选区间）定义分支命中；未命中分支整词条 0 效果。每个分支内原子按 DO/AFTER/COST 三栏填写。</p>
+    <div class="rbe-tree" id="tree"></div>
+    <div class="rbe-sim">
+      <button id="simBtn">⚄ 掷骰模拟（d6）</button>
+      <span class="rbe-simout" id="simOut"></span>
+    </div>
+  </div>
+
+<script>
+const DIE={1:'⚀',2:'⚁',3:'⚂',4:'⚃',5:'⚄',6:'⚅'};
+const BRANCH_PALETTE=['#ff5d73','#ffb000','#37e0a0','#36c5f0','#c792ff','#ff8a3d'];
+const PHASE_COLORS={WHEN:'#ffb000',IF:'#36c5f0',ROLL:'#a06bff',DO:'#37e0a0',AFTER:'#ff7eb0',COST:'#ff6b4a'};
+const FACES=[1,2,3,4,5,6];
+
+/* 真实原子（取自 atomGroups.js 的 fields + 默认 values） */
+const ATOMS={
+  D1:{label:'D1 伤害加减值',phase:'DO',fields:[{key:'damage_mode',label:'伤害模式',type:'select',options:['flat','override','multiplier'],value:'flat'},{key:'flat_value',label:'数值',type:'number',value:10},{key:'fixed_rate_multiplier',label:'倍率',type:'number',value:1},{key:'armor_pen',label:'护甲穿透',type:'number',value:0}]},
+  D2:{label:'D2 伤害减免',phase:'DO',fields:[{key:'kind',label:'类型',type:'select',options:['kinetic','beam'],value:'kinetic'},{key:'flat_reduction',label:'固定减免',type:'number',value:0},{key:'rate',label:'比例',type:'number',value:0}]},
+  D4:{label:'D4 伤害分担',phase:'DO',fields:[{key:'ratio',label:'分担比例',type:'number',value:0.5},{key:'scope',label:'承接方',type:'select',options:['ally','self'],value:'ally'}]},
+  G1:{label:'G1 额外回合',phase:'AFTER',fields:[{key:'count',label:'回合数',type:'number',value:1},{key:'no_chain',label:'禁止连锁',type:'bool',value:true}]},
+  G2:{label:'G2 放弃移动',phase:'AFTER',fields:[{key:'turns',label:'持续回合',type:'number',value:1}]},
+  E1:{label:'E1 资源回复',phase:'COST',fields:[{key:'resource',label:'资源',type:'select',options:['hp','energy','ap','shield'],value:'hp'},{key:'amount',label:'回复量',type:'number',value:8},{key:'by',label:'方式',type:'select',options:['flat','stat_coeff','terrain'],value:'flat'},{key:'coefficient',label:'系数',type:'number',value:1}]},
+  E3:{label:'E3 耐久扣减',phase:'COST',fields:[{key:'amount',label:'耐久',type:'number',value:1}]},
+  E4:{label:'E4 AP 代价',phase:'COST',fields:[{key:'amount',label:'消耗 AP',type:'number',value:1}]},
+};
+
+/* 分支数据（覆盖 1..6 全骰面） */
+let BRANCHES=[
+  {id:'b6', color:'#c792ff', label:'大成功', points:[6], miss:false, groups:{DO:['D1'],AFTER:['G1'],COST:['E4']}},
+  {id:'b45',color:'#ffb000', label:'暴击',   points:[4,5], miss:false, groups:{DO:['D1','D2'],AFTER:[],COST:[]}},
+  {id:'b23',color:'#37e0a0', label:'普通',   points:[2,3], miss:false, groups:{DO:['D1'],AFTER:[],COST:[]}},
+  {id:'miss',color:'#6b7a8f',label:'未命中', points:[], miss:true, groups:{DO:[],AFTER:[],COST:[]}},
+];
+let allOrNothing=false, simRoll=-1, openAdd=null;
+
+function colorOf(b,i){return b.color||BRANCH_PALETTE[i%BRANCH_PALETTE.length];}
+function atomCard(aid){
+  const a=ATOMS[aid];
+  const fields=a.fields.map(f=>{
+    let ctrl;
+    if(f.type==='select') ctrl=`<select>${f.options.map(o=>`<option ${o===f.value?'selected':''}>${o}</option>`).join('')}</select>`;
+    else if(f.type==='bool') ctrl=`<input type="checkbox" ${f.value?'checked':''}>`;
+    else ctrl=`<input type="number" value="${f.value}">`;
+    return `<div class="ba-field"><label>${f.label}</label>${ctrl}</div>`;
+  }).join('');
+  return `<div class="br-atom" data-aid="${aid}" style="--pc:${PHASE_COLORS[a.phase]}">
+    <div class="ba-head"><span class="ba-label">[${a.phase}] ${a.label}</span><button class="ba-gear">⚙</button><button class="ba-del">✕</button></div>
+    <div class="ba-pop">${fields}</div></div>`;
+}
+function colHTML(phase,label,ids){
+  const cc=PHASE_COLORS[phase];
+  const body=ids.length?ids.map(atomCard).join(''):'<div class="br-empty">本栏空</div>';
+  return `<div class="br-col" data-phase="${phase}">
+    <div class="col-head" style="background:${cc}">${label}</div>
+    <div class="col-atoms">${body}</div>
+    <div class="br-addwrap"><button class="eff-add" data-phase="${phase}">＋ 原子（${label}）</button></div>
+  </div>`;
+}
+function prongHTML(b,i){
+  const pc=colorOf(b,i);
+  const dice=FACES.map(f=>`<button class="die ${b.points.includes(f)?'on':''}" data-face="${f}">${DIE[f]}</button>`).join('');
+  const cols=`<div class="br-atoms">
+    ${colHTML('DO','DO 执行',b.groups.DO)}
+    ${colHTML('AFTER','AFTER 后效',b.groups.AFTER)}
+    ${colHTML('COST','COST 代价',b.groups.COST)}</div>`;
+  const atoms=b.miss?'':cols;
+  const prev=b.miss?'⚀ 未命中 → 整词条 0 效果':`${b.points.map(p=>DIE[p]).join('')} → ${(b.groups.DO.length+b.groups.AFTER.length+b.groups.COST.length)} 原子`;
+  return `<div class="prong ${b.miss?'miss':''}" data-i="${i}" style="--pc:${pc}">
+    <span class="node"></span>
+    <div class="prong-top">
+      <div class="pts">${dice}<span class="pts-tip">${b.label}·点选骰面</span></div>
+      <label class="miss-chk"><input type="checkbox" ${b.miss?'checked':''}>未命中·全失效</label>
+      <button class="prong-del" title="删除分支">✕</button>
+    </div>
+    ${atoms}
+    <div class="prong-preview">${prev}</div>
+  </div>`;
+}
+function render(){
+  document.getElementById('badge').textContent='分叉 ×'+BRANCHES.length;
+  document.getElementById('aon').checked=allOrNothing;
+  const tree=document.getElementById('tree');
+  tree.innerHTML=BRANCHES.length?BRANCHES.map(prongHTML).join(''):'<p class="rbe-empty">尚无分支 · 点「＋」</p>';
+  bindTree();
+}
+function bindTree(){
+  const tree=document.getElementById('tree');
+  tree.querySelectorAll('.prong').forEach(p=>{
+    const i=+p.dataset.i, b=BRANCHES[i];
+    p.querySelectorAll('.die').forEach(d=>d.onclick=()=>{const f=+d.dataset.face;const k=b.points.indexOf(f);if(k>=0)b.points.splice(k,1);else b.points.push(f).sort((a,c)=>a-c);render();});
+    p.querySelector('.miss-chk input').onchange=e=>{b.miss=e.target.checked;if(b.miss)b.points=[];else if(!b.points.length)b.points=[1];render();};
+    p.querySelector('.prong-del').onclick=()=>{BRANCHES.splice(i,1);render();};
+    // 原子展开/删除
+    p.querySelectorAll('.br-atom').forEach(ac=>{
+      const ph=ATOMS[ac.dataset.aid].phase;
+      const col=b.groups[ph]; const idx=col.indexOf(ac.dataset.aid);
+      ac.querySelector('.ba-label').onclick=()=>ac.classList.toggle('open');
+      ac.querySelector('.ba-gear').onclick=()=>ac.classList.toggle('open');
+      ac.querySelector('.ba-del').onclick=()=>{col.splice(idx,1);render();};
+    });
+    // 加原子
+    p.querySelectorAll('.eff-add').forEach(btn=>{
+      btn.onclick=ev=>{ev.stopPropagation();openAddPop(p,btn,b,btn.dataset.phase);};
+    });
+  });
+}
+function openAddPop(prong,btn,b,phase){
+  closeAdd();
+  const wrap=btn.closest('.br-addwrap');
+  const pop=document.createElement('div');pop.className='br-pop';
+  const opts=Object.keys(ATOMS).filter(k=>ATOMS[k].phase===phase);
+  pop.innerHTML=`<input class="br-popsearch" placeholder="搜索原子…"><div class="br-poptitle">→ ${phase} 原子（${opts.length}）</div><div class="br-poplist">${opts.map(k=>`<button class="br-popchip" data-k="${k}"><span class="br-lane" style="background:${PHASE_COLORS[phase]}"></span>[${phase}] ${ATOMS[k].label}</button>`).join('')}</div>`;
+  wrap.appendChild(pop);
+  const search=pop.querySelector('.br-popsearch');
+  search.oninput=()=>{const k=search.value.trim().toLowerCase();pop.querySelector('.br-poplist').querySelectorAll('.br-popchip').forEach(c=>{const t=c.textContent.toLowerCase();c.style.display=(!k||t.includes(k))?'':'none';});};
+  pop.querySelectorAll('.br-popchip').forEach(c=>c.onclick=()=>{b.groups[phase].push(c.dataset.k);closeAdd();render();});
+  openAdd=pop;
+  setTimeout(()=>document.addEventListener('click',closeAddOnce),0);
+}
+function closeAddOnce(e){ if(openAdd&&!openAdd.contains(e.target)) closeAdd(); }
+function closeAdd(){ if(openAdd){openAdd.remove();openAdd=null;document.removeEventListener('click',closeAddOnce);} }
+
+document.getElementById('addBranch').onclick=()=>{BRANCHES.push({id:'b'+Date.now(),color:BRANCH_PALETTE[BRANCHES.length%BRANCH_PALETTE.length],label:'新分支',points:[1],miss:false,groups:{DO:[],AFTER:[],COST:[]}});render();};
+document.getElementById('aon').onchange=e=>{allOrNothing=e.target.checked;};
+document.getElementById('simBtn').onclick=()=>{
+  simRoll=1+Math.floor(Math.random()*6);
+  let hit=-1;
+  BRANCHES.forEach((b,i)=>{ if(b.miss){ if(allOrNothing&&!BRANCHES.some(x=>!x.miss&&x.points.includes(simRoll))) hit=i; } else if(b.points.includes(simRoll)) hit=i; });
+  document.querySelectorAll('.prong').forEach((p,i)=>p.classList.toggle('hit',i===hit));
+  document.getElementById('simOut').textContent=`掷出 ${DIE[simRoll]}=${simRoll} → 命中「${hit>=0?BRANCHES[hit].label:'无'}${simRoll&&!BRANCHES.some(b=>!b.miss&&b.points.includes(simRoll))&&allOrNothing?'（未命中·全失效）':''}」`;
+};
+render();
+</script>
+</body>
+</html>

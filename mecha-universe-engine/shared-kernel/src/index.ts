@@ -89,3 +89,23 @@ export * from './contracts/index.js';
 
 // Phase A: 词表与契约统一 —— 战斗词条枚举唯一真相源
 export * from './enums.js';
+
+// U2/M4（2026-09-20）：词条条件「字段契约」唯一真相源（CI 断言 + 编辑器徽标共用）
+export {
+  CHECK_FIELD_MAP,
+  getCheckFieldInfo,
+  isCheckExpectMet,
+  hasResolver,
+  type CheckFieldInfo,
+  type CheckSource,
+} from './tagVocabulary.js';
+
+// M6（2026-09-19）：ROLL 分支「取代式」保存期防呆校验（前后端唯一真相源）
+export {
+  lintRollReplacement,
+  lintSkillReal,
+  lintSkillCrystal,
+  type LintIssue,
+  type LintResult,
+  type RollLintInput,
+} from './skillLint.js';

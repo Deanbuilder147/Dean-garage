@@ -216,6 +216,11 @@
           <div class="form-row">
             <select id="unit-left-type" name="left_type" v-model="form.left_type" class="param-select"><option value="none">无</option><option value="武器">武器</option><option value="防具">防具</option><option value="载具">载具</option><option value="背包">背包</option></select>
           </div>
+          <!-- ★ 2026-09-18：防具抗性（抗性词条的唯一数据依据，null=不触发） -->
+          <div v-if="form.left_type === '防具'" class="stat-input">
+            <label for="unit-left-抗性">防具抗性</label>
+            <select id="unit-left-抗性" name="left_抗性" v-model="form.left_抗性" class="param-select" style="width:100%"><option :value="null">无（不触发抗性）</option><option value="kinetic">kinetic 动能</option><option value="beam">beam 光束/能量</option><option value="explosive">explosive 爆炸</option><option value="corrosive">corrosive 腐蚀</option><option value="thermal">thermal 热熔</option></select>
+          </div>
           <div v-if="form.left_type !== 'none'" class="stats-grid">
             <div class="stat-input"><label for="stat-left-格斗">格斗</label><div class="stepper"><button @click="adjustStat('left','格斗',-1)">-</button><input id="stat-left-格斗" name="left_格斗" type="number" v-model.number="form.left_格斗" min="0" max="15"><button @click="adjustStat('left','格斗',1)">+</button></div></div>
             <div class="stat-input"><label for="stat-left-射击">射击</label><div class="stepper"><button @click="adjustStat('left','射击',-1)">-</button><input id="stat-left-射击" name="left_射击" type="number" v-model.number="form.left_射击" min="0" max="15"><button @click="adjustStat('left','射击',1)">+</button></div></div>
@@ -240,6 +245,11 @@
           <h3>右手装备 <span v-if="form.right_type !== 'none'" class="points-badge">{{ rightTotal }}/15点</span></h3>
           <div class="form-row">
             <select id="unit-right-type" name="right_type" v-model="form.right_type" class="param-select"><option value="none">无</option><option value="武器">武器</option><option value="防具">防具</option><option value="载具">载具</option><option value="背包">背包</option></select>
+          </div>
+          <!-- ★ 2026-09-18：防具抗性（抗性词条的唯一数据依据，null=不触发） -->
+          <div v-if="form.right_type === '防具'" class="stat-input">
+            <label for="unit-right-抗性">防具抗性</label>
+            <select id="unit-right-抗性" name="right_抗性" v-model="form.right_抗性" class="param-select" style="width:100%"><option :value="null">无（不触发抗性）</option><option value="kinetic">kinetic 动能</option><option value="beam">beam 光束/能量</option><option value="explosive">explosive 爆炸</option><option value="corrosive">corrosive 腐蚀</option><option value="thermal">thermal 热熔</option></select>
           </div>
           <div v-if="form.right_type !== 'none'" class="stats-grid">
             <div class="stat-input"><label for="stat-right-格斗">格斗</label><div class="stepper"><button @click="adjustStat('right','格斗',-1)">-</button><input id="stat-right-格斗" name="right_格斗" type="number" v-model.number="form.right_格斗" min="0" max="15"><button @click="adjustStat('right','格斗',1)">+</button></div></div>
@@ -266,6 +276,11 @@
           <div class="form-row">
             <select id="unit-extra-type" name="extra_type" v-model="form.extra_type" class="param-select"><option value="none">无</option><option value="武器">武器</option><option value="防具">防具</option><option value="载具">载具</option><option value="背包">背包</option></select>
           </div>
+          <!-- ★ 2026-09-18：防具抗性（抗性词条的唯一数据依据，null=不触发） -->
+          <div v-if="form.extra_type === '防具'" class="stat-input">
+            <label for="unit-extra-抗性">防具抗性</label>
+            <select id="unit-extra-抗性" name="extra_抗性" v-model="form.extra_抗性" class="param-select" style="width:100%"><option :value="null">无（不触发抗性）</option><option value="kinetic">kinetic 动能</option><option value="beam">beam 光束/能量</option><option value="explosive">explosive 爆炸</option><option value="corrosive">corrosive 腐蚀</option><option value="thermal">thermal 热熔</option></select>
+          </div>
           <div v-if="form.extra_type !== 'none'" class="stats-grid">
             <div class="stat-input"><label for="stat-extra-格斗">格斗</label><div class="stepper"><button @click="adjustStat('extra','格斗',-1)">-</button><input id="stat-extra-格斗" name="extra_格斗" type="number" v-model.number="form.extra_格斗" min="0" :max="extraPointLimit"><button @click="adjustStat('extra','格斗',1)">+</button></div></div>
             <div class="stat-input"><label for="stat-extra-射击">射击</label><div class="stepper"><button @click="adjustStat('extra','射击',-1)">-</button><input id="stat-extra-射击" name="extra_射击" type="number" v-model.number="form.extra_射击" min="0" :max="extraPointLimit"><button @click="adjustStat('extra','射击',1)">+</button></div></div>
@@ -285,6 +300,18 @@
           <SkillsEditor v-if="form.extra_type !== 'none'" title="其它技能" v-model="form.extra_skills" :max-slots="getSkillSlots(form.extra_type)" />
           <p v-if="form.extra_type === '载具' && form.extra_机动 < 10" class="hint warning">⚠ 载具机动&lt;10，效果不生效</p>
           <p v-if="form.extra_type === '防具' && form.extra_结构 < 10" class="hint warning">⚠ 防具结构&lt;10，效果不生效</p>
+
+          <!-- ★ U1（2026-09-20）：词条装配 —— 决定哪些被动词条对该机体生效（归属门控） -->
+          <div class="equipped-tags">
+            <h4>装配词条 <span class="points-badge">{{ form.equipped_tags.length }} 个</span></h4>
+            <div class="tag-check-grid">
+              <label v-for="t in EQUIPPABLE_TAGS" :key="t.id" class="tag-check">
+                <input type="checkbox" :value="t.id" v-model="form.equipped_tags" />
+                <span>{{ t.name }}</span>
+              </label>
+            </div>
+            <p class="hint">未装配的词条在战场不会生效；防具自带抗性（在上方「防具抗性」中选择）无需在此重复装配。</p>
+          </div>
         </section>
       </div>
     </div>
@@ -727,12 +754,14 @@ function createEmptyForm() {
     has_royroy:false, royroy_image_url:null,
     royroy_格斗:0, royroy_射击:0, royroy_结构:0, royroy_机动:0, royroy_skills:[],
     left_type:'none', left_image_url:null,
-    left_格斗:0, left_射击:0, left_结构:0, left_机动:0, left_skills:[],
+    left_格斗:0, left_射击:0, left_结构:0, left_机动:0, left_skills:[], left_抗性:null,
     right_type:'none', right_image_url:null,
-    right_格斗:0, right_射击:0, right_结构:0, right_机动:0, right_skills:[],
+    right_格斗:0, right_射击:0, right_结构:0, right_机动:0, right_skills:[], right_抗性:null,
     extra_type:'none', extra_image_url:null,
-    extra_格斗:0, extra_射击:0, extra_结构:0, extra_机动:0, extra_skills:[],
+    extra_格斗:0, extra_射击:0, extra_结构:0, extra_机动:0, extra_skills:[], extra_抗性:null,
     view_urls: {},
+    // ★ U1：词条装配（机体天生携带的被动词条 id 集合）
+    equipped_tags: [],
     is_public: false  // 是否申请公开（提交审核队列，需 unit.publish 权限）
   }
 }
@@ -756,6 +785,16 @@ const rightTotal = computed(()=>(form.value.right_格斗||0)+(form.value.right_�
 const extraPointLimit = computed(()=>form.value.extra_type==='背包'?10:15)
 const extraTotal = computed(()=>(form.value.extra_格斗||0)+(form.value.extra_射击||0)+(form.value.extra_结构||0)+(form.value.extra_机动||0))
 
+// ★ U1：可装配的被动词条（与 services/.../tags/*.cjs 的 id 对齐）
+const EQUIPPABLE_TAGS = [
+  { id:'resistance', name:'抗性' },
+  { id:'duel', name:'决斗' },
+  { id:'focused_shot', name:'专注射击' },
+  { id:'execute', name:'斩杀' },
+  { id:'plunder', name:'抢夺' },
+  { id:'reattack', name:'再动' },
+  { id:'assist', name:'援助' },
+]
 function getSkillSlots(type) { return { '武器':1,'防具':1,'载具':2,'背包':0 }[type]||1 }
 
 function adjustStat(prefix, stat, delta) {
@@ -981,15 +1020,15 @@ function buildUnitPayload(f){
   }
   if(f.left_type && f.left_type!=='none'){
     partsInput.push({ slot:'左手', type:f.left_type, normalizedType:normalizePartType(f.left_type), include:true,
-      格斗:num(f.left_格斗), 射击:num(f.left_射击), 结构:num(f.left_结构), 机动:num(f.left_机动), skills:f.left_skills||[] })
+      格斗:num(f.left_格斗), 射击:num(f.left_射击), 结构:num(f.left_结构), 机动:num(f.left_机动), skills:f.left_skills||[], resistance:f.left_抗性||null })
   }
   if(f.right_type && f.right_type!=='none'){
     partsInput.push({ slot:'右手', type:f.right_type, normalizedType:normalizePartType(f.right_type), include:true,
-      格斗:num(f.right_格斗), 射击:num(f.right_射击), 结构:num(f.right_结构), 机动:num(f.right_机动), skills:f.right_skills||[] })
+      格斗:num(f.right_格斗), 射击:num(f.right_射击), 结构:num(f.right_结构), 机动:num(f.right_机动), skills:f.right_skills||[], resistance:f.right_抗性||null })
   }
   if(f.extra_type && f.extra_type!=='none'){
     partsInput.push({ slot:'其它', type:f.extra_type, normalizedType:normalizePartType(f.extra_type), include:true,
-      格斗:num(f.extra_格斗), 射击:num(f.extra_射击), 结构:num(f.extra_结构), 机动:num(f.extra_机动), skills:f.extra_skills||[] })
+      格斗:num(f.extra_格斗), 射击:num(f.extra_射击), 结构:num(f.extra_结构), 机动:num(f.extra_机动), skills:f.extra_skills||[], resistance:f.extra_抗性||null })
   }
 
   const mainPart=partsInput.find(p=>p.normalizedType==='机体')||partsInput[0]
@@ -1049,7 +1088,9 @@ function buildUnitPayload(f){
   return {
     ...f,
     stats, skills:flatSkills,
-    attributes:{ action_points:{MOVE:1,ATTACK:1}, parts, skills_by_owner:skillsByOwner, import_source:'manual', import_version:'2.0' },
+    attributes:{ action_points:{MOVE:1,ATTACK:1}, parts, skills_by_owner:skillsByOwner, import_source:'manual', import_version:'2.0',
+      // ★ U1（2026-09-20）：词条装配写入 attributes，供后端 initialize / deploy-unit 透传至 BattleUnit.equipped_tags
+      equipped_tags: Array.isArray(f.equipped_tags)?[...f.equipped_tags]:[] },
     category, tier:1, sprite_key:null,
     size: normSize(f.size || 'm'),
   }

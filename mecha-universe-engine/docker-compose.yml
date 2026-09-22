@@ -56,6 +56,9 @@ services:
       # 全局限流额度（/health 外所有 /api 计入）。本地 vite 预览直连公网 IP 会共用服务器 IP 桶，
       # 故放宽到 2000/窗口，避免前端多请求场景被误伤。登录另有语义限流，可按需再收紧。
       - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-2000}
+      # ★ M2 迁移开关：斩杀改走标准 tag 链路（post_damage → execute），并停掉旧 post_melee_damage 派发。
+      #   二者二选一、绝不双开。回滚：把下面的 1 改回 0 后重启即恢复旧链路（旧 register 保留作兜底）。
+      - TAG_MIGRATION_EXECUTE=${TAG_MIGRATION_EXECUTE:-1}
       # Phase 29-DataSecurity: PostgreSQL 双源桥接
       - PG_HOST=mecha-battle-db
       - PG_PORT=5432

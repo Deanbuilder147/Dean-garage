@@ -17,6 +17,8 @@ import { resolveRoleFeatures } from '../services/featurePermissions.js';
 import { UserRole, ErrorCode } from '@mecha/shared-kernel';
 // ★ Phase 31 治本：射程真相源统一从 shared-kernel 引入，禁止本地再写默认表（陷阱2：四头分化）
 import { resolveSkillCategory } from '@mecha/shared-kernel';
+// ★ M6（2026-09-19）：ROLL 取代式保存期校验（与前端共用 shared-kernel 同一份规则）
+import { lintSkillReal } from '@mecha/shared-kernel';
 import { parseGlossaryExcel } from '../services/glossary-excel-parser.js';
 import { validateGlossaryExcel } from '../services/glossary-excel-validator.js';
 // ★ 分歧B 修复：trigger 结构化落库需经 TriggerContract 校验（仅诊断，不阻断）
@@ -294,6 +296,42 @@ router.post('/config', authenticate, (req, res) => {
             nonCoreSkills[key] = normalizeSkillForSave(key, value);
           }
         }
+
+        // ★ M6：ROLL 分支「取代式」保存期防呆。
+        //   引擎硬规则：ROLL 命中分支会整段取代主干 DO/AFTER/COST，主干内容被**静默丢弃**。
+        //   故在落库前显式拦截，避免策划误判为"词条没生效"。
+        const lintIssues: Array<{ code: string; message: string; skillKey?: string }> = [];
+        const legacyIssues: Array<{ code: string; message: string; skillKey?: string }> = [];
+        for (const [key, value] of Object.entries(nonCoreSkills)) {
+          const prev = (current.skills || {})[key];
+          // ★ 仅对「本次有改动/新增」的词条做硬阻断。
+          //   编辑器是整库提交，若连带校验存量词条，历史违规会卡死整个词库的保存。
+          const changed = JSON.stringify(prev) !== JSON.stringify(value);
+          const r = lintSkillReal(value, key);
+          if (!r.ok) (changed ? lintIssues : legacyIssues).push(...r.errors);
+        }
+        if (legacyIssues.length > 0) {
+          logger.warn({
+            msg: `[Glossary] 存量词条存在 ROLL 取代式历史违规（未阻断，建议单独修复）：` +
+              legacyIssues.map((i) => `${i.skillKey}:${i.code}`).join(', '),
+          });
+        }
+        if (lintIssues.length > 0) {
+          if (incoming.force === true) {
+            logger.warn({ msg: `[Glossary] ROLL 校验违规但 force 覆盖保存：${lintIssues.map((i) => i.code).join(',')}` });
+          } else {
+            logger.warn({ msg: `[Glossary] ROLL 校验阻断保存，违规 ${lintIssues.length} 项` });
+            res.status(400).json({
+              success: false,
+              error: 'SKILL_LINT_FAILED',
+              message: 'ROLL 分支取代式校验未通过：命中 ROLL 分支会整段取代主干 DO/AFTER/COST，违规的主干内容会被引擎静默丢弃',
+              issues: lintIssues,
+              hint: '请清空主干 DO/AFTER/COST，或改用 ROLL 分支内部表达；确需保存可带 force:true（但违规内容仍会被引擎丢弃）',
+            });
+            return;
+          }
+        }
+
         current.skills = { ...CORE_SKILLS, ...(current.skills || {}), ...nonCoreSkills };
       }
 
@@ -646,6 +684,120 @@ router.delete('/hub-config/:key', authenticate, (req, res) => {
     res.json({ success: true, key, message: '词条已删除' });
   } catch (err: any) {
     res.status(500).json({ success: false, error: 'HUB_DELETE_FAILED', message: err?.message || '删除失败' });
+  }
+});
+
+// ================================================================
+// 词条配置化（方案乙）：tags / 声明式 checks
+//   GET  /tag-config          读当前配置 + 可用相位 / op / 内置词条
+//   PUT  /tag-config          校验并保存（网关 10s 内热装载生效）
+//   POST /tag-config/simulate 试跑：给定上下文跑 processPhase + applyTagEffects
+// ================================================================
+function getTagRuntime() {
+  return {
+    reg: nodeRequire('../../services/combat-service/src/services/combatCore/tagRegistry.cjs'),
+    proc: nodeRequire('../../services/combat-service/src/services/combatCore/tagProcessor.cjs'),
+    app: nodeRequire('../../services/combat-service/src/services/combatCore/tagEffectApplier.cjs'),
+  };
+}
+/** 可用状态变更口（= wrapMutators 暴露的名字） */
+const TAG_MUTATOR_OPS = [
+  'addDamage', 'setDamage', 'kill', 'heal', 'consumeAction', 'applyStatus',
+  'refundDamage', 'transferWeapon', 'grantExtraTurn', 'blockMovement',
+  'spawnItems', 'modifyStat', 'markResult', 'pendInteraction',
+];
+
+router.get('/tag-config', authenticate, (req: any, res: any) => {
+  try {
+    const { getGlossaryConfig } = getConfigLoader();
+    const cfg = getGlossaryConfig() || {};
+    const { reg } = getTagRuntime();
+    // ★ 内置词条明细（含中文 name）—— 靶场/编辑器需展示中文而非英文 id
+    const builtinDefs: Record<string, any> = {};
+    for (const [id, t] of Object.entries(((reg as any).builtin || {}) as Record<string, any>)) {
+      builtinDefs[id] = {
+        name: (t && t.name) || id,
+        phase: (t && t.trigger && t.trigger.phase) || null,
+        effects: ((t && t.effects) || []).map((e: any) => e && e.type).filter(Boolean),
+      };
+    }
+    // 配置化词条同样带出中文名（缺 name 时回退 id）
+    const cfgTags: Record<string, any> = {};
+    for (const [id, t] of Object.entries((cfg.tags || {}) as Record<string, any>)) {
+      cfgTags[id] = { name: (t && t.name) || id, phase: (t && t.trigger && t.trigger.phase) || null };
+    }
+    return res.json({
+      success: true,
+      tags: cfg.tags || {},
+      checks: cfg.checks || {},
+      builtin: builtinDefs,
+      builtinIds: Object.keys((reg as any).builtin || {}),
+      labels: {
+        ...Object.fromEntries(Object.entries(builtinDefs).map(([id, d]: any) => [id, d.name])),
+        ...Object.fromEntries(Object.entries(cfgTags).map(([id, d]: any) => [id, d.name])),
+      },
+      phases: Object.keys((reg as any).byPhase || {}),
+      ops: TAG_MUTATOR_OPS,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: 'TAG_CONFIG_READ_FAILED', message: err?.message });
+  }
+});
+
+router.put('/tag-config', authenticate, (req: any, res: any) => {
+  try {
+    const role = req.auth?.role || UserRole.GUEST;
+    if (!isAdminOrAbove(role) && !resolveRoleFeatures(role).includes('glossary.edit')) {
+      return res.status(403).json({ success: false, error: 'FORBIDDEN', message: '仅管理员或已授权等级可编辑' });
+    }
+    const { tags, checks } = req.body || {};
+    const { reg, proc } = getTagRuntime();
+    const errors: string[] = [];
+    // 先装载进注册表做校验（非法定义会被拒绝并列出原因）
+    if (tags && typeof tags === 'object') {
+      const r = (reg as any).loadFromConfig(tags);
+      if (r && r.errors && r.errors.length) errors.push(...r.errors);
+    }
+    if (checks && typeof checks === 'object') (proc as any).setDeclaredChecks(checks);
+
+    const { getGlossaryConfig, saveGlossaryConfig } = getConfigLoader();
+    const stored = getGlossaryConfig() || {};
+    if (tags && typeof tags === 'object') stored.tags = tags;
+    if (checks && typeof checks === 'object') stored.checks = checks;
+    saveGlossaryConfig(stored); // 注：内部为 deepMerge，无法删除已存在的键（整体替换需先清空）
+
+    logger.info({ msg: `[Glossary/TagConfig] 已保存 tags=${Object.keys(tags || {}).length} checks=${Object.keys(checks || {}).length}` });
+    return res.json({ success: true, errors, saved: { tags: Object.keys(tags || {}).length, checks: Object.keys(checks || {}).length } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: 'TAG_CONFIG_SAVE_FAILED', message: err?.message });
+  }
+});
+
+router.post('/tag-config/simulate', authenticate, (req: any, res: any) => {
+  try {
+    const { phase, context, tags, checks } = req.body || {};
+    if (!phase) return res.status(400).json({ success: false, error: 'MISSING_PHASE' });
+    const { reg, proc, app } = getTagRuntime();
+    if (tags && typeof tags === 'object') (reg as any).loadFromConfig(tags);
+    if (checks && typeof checks === 'object') (proc as any).setDeclaredChecks(checks);
+
+    const ctx = context || {};
+    const results = (proc as any).processPhase(phase, ctx);
+    let dmg = Number(ctx.damageDealt ?? 0);
+    const logs: string[] = [];
+    const out = (app as any).applyTagEffects(phase, ctx, results, {
+      addDamage: (n: number) => { dmg = Math.max(0, dmg + n); },
+      setDamage: (n: number) => { dmg = Math.max(0, n); },
+      pendInteraction: (i: any) => logs.push(`[pending] ${i?.kind || i?.tagName || '待决交互'} 已挂起`),
+      log: (m: string) => logs.push(m),
+    });
+    return res.json({
+      success: true,
+      triggered: results.map((r: any) => ({ tagId: r.tagId, tagName: r.tagName, effects: r.effects })),
+      applied: out.applied, pending: out.pending, logs, damage: dmg,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: 'TAG_SIMULATE_FAILED', message: err?.message });
   }
 });
 

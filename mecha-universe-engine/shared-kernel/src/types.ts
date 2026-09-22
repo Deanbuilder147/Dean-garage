@@ -256,6 +256,14 @@ export interface BattleEquipment {
   maxDurability: number;
   destroyed: boolean;
   isShield: boolean;   // 防具/背包：独立伤害吸收槽
+  /** ★ 2026-09-18 扩契约：防具防御值。
+   *  注意 recomputeUnitStats 目前统一置 0（本作防具走「耐久抵消」而非 defense 数值），
+   *  保留字段供未来数值化使用；判定「是否有防具」请以 type==='防具' + 未破损为准。 */
+  defense?: number;
+  /** ★ 2026-09-18 扩契约：防具抗性类型（抗性词条唯一数据依据）。
+   *  取值对齐 skillContract.DAMAGE_KINDS：'kinetic' | 'beam' | 'explosive' | 'corrosive' | 'thermal'。
+   *  null/undefined = 该防具未声明抗性 → 抗性词条不触发（避免所有带甲单位无差别 -2）。 */
+  resistance?: string | null;
 }
 
 export interface BattleUnit {
@@ -282,6 +290,9 @@ export interface BattleUnit {
   viewUrls?: Record<string, string> | string;
   /** 阶段二：装备耐久/独立HP状态 */
   equipState?: BattleEquipment[];
+  /** ★ M3/U1（2026-09-20）：词条装配列表——机体天生携带的被动词条 id 集合。
+   *  与「未破损部件 tags」共同构成有效归属集合，供 tagProcessor 的归属门控判定。 */
+  equipped_tags?: string[];
   /** 阶段二：移动范围（= 有效机动总和，实际可走格子数） */
   moveRange?: number;
   /** 阶段二：基准机动（仅机体机动，机动差额基准） */
