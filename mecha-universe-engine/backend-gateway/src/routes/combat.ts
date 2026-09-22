@@ -289,9 +289,21 @@ function applyNewRoundEffects(battle: BattleState): void {
   try {
     fireReaction('on_round_start', { battleState: battle, round: battle.round, log: () => {}, broadcast: () => {} });
     if (Array.isArray(battle.units)) {
-      for (const u of battle.units) { fireReaction('on_item_pickup', { battleState: battle, unit: u }); pickupAirdrops(battle, u as any); }
+      for (const u of battle.units) {
+        fireReaction('on_item_pickup', { battleState: battle, unit: u });
+        // ★ 补点火 2026-09-22：on_airdrop_receive（获得空投瞬间）——此前 lucky 词条注册于此相位却无点火，永久休眠。
+        //   pickupAirdrops 成功（返回 1）时点火；当前无 raw handler，fireRaw 返回 null，仅预留挂接。
+        if (pickupAirdrops(battle, u as any) > 0) {
+          fireReaction('on_airdrop_receive', { battleState: battle, caster: u, target: u, unit: u, round: battle.round });
+        }
+      }
     } else if (battle.units && typeof (battle.units as any).forEach === 'function') {
-      (battle.units as any).forEach((u: any) => { fireReaction('on_item_pickup', { battleState: battle, unit: u }); pickupAirdrops(battle, u); });
+      (battle.units as any).forEach((u: any) => {
+        fireReaction('on_item_pickup', { battleState: battle, unit: u });
+        if (pickupAirdrops(battle, u) > 0) {
+          fireReaction('on_airdrop_receive', { battleState: battle, caster: u, target: u, unit: u, round: battle.round });
+        }
+      });
     }
   } catch (e) { logger.error({ msg: `[airdrop/H4] ${ JSON.stringify((e as any)?.message) }` }); }
   // 清除上一轮遗留的「防御姿态」减伤（持续到该单位下个自己的回合开始 = 新一轮时点）

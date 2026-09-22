@@ -74,17 +74,17 @@ const RUNTIME = {
   on_kill:           { reader: 'fireRaw→reactionHooks(硬编码再动)', kind: 'RAW_HANDLER' },
   on_ally_attacked:  { reader: 'fireRaw→reactionHooks(硬编码援助挂起)', kind: 'RAW_HANDLER' },
   movement_check:    { reader: 'fireRaw→reactionHooks(硬编码联防)', kind: 'RAW_HANDLER' },
-  on_airdrop_receive:{ reader: '无（lucky 词条注册但无任何读取点）', kind: 'DORMANT' },
+  on_airdrop_receive:{ reader: 'fireRaw 点火已接（拾取成功处，2026-09-22；当前无 handler，预留挂接）', kind: 'IGNITION_READY' },
 };
-let pipeline = 0, raw = 0, dormant = 0;
+let pipeline = 0, raw = 0, dormant = 0, ignition = 0;
 for (const ph of phases.filter(p => p !== 'audit_phase')) {
   const r = RUNTIME[ph] || { reader: '无', kind: 'DORMANT' };
   const ids = tagRegistry.byPhase[ph];
-  const mark = r.kind === 'TAG_PIPELINE' ? '✅' : (r.kind === 'RAW_HANDLER' ? '⚠️ ' : '❌');
+  const mark = r.kind === 'TAG_PIPELINE' ? '✅' : (r.kind === 'RAW_HANDLER' ? '⚠️ ' : (r.kind === 'IGNITION_READY' ? '🔌' : '❌'));
   console.log(`  ${mark} ${String(ph).padEnd(20)} [${r.kind}] ${ids.join(',')}  ← ${r.reader}`);
-  if (r.kind === 'TAG_PIPELINE') pipeline++; else if (r.kind === 'RAW_HANDLER') raw++; else dormant++;
+  if (r.kind === 'TAG_PIPELINE') pipeline++; else if (r.kind === 'RAW_HANDLER') raw++; else if (r.kind === 'IGNITION_READY') ignition++; else dormant++;
 }
-console.log(`\n  汇总: TAG_PIPELINE(按词条计算)=${pipeline}/9 相位 | RAW_HANDLER(行为在但不经词条计算)=${raw} | DORMANT(注册无读取)=${dormant}`);
+console.log(`\n  汇总: TAG_PIPELINE(按词条计算)=${pipeline}/9 相位 | RAW_HANDLER(行为在但不经词条计算)=${raw} | IGNITION_READY(点火已接待词条)=${ignition} | DORMANT(无读取)=${dormant}`);
 console.log('  ⚠️ RAW_HANDLER 相位的词条行为由硬编码 raw handler 承担——功能存在，但「按词条条件/效果计算」并未发生');
 
 // ═══════════ ④ 端到端计算正确性（3 生产相位 · 全链按序） ═══════════
@@ -153,5 +153,6 @@ console.log(`
         loadFromConfig。当前 10 个条目全部跳过（6 迁移占位 + 3 非法相位 + 1 无树），
         属数据侧问题非管线问题；编辑器产出真实树后自动装载。
      2) 9 个 builtin 相位中仅 3 个走词条管线；5 个相位的行为由硬编码 raw handler
-        承担（功能在，但未经词条条件/效果计算）；1 个相位（on_airdrop_receive:lucky）完全无读取点。
+        承担（功能在，但未经词条条件/效果计算）；on_airdrop_receive 点火已接
+        （拾取成功处，待词条装载即可生效），DORMANT 归零。
 `);
