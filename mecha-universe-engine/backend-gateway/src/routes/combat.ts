@@ -72,14 +72,12 @@ const tagProcessor = nodeRequire('../../services/combat-service/src/services/com
 // ★ M1：词条效果应用层（把「effect type → 状态变更」集中实现，调用方只声明 mutators）
 const tagEffectApplier = nodeRequire('../../services/combat-service/src/services/combatCore/tagEffectApplier.cjs');
 
-// ★ M2 迁移开关：五词条逐个迁移，**绝不同时双开**旧链路与新链路（严防双发雪崩）。
-//   置 1 = 该词条改走标准 tag 链路，并同时停掉对应旧 fireReaction 派发。
-//   MIGRATED_TAG_IDS 只放行已迁移的 tagId —— 因同一相位常挂载多个 tag
-//   （如 post_damage 同时有 execute 与 plunder），不过滤会让未迁移词条被一并评估而双发。
-const TAG_MIGRATION_EXECUTE = process.env.TAG_MIGRATION_EXECUTE === '1';
-const MIGRATED_TAG_IDS = new Set<string>([
-  ...(TAG_MIGRATION_EXECUTE ? ['execute'] : []),
-]);
+// ★ 大爆炸 2026-09-22：M2 迁移开关（TAG_MIGRATION_EXECUTE）退役——tag 侧 execute 为唯一斩杀路径。
+//   原"环境开关二选一"（tag 管线 vs 旧 post_melee_damage 派发）双路径已无必要：tag 斩杀经
+//   2026-09-22 审计修复（op 翻译丢单位实参 + markResult 补齐）后语义完整且有测试覆盖。
+//   仍保留 tagId 白名单：post_damage 同相位还挂有 plunder（PENDING），一并放行会与
+//   on_damage_dealt 的 steal（raw handler）双发——plunder 迁移完成前继续排除。
+const POST_DAMAGE_TAG_ALLOWLIST = new Set<string>(['execute']);
 
 // ── Phase B：事件总线归一 ──────────────────────────────────────
 // 网关层面"官方点火清单"。任何 register(trigger) 不在该清单内 → 启动自检告警（死代码旁路防护）。
@@ -2681,12 +2679,12 @@ function runAttackInternal(battle: any, opts: any): any {
       }
     }
     // H2 斩杀：近战伤害结算后，目标 HP<5 掷骰致死
-    // ★ M2 迁移：TAG_MIGRATION_EXECUTE=1 时改走标准 tag（post_damage → execute），
-    //   并**停掉**旧 post_melee_damage 派发（二选一，绝不双开）。
-    //   只放行 MIGRATED_TAG_IDS（当前仅 execute），避免同相位的 plunder 被一并评估
-    //   而与 on_damage_dealt 的 steal 双发。
+    // ★ 大爆炸 2026-09-22：M2 迁移完成，execute 恒走标准 tag 管线（post_damage）。
+    //   TAG_MIGRATION_EXECUTE 环境开关退役（双路径删除）；旧 post_melee_damage 派发不再
+    //   点火（reactionHooks 的 lethal raw handler 保留注册，作紧急回退杠杆）。
+    //   白名单机制保留：plunder 未迁移前排除，防与 on_damage_dealt 的 steal 双发。
     if (writeBackTarget && dmg > 0) {
-      if (TAG_MIGRATION_EXECUTE) {
+      {
         const pdCtx: any = {
           attacker: casterUnit,
           target: writeBackTarget,
@@ -2697,7 +2695,7 @@ function runAttackInternal(battle: any, opts: any): any {
         };
         const pdResults = tagProcessor
           .processPhase('post_damage', pdCtx)
-          .filter((r: any) => MIGRATED_TAG_IDS.has(r.tagId));
+          .filter((r: any) => POST_DAMAGE_TAG_ALLOWLIST.has(r.tagId));
         if (pdResults.length) {
           const pdOut: any = tagEffectApplier.applyTagEffects('post_damage', pdCtx, pdResults, {
             // 斩杀致死：把 HP 直接归零（经 applyHpDelta 保证顶层与 currentStats 同步，
@@ -2746,8 +2744,6 @@ function runAttackInternal(battle: any, opts: any): any {
             broadcast('execute_lethal', { targetId: (writeBackTarget as any)?.unitId ?? (writeBackTarget as any)?.id });
           }
         }
-      } else {
-        fireReaction('post_melee_damage', reactionCtx);
       }
     }
     // 击杀 → 再动（reactivate）

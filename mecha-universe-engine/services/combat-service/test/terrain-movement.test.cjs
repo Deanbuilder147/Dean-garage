@@ -28,7 +28,7 @@ test('空地消耗 1', TerrainMovement.getMoveCost('empty') === 1);
 test('平原消耗 1', TerrainMovement.getMoveCost('plain') === 1);
 test('森林消耗 2', TerrainMovement.getMoveCost('forest') === 2);
 test('山地消耗 3', TerrainMovement.getMoveCost('mountain') === 3);
-test('水域消耗 2', TerrainMovement.getMoveCost('water') === 2);
+test('水域消耗 2.5（与 terrainCosts.ts 对齐的权威值）', TerrainMovement.getMoveCost('water') === 2.5);
 test('基地消耗 1', TerrainMovement.getMoveCost('base') === 1);
 test('母舰消耗 1', TerrainMovement.getMoveCost('mothership') === 1);
 test('废墟消耗 2', TerrainMovement.getMoveCost('ruin') === 2);
@@ -75,7 +75,7 @@ const path3 = [
   { q: 1, r: 0, terrain: 'water' },
   { q: 2, r: 0, terrain: 'empty' }
 ];
-test('空地 + 水域 + 空地总消耗 4', TerrainMovement.calculatePathCost(path3) === 4);
+test('空地 + 水域 + 空地总消耗 4.5', TerrainMovement.calculatePathCost(path3) === 4.5);
 
 console.log();
 
@@ -121,10 +121,13 @@ test('可以到达 (2,0) 空地 (消耗 2)',
 test('可以到达 (0,1) 森林 (消耗 2)', 
   reachable.some(hex => hex.q === 0 && hex.r === 1 && hex.cost === 2));
 
-// 山地消耗 3，从 (0,0) 到 (1,1) 需要：(1,0) 消耗 1 + (1,1) 消耗 3 = 4
-// 所以移动力 3 无法到达 (1,1)
-test('移动力 3 无法到达 (1,1) 山地 (需要 4)', 
-  !reachable.some(hex => hex.q === 1 && hex.r === 1));
+// 山地消耗 3。注意 Even-R 偶数行方向表含 {+1,+1}：从 (0,0) 出发 (1,1) 是直接邻居，
+// 直达消耗 = 0 + 3 = 3，故移动力 3 恰好可达；移动力 2 则不可达（原测试误以为须经 (1,0) 绕行共 4）
+test('移动力 3 可直达 (1,1) 山地 (直接邻居，消耗 3)',
+  reachable.some(hex => hex.q === 1 && hex.r === 1 && hex.cost === 3));
+test('移动力 2 无法到达 (1,1) 山地',
+  !TerrainMovement.getReachableHexes({ q: 0, r: 0 }, 2, terrainMap)
+    .some(hex => hex.q === 1 && hex.r === 1));
 
 // 水域消耗 2，从 (0,0) 到 (2,1) 需要：(1,0) 消耗 1 + (2,0) 消耗 1 + (2,1) 消耗 2 = 4
 // 所以移动力 3 无法到达 (2,1)
@@ -148,7 +151,7 @@ test('山地防御描述正确', mountainDesc.defense === 20);
 
 const waterDesc = TerrainMovement.getTerrainDescription('water');
 test('水域描述包含中文', waterDesc.cn === '水域');
-test('水域消耗描述正确', waterDesc.cost === 2);
+test('水域消耗描述正确', waterDesc.cost === 2.5);
 test('水域防御描述正确', waterDesc.defense === 0);
 
 console.log();

@@ -531,6 +531,33 @@ class DamagePipe {
     }
 
     /**
+     * ★ 2026-09-22 补缺：查询指定六角格的地形类型。
+     * factionSkillRegistry.artillery 的 AOE 地形减伤一直调用本方法，但其从未被实现
+     * （技能一执行即 TypeError 崩溃，被 faction-skills 测试暴露为既有生产 bug）。
+     * 支持的战场形状：cells 数组 [{q, r, terrain}] / terrain 字典（"q,r" → terrain 或对象）/
+     * terrain 二维格 terrain[r][q]。查不到返回 null（调用方按无地形减伤处理）。
+     */
+    static getTerrainAt(q, r, battlefieldState) {
+        const bs = battlefieldState || {};
+        if (Array.isArray(bs.cells)) {
+            const cell = bs.cells.find(c => c && c.q === q && c.r === r);
+            return cell ? (cell.terrain ?? cell.type ?? null) : null;
+        }
+        const t = bs.terrain;
+        if (!t || typeof t !== 'object') return null;
+        // 字典形："q,r" → terrain 字符串或对象
+        const byKey = t[`${q},${r}`];
+        if (byKey != null) return typeof byKey === 'string' ? byKey : (byKey.terrain ?? null);
+        // 二维格形：terrain[r][q]
+        const row = t[r];
+        if (Array.isArray(row)) {
+            const c = row[q];
+            if (c != null) return typeof c === 'string' ? c : (c.terrain ?? c.type ?? null);
+        }
+        return null;
+    }
+
+    /**
      * Phase D：13 阶段具名常量（唯一真相源，供 pipeline_hook 与编辑器对齐）。
      * 顺序即管道执行顺序。
      */

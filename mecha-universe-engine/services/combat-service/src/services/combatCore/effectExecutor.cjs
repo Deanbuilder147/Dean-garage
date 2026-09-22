@@ -299,6 +299,15 @@ class EffectExecutor {
   }
 
   /**
+   * ★ 2026-09-22 补缺：列出已注册的效果类型清单（含别名）。
+   * phase7-stealth 测试一直调用本方法做能力自检，但其从未被实现（既有生产缺口）。
+   * 亦供编辑器/契约校验枚举引擎支持的 effect type。
+   */
+  getAvailableTypes() {
+    return Object.keys(this.handlers);
+  }
+
+  /**
    * 立即斩杀 — 去骰化、无门槛：词条携带即死原子即无条件置目标 HP=0（立即死亡）。
    * 不投骰、不判定阈值 —— 即死原子命中即死，无概率、无门槛。
    * 返回 interrupt:true 让 execute/executeSync 中断本段后续效果（目标已死，无需再结算）。
