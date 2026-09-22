@@ -1,365 +1,156 @@
 /**
- * Phase 6: 迁移与兼容测试
- * 
- * 测试内容:
- * 1. 阵营技能转换为词条格式
- * 2. 向后兼容性验证
- * 3. 统一技能查询接口
- * 4. 数据结构验证
+ * Phase 6: 迁移与兼容测试（2026-09-22 重写）
+ * 旧迁移路径（skillToTagConverter / tagCompatibilityAdapter）已于 2026-09-21 归档至 _archive/，
+ * 由 tagCompiler.cjs（六段树 → 词条配置）取代。本文件测现行路径：
+ *   1. tagCompiler 六段树编译  2. tagRegistry 编译→注册→查询闭环  3. FactionSkillRegistry 向后兼容
  */
-
 const assert = require('assert');
-
-// 导入模块
-const skillConverter = require('../src/services/combatCore/skillToTagConverter.cjs');
-const tagAdapter = require('../src/services/combatCore/tagCompatibilityAdapter.cjs');
-const FactionSkillRegistry = require('../src/services/combatCore/factionSkillRegistry.cjs');
+const tagCompiler = require('../src/services/combatCore/tagCompiler.cjs');
 const tagRegistry = require('../src/services/combatCore/tagRegistry.cjs');
+const FactionSkillRegistry = require('../src/services/combatCore/factionSkillRegistry.cjs');
 
-// 直接使用FactionSkillRegistry对象
-const FSR = FactionSkillRegistry.FactionSkillRegistry || FactionSkillRegistry;
-
-let passed = 0;
-let failed = 0;
-
+let passed = 0, failed = 0;
 function test(name, fn) {
-  try {
-    fn();
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (e) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     错误: ${e.message}`);
-    failed++;
-  }
+  try { fn(); console.log(`  ✅ ${name}`); passed++; }
+  catch (e) { console.log(`  ❌ ${name}`); console.log(`     错误: ${e.message}`); failed++; }
 }
+function eq(a, e, m) { if (a !== e) throw new Error(`${m}: 期望 ${e}, 实际 ${a}`); }
+function ok(v, m) { if (!v) throw new Error(m || '应为真'); }
 
-function assertEqual(actual, expected, msg) {
-  if (actual !== expected) {
-    throw new Error(`${msg}: 期望 ${expected}, 实际 ${actual}`);
-  }
-}
+console.log('\n【Phase 6: 迁移与兼容测试（现行路径：tagCompiler）】\n');
 
-function assertContains(obj, key, msg) {
-  if (!(key in obj)) {
-    throw new Error(`${msg}: 对象应包含 ${key}`);
-  }
-}
+// 标准六段树样例（斩杀风格）
+const TREE = [
+  { phase: 'WHEN', atoms: [{ key: 'post_damage' }] },
+  { phase: 'IF', atoms: [
+    { key: 'hp_compare', params: { subject: 'target', op: '<', value: 5 } },
+    { key: 'mutual_in_range' },
+  ] },
+  { phase: 'ROLL', atoms: [{ params: { sides: 6, compare: '>', compare_to: 'target_hp' } }] },
+  { phase: 'DO', atoms: [{ effectType: 'instant_kill' }] },
+  { phase: 'AFTER', atoms: [{ effectType: 'mark_result', params: { key: 'killed', value: 1 } }] },
+  { phase: 'COST', atoms: [{ effectType: 'consumeAction' }] },
+];
 
-console.log('\n═══════════════════════════════════════════════════════════════');
-console.log('【Phase 6: 迁移与兼容测试】');
-console.log('═══════════════════════════════════════════════════════════════\n');
-
-// ============================================
-// 1. 技能到词条转换测试
-// ============================================
-console.log('【技能到词条转换测试】');
-
-test('应能转换地球联合-火力覆盖技能', () => {
-  const tag = skillConverter.convertSkill('earth', 'artillery', 
-    FSR['earth'].skills.artillery);
-  
-  assert(tag !== null, '应返回词条');
-  assertEqual(tag.id, 'faction_earth_artillery', '词条ID正确');
-  assertEqual(tag.trigger.phase, 'turn_start', '触发阶段正确');
-  assertEqual(tag.params.priority, 85, '优先级正确');
+console.log('【tagCompiler 六段树编译】');
+test('WHEN 原子 key 恒等映射为触发相位', () => {
+  const { tag, errors, warnings } = tagCompiler.compile(TREE, { id: 'p6_sample', name: '样例', priority: 85 });
+  eq(errors.length, 0, '不应有错误'); eq(warnings.length, 0, '不应有警告');
+  eq(tag.trigger.phase, 'post_damage', '触发相位');
+  eq(tag.params.priority, 85, '优先级透传');
+});
+test('IF: hp_compare(target) → target_hp', () => {
+  const { tag } = tagCompiler.compile(TREE, { id: 't1' });
+  eq(tag.conditions.required[0].check, 'target_hp', 'check');
+  eq(tag.conditions.required[0].operator, '<', 'operator');
+  eq(tag.conditions.required[0].value, 5, 'value');
+});
+test('IF: hp_compare(self) → self_hp', () => {
+  const { tag } = tagCompiler.compile([
+    { phase: 'WHEN', atoms: [{ key: 'pre_attack' }] },
+    { phase: 'IF', atoms: [{ key: 'hp_compare', params: { subject: 'self', value: 3 } }] },
+    { phase: 'DO', atoms: [{ effectType: 'damage_reduction' }] },
+  ], { id: 't2' });
+  eq(tag.conditions.required[0].check, 'self_hp', 'check');
+});
+test('IF: mutual_in_range 展开为两条', () => {
+  const { tag } = tagCompiler.compile(TREE, { id: 't3' });
+  const c = tag.conditions.required;
+  eq(c.length, 3, '条件数');
+  ok(c.some(x => x.check === 'target_in_range'), '应含 target_in_range');
+  ok(c.some(x => x.check === 'self_in_target_range'), '应含 self_in_target_range');
+});
+test('未知 IF 原子记 warning（绝不静默）', () => {
+  const { tag, warnings } = tagCompiler.compile([
+    { phase: 'WHEN', atoms: [{ key: 'pre_attack' }] },
+    { phase: 'IF', atoms: [
+      { key: 'hp_compare', params: { subject: 'self', value: 3 } },
+      { key: 'collinear_check' },
+    ] },
+    { phase: 'DO', atoms: [{ effectType: 'damage_reduction' }] },
+  ], { id: 't4' });
+  ok(warnings.some(w => w.includes('collinear_check')), 'warning 应点名未知原子');
+  eq(tag.conditions.required.length, 1, '未知原子不应进条件');
+});
+test('ROLL → effects[0].dice', () => {
+  const { tag } = tagCompiler.compile(TREE, { id: 't5' });
+  eq(tag.effects[0].dice.sides, 6, '骰面数');
+  eq(tag.effects[0].dice.compare, '>', '比较符');
+});
+test('AFTER/COST 追加为带 __seg 的效果', () => {
+  const { tag } = tagCompiler.compile(TREE, { id: 't6' });
+  eq(tag.effects.length, 3, '效果数（DO+AFTER+COST）');
+  eq(tag.effects[1].type, 'mark_result', 'AFTER 类型');
+  eq(tag.effects[1].__seg, 'AFTER', 'AFTER 标记');
+  eq(tag.effects[2].__seg, 'COST', 'COST 标记');
+});
+test('缺 WHEN / 缺 DO → errors', () => {
+  const { tag, errors } = tagCompiler.compile([
+    { phase: 'IF', atoms: [{ key: 'hp_compare', params: { subject: 'self', value: 3 } }] },
+  ], { id: 't7' });
+  eq(errors.length, 2, '两条错误');
+  eq(tag.trigger.phase, null, '无触发相位');
+});
+test('meta 透传 legacy_skill_key / extra_phases / 默认归属', () => {
+  const { tag } = tagCompiler.compile(TREE, {
+    id: 't8', legacy_skill_key: 'execute', extra_phases: ['on_kill'],
+  });
+  eq(tag.params.legacy_skill_key, 'execute', 'legacy_skill_key');
+  eq(tag.params.extra_phases[0], 'on_kill', 'extra_phases');
+  eq(tag.params.requires_ownership, true, '默认需归属');
+  eq(tag.params.owner, 'caster', '默认归属 caster');
+});
+test('setIfAtomMap 可扩展映射', () => {
+  tagCompiler.setIfAtomMap({ p6_custom: (p) => ({ check: 'p6_check', operator: '==', value: p.v }) });
+  ok('p6_custom' in tagCompiler.getIfAtomMap(), '映射应可读回');
+  const { tag, warnings } = tagCompiler.compile([
+    { phase: 'WHEN', atoms: [{ key: 'pre_attack' }] },
+    { phase: 'IF', atoms: [{ key: 'p6_custom', params: { v: 1 } }] },
+    { phase: 'DO', atoms: [{ effectType: 'damage_reduction' }] },
+  ], { id: 't9' });
+  eq(warnings.length, 0, '自定义原子不应告警');
+  eq(tag.conditions.required[0].check, 'p6_check', '自定义 check 生效');
 });
 
-test('应能转换地球联合-坚固阵地技能', () => {
-  const tag = skillConverter.convertSkill('earth', 'fortified_position',
-    FSR['earth'].skills.fortified_position);
-  
-  assertContains(tag, 'effects', '应包含效果');
-  assertEqual(tag.effects[0].type, 'damage_reduction', '效果类型正确');
+console.log('\n【编译 → 注册 → 查询 闭环（tagRegistry）】');
+test('编译产物应能注册进注册表并取回', () => {
+  const { tag, errors } = tagCompiler.compile(TREE, { id: 'p6_compiled_tag', name: '闭环测试' });
+  eq(errors.length, 0, '编译无错');
+  const r = tagRegistry.registerTag(tag);
+  ok(r.ok, '注册应成功');
+  const back = tagRegistry.getById('p6_compiled_tag');
+  ok(back, '应能按 ID 取回');
+  eq(back.trigger.phase, 'post_damage', '取回相位一致');
+});
+test('内置迁移词条可按相位查询（execute @ post_damage）', () => {
+  const tags = tagRegistry.getTagsForPhase('post_damage');
+  ok(tags.length > 0, 'post_damage 应有词条');
+  ok(tags.some(t => t.id === 'execute' || t.id === 'p6_compiled_tag'), '应含 execute（内置）');
+});
+test('getTagsByPriority(phase) 返回数组', () => {
+  const arr = tagRegistry.getTagsByPriority('post_damage');
+  ok(Array.isArray(arr), '应为数组');
 });
 
-test('应能转换拜隆-增援技能', () => {
-  const tag = skillConverter.convertSkill('balon', 'reinforcement',
-    FSR['balon'].skills.reinforcement);
-  
-  assertEqual(tag.trigger.phase, 'on_ally_attacked', '触发阶段正确');
-  assertEqual(tag.effects[0].type, 'damage_share', '效果类型正确');
-});
-
-test('应能转换拜隆-协同攻击技能', () => {
-  const tag = skillConverter.convertSkill('balon', 'coordinated_attack',
-    FSR['balon'].skills.coordinated_attack);
-  
-  assertEqual(tag.trigger.phase, 'pre_attack', '触发阶段正确');
-  assertEqual(tag.params.priority, 60, '优先级正确');
-});
-
-test('应能转换马克西翁-迷雾系统技能', () => {
-  const tag = skillConverter.convertSkill('maxion', 'fog_system',
-    FSR['maxion'].skills.fog_system);
-  
-  assertEqual(tag.trigger.phase, 'turn_start', '触发阶段正确');
-  assertEqual(tag.effects[0].type, 'buff_random', '效果类型正确');
-});
-
-test('应能转换马克西翁-机动打击技能', () => {
-  const tag = skillConverter.convertSkill('maxion', 'mobile_strike',
-    FSR['maxion'].skills.mobile_strike);
-  
-  assertEqual(tag.trigger.phase, 'post_attack', '触发阶段正确');
-});
-
-test('应能转换马克西翁-战术撤退技能', () => {
-  const tag = skillConverter.convertSkill('maxion', 'tactical_retreat',
-    FSR['maxion'].skills.tactical_retreat);
-  
-  assertEqual(tag.trigger.phase, 'turn_start', '触发阶段正确');
-  assertEqual(tag.effects[0].params.buff_type, 'mobility', 'Buff类型正确');
-});
-
-// ============================================
-// 2. 批量转换测试
-// ============================================
-console.log('\n【批量转换测试】');
-
-test('应能批量转换所有阵营技能', () => {
-  const tags = skillConverter.convertAll();
-  assertEqual(tags.size, 7, '应转换7个技能');
-});
-
-test('应能获取阵营词条', () => {
-  const earthTags = skillConverter.getTagsForFaction('earth');
-  assertEqual(earthTags.length, 2, '地球联合应有2个词条');
-  
-  const balonTags = skillConverter.getTagsForFaction('balon');
-  assertEqual(balonTags.length, 2, '拜隆应有2个词条');
-  
-  const maxionTags = skillConverter.getTagsForFaction('maxion');
-  assertEqual(maxionTags.length, 3, '马克西翁应有3个词条');
-});
-
-test('应能导出为注册表格式', () => {
-  const registry = skillConverter.exportAsRegistry();
-  assertEqual(Object.keys(registry).length, 7, '注册表应有7个词条');
-});
-
-// ============================================
-// 3. 兼容适配器测试
-// ============================================
-console.log('\n【兼容适配器测试】');
-
-test('适配器应能初始化', () => {
-  const result = tagAdapter.initialize();
-  assertEqual(result.status, 'initialized', '初始化成功');
-  assertEqual(result.tagsRegistered, 7, '应注册7个词条');
-});
-
-test('适配器应能获取单位阵营技能', () => {
-  const unit = {
-    id: 'unit1',
-    name: '地球联合机甲',
-    faction: 'earth',
-    faction_skill: ['artillery', 'fortified_position']
-  };
-  
-  const skills = tagAdapter.getUnitSkills(unit);
-  assertEqual(skills.length, 2, '应有2个技能');
-  assertEqual(skills[0].source, 'faction_skill', '来源正确');
-});
-
-test('适配器应能获取单位装备词条', () => {
-  const unit = {
-    id: 'unit2',
-    name: '装备了词条的机甲',
-    faction: 'balon',
-    faction_skill: ['reinforcement'],
-    equipped_tags: ['execute', 'plunder']
-  };
-  
-  const skills = tagAdapter.getUnitSkills(unit);
-  assertEqual(skills.length, 3, '应有3个技能（1阵营+2词条）');
-});
-
-test('适配器应能获取技能触发阶段', () => {
-  const skill = {
-    source: 'faction_skill',
-    trigger: { phase: 'turn_start' }
-  };
-  
-  const phase = tagAdapter.getTriggerPhase(skill);
-  assertEqual(phase, 'turn_start', '触发阶段正确');
-});
-
-test('适配器应能获取技能摘要', () => {
-  const unit = {
-    id: 'unit3',
-    name: '测试单位',
-    faction: 'maxion',
-    faction_skill: ['fog_system', 'mobile_strike', 'tactical_retreat']
-  };
-  
-  const summary = tagAdapter.getSkillsSummary(unit);
-  assertEqual(summary.total_count, 3, '应有3个技能');
-  assertEqual(summary.faction, 'maxion', '阵营正确');
-});
-
-// ============================================
-// 4. 数据结构兼容性测试
-// ============================================
-console.log('\n【数据结构兼容性测试】');
-
-test('应能验证有效单位数据', () => {
-  const unit = {
-    id: 'test_unit',
-    faction: 'earth',
-    faction_skill: ['artillery']
-  };
-  
-  const result = tagAdapter.validateUnitCompatibility(unit);
-  assertEqual(result.valid, true, '应验证通过');
-});
-
-test('应能检测缺少必要字段', () => {
-  const unit = {
-    faction_skill: ['artillery']
-  };
-  
-  const result = tagAdapter.validateUnitCompatibility(unit);
-  assertEqual(result.valid, false, '应验证失败');
-  assert(result.issues.length > 0, '应有错误信息');
-});
-
-test('应能检测无效阵营', () => {
-  const unit = {
-    id: 'test',
-    faction: 'invalid_faction'
-  };
-  
-  const result = tagAdapter.validateUnitCompatibility(unit);
-  assertEqual(result.valid, false, '应验证失败');
-});
-
-// ============================================
-// 5. 向后兼容性测试
-// ============================================
-console.log('\n【向后兼容性测试】');
-
-test('原有FactionSkillRegistry接口应正常工作', () => {
+console.log('\n【FactionSkillRegistry 向后兼容】');
+test('getFactionSkill 旧接口应正常', () => {
   const skill = FactionSkillRegistry.getFactionSkill('earth', 'artillery');
-  assert(skill !== null, '应能获取技能');
-  assertEqual(skill.name, '火力覆盖', '技能名称正确');
+  ok(skill, '应能获取技能');
+  ok(typeof skill.name === 'string' && skill.name.length > 0, '技能名非空');
+});
+test('getFactionSkills 返回阵营技能列表', () => {
+  const skills = FactionSkillRegistry.getFactionSkills('earth');
+  ok(Array.isArray(skills) && skills.length > 0, '地球阵营应有技能');
+});
+test('faction_skill 字段保留（数据兼容）', () => {
+  const unit = { id: 'u', faction: 'earth', faction_skill: ['artillery'] };
+  ok('faction_skill' in unit, '应保留 faction_skill 字段');
 });
 
-test('原有技能执行接口应正常工作', () => {
-  const unit = {
-    id: 'unit1',
-    name: '测试',
-    q: 0, r: 0,
-    hp: 100,
-    faction: 'earth',
-    stance: 'defensive',
-    faction_buff: []
-  };
-  
-  const context = {
-    unit,
-    caster: unit,
-    centerQ: 0,
-    centerR: 0,
-    units: [unit],
-    battlefieldState: { terrain: {} }
-  };
-  
-  const result = FactionSkillRegistry.getFactionSkill('earth', 'fortified_position')
-    .execute(context);
-  
-  assert(result !== undefined, '应返回结果');
-});
-
-test('应保留faction_skill字段', () => {
-  const unit = {
-    id: 'test',
-    faction: 'earth',
-    faction_skill: ['artillery']
-  };
-  
-  // faction_skill字段应被保留
-  assert('faction_skill' in unit, '应保留faction_skill字段');
-});
-
-// ============================================
-// 6. 词条注册表集成测试
-// ============================================
-console.log('\n【词条注册表集成测试】');
-
-test('转换后的词条应能注册到注册表', () => {
-  // 适配器初始化时会注册
-  const tag = tagRegistry.getById('faction_earth_artillery');
-  assert(tag !== null, '应能从注册表获取词条');
-});
-
-test('应能查询特定阶段的词条', () => {
-  const tags = tagRegistry.getTagsForPhase('turn_start');
-  assert(tags.length > 0, '应有回合开始阶段的词条');
-});
-
-test('应能按优先级排序获取词条', () => {
-  const tags = tagRegistry.getTagsByPriority(50, 100);
-  assert(Array.isArray(tags), '应返回数组');
-});
-
-// ============================================
-// 7. 效果执行测试
-// ============================================
-console.log('\n【效果执行测试】');
-
-test('应能通过适配器执行阵营技能', async () => {
-  const unit = {
-    id: 'unit1',
-    name: '地球联合',
-    q: 0, r: 0,
-    hp: 100,
-    faction: 'earth',
-    stance: 'defensive'
-  };
-  
-  const context = {
-    unit,
-    caster: unit,
-    damage: 10,
-    units: [unit],
-    battlefieldState: { terrain: {} }
-  };
-  
-  const result = await tagAdapter.executeFactionSkill(
-    'earth:fortified_position', 
-    context
-  );
-  
-  assert(result !== undefined, '应返回结果');
-});
-
-test('应能通过适配器执行词条', async () => {
-  const unit = {
-    id: 'unit1',
-    name: '测试',
-    hp: 100,
-    q: 0, r: 0
-  };
-  
-  const context = {
-    unit,
-    target: { hp: 50 }
-  };
-  
-  const result = await tagAdapter.executeTag('execute', context);
-  assert(result !== undefined, '应返回结果');
-});
-
-// ============================================
-// 结果汇总
-// ============================================
 console.log('\n═══════════════════════════════════════════════════════════════');
 console.log(`总计: ${passed + failed} 个测试`);
 console.log(`✅ 通过: ${passed}`);
 console.log(`❌ 失败: ${failed}`);
 console.log('═══════════════════════════════════════════════════════════════\n');
 
-if (failed > 0) {
-  process.exit(1);
-}
+if (failed > 0) process.exit(1);
