@@ -22,6 +22,7 @@
 const tagCompiler = require('./tagCompiler.cjs');
 
 /** 已知 HookChain 相位（canonical + fireReaction 别名）；用于编译后告警"落点无人读取" */
+// ★[COR-02] 契约收口锚点：KNOWN_PHASES 相位表：改为从 hookChain 相位注册导入（COR-06 为唯一真相源）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 const KNOWN_PHASES = new Set([
   // canonical
   'round_start', 'turn_start', 'turn_end', 'pre_attack', 'on_attack', 'post_attack',
@@ -80,6 +81,7 @@ function compileConfigSkillsToTags(skills, opts = {}) {
   const builtinIds = opts.builtinIds instanceof Set ? opts.builtinIds : new Set(opts.builtinIds || []);
 
   for (const [key, entry] of Object.entries(skills || {})) {
+// ★[COR-01] 契约收口锚点：静默跳过块：skipped.push 改为显性失败清单（阶段一核心改造）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
     if (!entry || typeof entry !== 'object') { skipped.push(`${key}: 非对象条目`); continue; }
     if (!Array.isArray(entry.tree) || !entry.tree.length) { skipped.push(`${key}: 无六段树`); continue; }
     if (isPlaceholderTree(entry.tree)) { skipped.push(`${key}: 迁移占位树（DO 段全为 value=0 status 占位原子），跳过以防空操作覆盖内置词条`); continue; }

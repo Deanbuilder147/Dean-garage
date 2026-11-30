@@ -17,6 +17,7 @@ const equipmentDurability = require('./equipmentDurability.cjs');
 
 class EffectExecutor {
   constructor() {
+// ★[COR-04] 契约收口锚点：handlers 注册表：与原子语义注册对齐为唯一清单（COR-05）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
     this.handlers = {
       // 伤害相关
       instant_kill: this.handleInstantKill.bind(this),

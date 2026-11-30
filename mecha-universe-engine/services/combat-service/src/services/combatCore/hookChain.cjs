@@ -20,6 +20,7 @@ const tagEffectApplier = require('./tagEffectApplier.cjs');
 class HookChain {
   constructor() {
     // 定义所有钩子点（对应 trigger.phase）
+// ★[COR-06] 契约收口锚点：hooks 相位表：成为唯一相位真相源并导出给 COR-02 消费（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
     this.hooks = {
       // 轮次/回合钩子
       round_start: [],      // 轮次开始

@@ -17,6 +17,7 @@ const CONFIG_PATH = path.resolve(__dirname, '../../config/glossary-skill-config.
 // ★ 临时导入：词条卡.xlsx 全量词条（glossary-entries-import.json）。
 //   由 scripts/gen-glossary-import.py 生成，键与主配置不冲突；此处合并进 skills 视图，
 //   不动主配置磁盘文件，后续整批迁出到词条库编辑器时删除此段即可。
+// ★[COR-08] 契约收口锚点：临时导入桥：阶段二迁出后删除；失败仅 warn 须改显性（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 const IMPORT_PATH = path.resolve(__dirname, '../../config/glossary-entries-import.json');
 
 /**

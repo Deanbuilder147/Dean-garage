@@ -14,6 +14,7 @@
  * 维护纪律：新增/修改 tagProcessor.resolveCheck 的读取路径时，必须同步本表。
  */
 
+// ★[COR-10] 契约收口锚点：条件字段契约 U2：纳入统一契约包，与名实对齐表合并维护（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 export type CheckSource = 'unit' | 'equip' | 'battle' | 'ctx' | 'unknown';
 
 export interface CheckFieldInfo {

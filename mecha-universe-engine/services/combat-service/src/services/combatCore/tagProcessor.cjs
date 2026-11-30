@@ -531,6 +531,7 @@ class TagProcessor {
         const ownerKey = tag.params.owner === 'caster' ? 'attacker' : 'target';
         const ownerUnit = ownerKey === 'attacker' ? context?.attacker : context?.target;
         const hasTag = this.ownsTag(ownerUnit, tag.id);
+// ★[COR-07] 契约收口锚点：M2 legacy_skill_key 桥接：迁移期旧写法，阶段三删除（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
         // ★ M2：legacy_skill_key 桥接。迁移期「技能(unit.skills)」与「词条(equipped_tags)」并存，
         //   未装配词条但持有同名技能 → 仍按旧语义触发，保证迁移不静默失效。
         const hasLegacy = tag.params.legacy_skill_key

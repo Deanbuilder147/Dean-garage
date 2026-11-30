@@ -440,6 +440,7 @@ function _migrateExistingTablesInner(): void {
 }
 
 // 数据持久化中间件：每次写操作后自动保存
+// ★[COR-11] 契约收口锚点：DB 持久化出口：⚠️ users/feature_permissions 权限表只读铁律，任何操作前先复制快照（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 export function persistChanges(): void {
   saveToDisk();
 }

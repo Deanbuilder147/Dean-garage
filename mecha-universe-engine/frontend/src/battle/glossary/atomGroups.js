@@ -9,6 +9,7 @@
 // 纯数据，不 import vue。
 // ================================================================
 
+// ★[COR-09] 契约收口锚点：119 原子定义：改为从统一注册表导出元数据，消除前端副本（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 export const atomGroups = [
   { grp: 'A', title: 'A · 触发时机 WHEN', enTitle: 'Trigger Timing', atoms: [
     { grp: 'A', key: 'on_attacked', label: 'A1 受击时', enLabel: 'On Attacked', effectType: 'trigger', st: 'ok', fields: [{ key: 'source', label: '来袭类型', type: 'select', options: ['any', 'melee', 'ranged'], default: 'any' }] },

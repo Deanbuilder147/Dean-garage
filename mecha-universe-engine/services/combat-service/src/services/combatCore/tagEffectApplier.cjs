@@ -37,6 +37,7 @@ const PHASE_ORDER = {
  * 新增原子映射只需改这张表（可被配置覆盖 setAtomOpMap），无需改执行逻辑。
  *   op: 状态变更口名；valueKey: 从原子参数里取值的字段名；pending: 该原子属待决交互。
  */
+// ★[COR-03] 契约收口锚点：ATOM_OP_MAP 翻译层：原子名=handler key 合一后删除（COR-04）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 const ATOM_OP_MAP = {
   // 伤害
   direct_damage:      { op: 'addDamage',      valueKey: 'flat_value' },

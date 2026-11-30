@@ -571,5 +571,6 @@ class AtomRegistry {
 // 单例导出（与 effectExecutor 同生命周期，零副本风险）
 const atomRegistry = new AtomRegistry();
 
+// ★[COR-05] 契约收口锚点：语义名注册出口：73 语义名收口进 shared-kernel 统一注册表（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 module.exports = atomRegistry;
 module.exports.AtomRegistry = AtomRegistry;
