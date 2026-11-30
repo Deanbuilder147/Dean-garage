@@ -10,6 +10,8 @@
 
 const fs = require('fs');
 const path = require('path');
+// ★ T-08（2026-12-01）：写入相位白名单与运行时相位表同源（COR-06 唯一运行时相位真相源）。
+const { KNOWN_PHASES } = require('./phaseRegistry.cjs');
 
 class TagDatabaseManager {
   constructor(dbPath = null) {
@@ -104,15 +106,12 @@ class TagDatabaseManager {
       }
     }
 
-    // 验证 trigger.phase
-    const validPhases = [
-      'round_start', 'turn_start', 'turn_end',
-      'pre_attack', 'on_attack', 'post_attack',
-      'pre_damage', 'on_damage', 'post_damage',
-      'on_kill', 'on_death', 'on_defended',
-      'on_damage_taken', 'on_ally_attacked',
-      'movement_check', 'on_airdrop_receive', 'on_buff_expire'
-    ];
+    // ★ T-08：写入白名单改为从运行时相位表派生，不再维护独立的 17 项硬编码副本。
+    //   此前 validPhases 仅 17 项，运行时 KNOWN_PHASES 为 31 项，差集 14 项
+    //   （on_attacked / post_melee_damage / pre_damage_apply / on_unit_turn_start /
+    //    on_damage_dealt / on_battle_start / on_round_start / movement_end 等），
+    //   导致引擎支持的相位无法通过词条库写入校验。改为同源后不会再脱节。
+    const validPhases = [...KNOWN_PHASES];
 
     if (!validPhases.includes(tag.trigger.phase)) {
       throw new Error(`无效的 trigger.phase: ${tag.trigger.phase}`);
