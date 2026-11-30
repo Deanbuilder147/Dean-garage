@@ -48,6 +48,7 @@
 - **PENDING（待决交互）两段式**：第一段挂起（`pendInteraction` → `battle.pendingTagReaction` + 广播 `tag_pending`，10s `expireAt` 权威超时）→ 第二段 `resolvePending` 结算。已有参照实现：援助 `cover.cjs` + `POST /combat/:id/resolve-cover`。**通用 tag 版 resolve 端点尚未建**（目前 pendInteraction 已接线，但第二段仍缺）。
 - **六段作为"编程语言"的已知缺口（2026-09-21 分析）**：①**条件只有 AND 没有 OR/NOT**——`tagProcessor.evaluateConditions` 只做 `conditions.required.every(...)`，tag 定义里也只有 `required` 数组；②**跨段数据流缺失**——ROLL 的骰值无法命名存槽给多个 DO 复用（只能靠 `roll > target_hp` 这类内建比较）；③**目标选择是静态枚举**（W 组 target_selection），无法"选血量最低的敌人"。**刻意不做且正确**：无循环、递归深度≤3（保可终止性与可静态分析）。
 - **若重造的推荐方向**：保留六段作为**呈现心智模型**（何时/是否/运气/做啥/后续/代价），底层换成：条件用**表达式树**（AND/OR/NOT 嵌套）+ ROLL 结果**命名槽**（$roll 供 DO 引用）+ **WHO 目标解析独立成段**（DO 内多原子共享同一目标作用域）。**不要**改成图灵完备脚本（会失去可校验性）。
+- **词条系统重做方向（项目记忆）**：见 `project_glossary_rebuild.md`——用户 2026-09-22 倾向完整重做词条系统；已核实三代共存架构 + A 缺反应触发层，重做须先定「主动/被动是否统一进同一模型」+ 新建相位事件总线（效果层 ~58 handler 可复用，别推倒）。具体制作规范另行编制。
 - **没接线的 mutator 会显式报 NO_APPLIER**（transferWeapon / spawnItems 当前故意不接线），符合"绝不静默"纪律。
 - **⚠ 本地项目存在（2026-09-22 梳理已更正）**：`/Users/dingxuyang/CodeBuddy/20260604120036/mecha-universe-engine` 是**活跃工作副本**，此前"已删除、服务器是唯一真相源"为错误记忆（已下线）。部署照常走「本地改 → rsync → 服务器构建」：服务器 build → compose build --no-cache → up -d --no-deps → 进容器 grep 确认。
 - **★ 项目总览（2026-09-22 确立）**：结构/部件状态/部署事实的参考文档 = 工作区根 `docs/项目总览.md`（**仅为总览，非制作规范**，规范将另行编制）。重大架构/部件状态变更建议同步更新该文档；本 MEMORY 与该文档冲突时以当前代码为准。过时文件已归档至 `mecha-universe-engine/_archive-2026-09-22/` 与 `frontend/src/components/_archive/`。
