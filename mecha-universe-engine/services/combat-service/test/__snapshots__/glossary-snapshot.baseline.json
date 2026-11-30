@@ -1,0 +1,504 @@
+{
+  "schema": "glossary-snapshot/v1",
+  "seedTag": "T07-SNAPSHOT-V1",
+  "configFingerprint": "e69bd18aeafc655dfbf7d3cb3b8f48f18ff629b6a78d18ce86a39f589db18a46",
+  "skillCount": 43,
+  "unseededRandomEntries": [
+    "助攻",
+    "守护"
+  ],
+  "generatedAt": "2026-11-30T16:41:49.574Z",
+  "entries": {
+    "block": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "格挡 触发",
+      "err": null,
+      "urc": 0
+    },
+    "sweep": {
+      "triggered": true,
+      "dmg": 2,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "扫射 触发",
+      "err": null,
+      "urc": 0
+    },
+    "throw": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "投掷: 增伤+5 [掷1d6=3]",
+      "err": null,
+      "urc": 0
+    },
+    "execute": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "斩杀 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "duel": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "决斗 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "snatch": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "抢夺 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "focused_fire": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "专注射击 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "lucky": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "幸运 需要 1~0 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "reactivate": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "再动 触发",
+      "err": null,
+      "urc": 0
+    },
+    "demo_skill_x": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "demo_skill_x 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "sweep_precise": {
+      "triggered": true,
+      "dmg": 2,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "扫射·精准单体, 掷1d6=3<4, 伤害2",
+      "err": null,
+      "urc": 0
+    },
+    "sweep_area": {
+      "triggered": true,
+      "dmg": 6,
+      "heal": 0,
+      "n": 2,
+      "tds": [
+        3,
+        3
+      ],
+      "st": [],
+      "msg": "扫射·范围均摊: 命中 2 个目标",
+      "err": null,
+      "urc": 0
+    },
+    "反击": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "反击 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "格挡": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "格挡 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "长柄": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "长柄 触发",
+      "err": null,
+      "urc": 0
+    },
+    "补给_双槽": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 10,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "补给（双槽）: 回复 10 HP [掷1d6=3]",
+      "err": null,
+      "urc": 0
+    },
+    "扫射": {
+      "triggered": true,
+      "dmg": 2,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "扫射 触发",
+      "err": null,
+      "urc": 0
+    },
+    "投掷": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "投掷: 增伤+0 [掷1d6=3]",
+      "err": null,
+      "urc": 0
+    },
+    "稳定": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "稳定 触发",
+      "err": null,
+      "urc": 0
+    },
+    "狙击": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "狙击 需要 4~6 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "助攻": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [
+        {
+          "on": "damage_dealt",
+          "v": 3
+        }
+      ],
+      "msg": "助攻: +3 [掷1d6=3]",
+      "err": null,
+      "urc": 1
+    },
+    "守护": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [
+        {
+          "on": "damage_taken",
+          "v": 5
+        }
+      ],
+      "msg": "守护: +5 [掷1d6=3]",
+      "err": null,
+      "urc": 1
+    },
+    "阻碍": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "阻碍 需要 0~0 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "侦察": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "侦察 需要 0~0 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "全覆式装甲": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "全覆式装甲 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "抗性涂层": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "抗性涂层 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "变形": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "变形 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "斩杀": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "斩杀 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "决斗": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "决斗 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "抢夺": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "抢夺 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "专注射击": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "专注射击 需要 4~6 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "幸运": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "幸运 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "再动": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "再动 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "援助": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "援助 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "空投": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "空投 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "联防": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "联防 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "抗性": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "抗性 需要 1~1 格距离（当前 0 格）",
+      "err": null,
+      "urc": 0
+    },
+    "火力覆盖": {
+      "triggered": true,
+      "dmg": 16,
+      "heal": 0,
+      "n": 4,
+      "tds": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "st": [],
+      "msg": "火力覆盖: 命中 4 个目标",
+      "err": null,
+      "urc": 0
+    },
+    "迷雾系统": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "迷雾系统 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "增援": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "增援 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "补给": {
+      "triggered": true,
+      "dmg": 0,
+      "heal": 10,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "补给: 回复 10 HP [掷1d6=3]",
+      "err": null,
+      "urc": 0
+    },
+    "奇袭": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "奇袭 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    },
+    "隐匿": {
+      "triggered": false,
+      "dmg": 0,
+      "heal": 0,
+      "n": 0,
+      "tds": [],
+      "st": [],
+      "msg": "隐匿 需要 1~1 格距离（当前 2 格）",
+      "err": null,
+      "urc": 0
+    }
+  }
+}

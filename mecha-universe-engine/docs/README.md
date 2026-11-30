@@ -11,7 +11,16 @@
 
 ## 一、项目内文档（mecha-universe-engine/docs/，当前有效）
 - `docs/README.md`（本文件）
-- 除本文件与「零、2611 最新版」列出的 2 份外，项目内顶层报告均已移入 `docs/_archive-2611/`。
+- 除本文件、「零、2611 最新版」列出的 2 份，以及下方「契约篇施工文档」外，项目内顶层历史报告均已移入 `docs/_archive-2611/`。
+
+### 契约篇施工文档（2026-11-30 起新增，随代码受 git 管理，非归档搬移）
+- `docs/契约篇阶段一执行细则-锚点版-2026-11-30.md` — ★ 上下文恢复主文件（COR 锚点 / S0–S6 动态台账 / 8 项红线）
+- `docs/契约篇阶段一-迁出清单-2026-11-30.md` — 阶段二迁出台账 T-01~T-12
+- `docs/契约篇阶段一-S5回归验收包-2026-11-30.md` — 阶段一总回归证明与收口
+- `docs/契约篇阶段二-T07快照测试网交付说明-2026-12-01.md` — **阶段二第一前置项 T-07 交付物**（词条快照 + 同种子回放对账：三模式命令 / 反恒真自证 / T-11 新发现 / 独立验收结论 / 亲手验收 5 步）
+- `docs/名实对齐映射表-2026-11-30.md` — S1 产出：73 语义名 ↔ 64 handler ↔ 119 原子
+- 配套测试基建：`services/combat-service/test/glossary-snapshot.cjs` 与 `test/__snapshots__/glossary-snapshot.baseline.json`（T-07，43 条 × 9 字段）
+- 改词条 / 改结算后执行 `node services/combat-service/test/glossary-snapshot.cjs --check` 做回归对账；阶段二 CI 门禁还应同时跑 `--verify-sensitivity`（登记 T-12）。
 
 ### 已归档（点击查阅历史口径，不作为当前结论）
 - `docs/_archive-2611/` — 2026-09 及更早的项目内报告（C-待核对-T5、phase-tree 六段式合并方案、skill-hierarchy、前后端连接核查、思想纪要、机甲战棋数据交换遗漏审计、游戏功能需求纪要、结算管线对齐表、语义原子核查、项目地址清单 等 11 份）
