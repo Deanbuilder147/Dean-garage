@@ -23,10 +23,12 @@ const imageUpload = multer({
   },
 });
 
-// 持久化目录：与七视图同级，挂在 gateway_data volume 下（镜像重建不丢）
-const TERRAIN_DIR = path.join('/data/images', 'terrains');
-if (!fs.existsSync(TERRAIN_DIR)) {
-  fs.mkdirSync(TERRAIN_DIR, { recursive: true });
+// 持久化目录：默认挂在 gateway_data volume 下（镜像重建不丢）；本地开发可用 DATA_DIR 覆盖
+const TERRAIN_DIR = path.join(process.env.DATA_DIR || '/data', 'images', 'terrains');
+try {
+  if (!fs.existsSync(TERRAIN_DIR)) fs.mkdirSync(TERRAIN_DIR, { recursive: true });
+} catch (e) {
+  logger.warn({ msg: '[terrain] 素材目录不可用（上传将失败，但服务可启动）', err: String(e) });
 }
 
 // 上传：以 terrainId 命名覆盖式写入

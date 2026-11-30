@@ -54,9 +54,9 @@ const WORKFLOW = {
   },
 } as const
 
-// ===================== 落盘目录（复用现有 /data/images 持久卷） =====================
-const VIEWS_DIR = path.join('/data/images', 'views')
-const TERRAINS_DIR = path.join('/data/images', 'terrains')
+// ===================== 落盘目录（复用现有 /data/images 持久卷；本地开发可用 DATA_DIR 覆盖） =====================
+const VIEWS_DIR = path.join(process.env.DATA_DIR || '/data', 'images', 'views')
+const TERRAINS_DIR = path.join(process.env.DATA_DIR || '/data', 'images', 'terrains')
 for (const d of [VIEWS_DIR, TERRAINS_DIR]) {
   try { fs.mkdirSync(d, { recursive: true }) } catch { /* 容器重启后卷已存在 */ }
 }

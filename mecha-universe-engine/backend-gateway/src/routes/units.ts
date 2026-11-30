@@ -634,8 +634,8 @@ const imageUpload = multer({
   },
 });
 
-// Phase 30-Fix: 图片持久化目录统一为 /data/images/ (Docker volume)
-const IMG_DIR = '/data/images';
+// Phase 30-Fix: 图片持久化目录统一为 /data/images/ (Docker volume)；本地开发可用 DATA_DIR 覆盖
+const IMG_DIR = path.join(process.env.DATA_DIR || '/data', 'images');
 
 // Phase 30-Cover: 废弃单图上传 (POST /api/units/upload-image) 及其静态服务 (GET /api/units/images/:filename) 已移除。
 // 封面图统一由七视图 (POST /api/units/upload-view) 的正视图派生，见下方七视图上传端点。
