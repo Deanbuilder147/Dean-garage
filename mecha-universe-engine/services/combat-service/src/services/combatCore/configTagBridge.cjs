@@ -78,18 +78,28 @@ function compileConfigSkillsToTags(skills, opts = {}) {
   const compiled = [];
   const skipped = [];
   const warnings = [];
+  // ★ COR-01 S2（2026-11-30）：显性失败清单。skipped 保持字符串数组以兼容既有测试与调用方；
+  //   新增 failures 结构化清单 + 每条 console.warn，杜绝「跳过无感」。
+  const failures = [];
+  const recordFailure = (key, reason, severity = 'error') => {
+    skipped.push(`${key}: ${reason}`);
+    failures.push({ key, reason, severity, visible: true });
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn(`[configTagBridge] 显性失败 ${key}: ${reason}（severity=${severity}）`);
+    }
+  };
   const builtinIds = opts.builtinIds instanceof Set ? opts.builtinIds : new Set(opts.builtinIds || []);
 
   for (const [key, entry] of Object.entries(skills || {})) {
 // ★[COR-01] 契约收口锚点：静默跳过块：skipped.push 改为显性失败清单（阶段一核心改造）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
-    if (!entry || typeof entry !== 'object') { skipped.push(`${key}: 非对象条目`); continue; }
-    if (!Array.isArray(entry.tree) || !entry.tree.length) { skipped.push(`${key}: 无六段树`); continue; }
-    if (isPlaceholderTree(entry.tree)) { skipped.push(`${key}: 迁移占位树（DO 段全为 value=0 status 占位原子），跳过以防空操作覆盖内置词条`); continue; }
+    if (!entry || typeof entry !== 'object') { recordFailure(key, '非对象条目'); continue; }
+    if (!Array.isArray(entry.tree) || !entry.tree.length) { recordFailure(key, '无六段树'); continue; }
+    if (isPlaceholderTree(entry.tree)) { recordFailure(key, '迁移占位树（DO 段全为 value=0 status 占位原子），跳过以防空操作覆盖内置词条'); continue; }
     // ★ 2026-09-23：基础词条（调度用）识别——无 WHEN 段的条目不是「相位触发词条」，而是由
     //   trigger_entry（G10 词条联动）调度的独立效果载体（如 sweep_precise / sweep_area）。
     //   此前会被记成「编译失败（缺少 WHEN 段）」，把正常设计误报为错误；现给出准确归类。
     const hasWhen = entry.tree.some(s => s && s.phase === 'WHEN' && (s.atoms || []).length > 0);
-    if (!hasWhen) { skipped.push(`${key}: 基础词条（无 WHEN 段）——由 trigger_entry 调度，不单独装载为相位词条`); continue; }
+    if (!hasWhen) { recordFailure(key, '基础词条（无 WHEN 段）——由 trigger_entry 调度，不单独装载为相位词条', 'info'); continue; }
 
     const meta = {
       id: String(key),
@@ -102,13 +112,13 @@ function compileConfigSkillsToTags(skills, opts = {}) {
     const { tag, errors, warnings: cw } = tagCompiler.compile(adaptTree(entry.tree), meta);
     for (const e of errors || []) warnings.push(`${key}: 编译错误 ${e}`);
     for (const w of cw || []) warnings.push(`${key}: ${w}`);
-    if ((errors || []).length) { skipped.push(`${key}: 编译失败（${errors.join(';')}）`); continue; }
+    if ((errors || []).length) { recordFailure(key, `编译失败（${errors.join(';')}）`); continue; }
 
     if (!tag.trigger.phase || !KNOWN_PHASES.has(tag.trigger.phase)) {
       // 非法/未知触发相位（如迁移残缺数据 timing.trigger 为对象 → '[object Object]'，
       // 或动作型 'active'）→ 不注册：注册只会落入无人读取的垃圾相位键。
       // 相位日后接线时，ensureTagConfigFresh 热装载（10s 节流）会自动拾起。
-      skipped.push(`${key}: 触发相位「${String(tag.trigger.phase)}」不在已知 HookChain 相位表，跳过（待相位接线后自动装载）`);
+      recordFailure(key, `触发相位「${String(tag.trigger.phase)}」不在已知 HookChain 相位表，跳过（待相位接线后自动装载）`);
       continue;
     }
     if (builtinIds.has(meta.id)) {
@@ -118,7 +128,7 @@ function compileConfigSkillsToTags(skills, opts = {}) {
     compiled.push(meta.id);
   }
 
-  return { tags, compiled, skipped, warnings };
+  return { tags, compiled, skipped, warnings, failures };
 }
 
 module.exports = { compileConfigSkillsToTags, isPlaceholderTree, adaptTree, KNOWN_PHASES };
