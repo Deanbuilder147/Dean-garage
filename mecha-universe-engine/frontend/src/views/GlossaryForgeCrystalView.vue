@@ -293,6 +293,18 @@ function crystalAtom(a){
   const fields = def ? (def.fields||[]) : [];
   const values = {};
   fields.forEach(f=>{ values[f.key] = (a && a[f.key]!==undefined) ? a[f.key] : f.default; });
+  // ★ T-15（2026-12-01）：兜底保留原始字段，防止「未定义字段被整体清空」。
+  //   中文导入词条的 status 原子使用 applies_on/modifier/value（buffManager 契约），
+  //   而 atomGroups 只有 target_stat 系定义、且没有 effectType:'status'，findDef 返回 null，
+  //   于是 fields=[]、values={}，分支效果在编辑器里被清空、保存时也会丢字段。
+  //   这里把未被定义覆盖的原始字段并入 values：def.fields 仍负责表单渲染，
+  //   原始字段负责数据保真（atomToContractCrystal 展开 values 写回，不丢 applies_on/modifier）。
+  if (a && typeof a === 'object') {
+    for (const [k, v] of Object.entries(a)) {
+      if (k === 'type' || k === 'atom_key' || k === 'key' || k === 'label') continue;
+      if (values[k] === undefined) values[k] = v;
+    }
+  }
   // 伤害族回读：flat_value 反投影回 value（若该原子定义用的是 value）
   if(a && a.flat_value!==undefined && fields.some(f=>f.key==='value') && values.value===undefined) values.value=a.flat_value;
   return {
