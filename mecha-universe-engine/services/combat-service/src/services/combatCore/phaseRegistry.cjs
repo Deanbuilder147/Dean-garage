@@ -8,12 +8,22 @@
  *   - configTagBridge.cjs 的 KNOWN_PHASES（31 项 Set，用于编译后落点校验）
  *   独立验收实测：两表 31=31，双向差集为空，且顺序一致。
  *
- * 设计约束（lead 裁决，修正 s3-scout 原建议）：
+ * 设计约束（lead 裁决，修正 s3-scout 原建议；论证口径经 s3s5-verifier 复核后校正）：
  *   原建议让 configTagBridge 直接 require('./hookChain.cjs') 取相位表。
- *   但 hookChain.cjs 顶部 require 了 6 个重量级模块
+ *   hookChain.cjs 顶部确实 require 了 6 个重量级模块
  *   （tagRegistry / conditionEvaluator / effectExecutor / diceService /
- *     tagProcessor / tagEffectApplier）。configTagBridge 当前仅依赖 tagCompiler.cjs，
- *   若反向引入会把重链拖进网关启动装载路径，属设计倒退。
+ *     tagProcessor / tagEffectApplier）。
+ *   ⚠️ 但**不能**说「会因此把重链拖进网关启动装载路径」——
+ *   backend-gateway/src/routes/combat.ts:56 已在 :61 之前加载 hookChain.cjs，
+ *   重链本就在网关进程内，再 require 一次不会新增依赖。该理由不成立，已作废。
+ *
+ *   零依赖方案的**真实收益**是两点：
+ *   ① 保持 configTagBridge 可独立 require——3 个测试文件
+ *      （phase6-migration / sweep-tag-pipeline / audit-tag-pipeline）
+ *      直接引用它而不经网关；若它 require 单例 hookChain，测试会连带拉起整条生产链。
+ *   ② 规避轻量桥接器对**单例** hookChain 构造期的硬耦合，以及初始化顺序/成环风险
+ *      （hookChain 另被 index.cjs:12、reactionHooks.cjs:10、
+ *        tagChainManager.cjs:11 反向引用）。
  *   → 改为本「零依赖纯数据模块」，两个消费方共同导入：零重依赖、零成环。
  *
  * 顺序约定：PHASE_KEYS 严格保持改造前 this.hooks 字面量的插入顺序。
@@ -67,8 +77,17 @@ function createHookTable() {
 }
 
 /**
- * 一致性断言（零静默）：任一消费方仍持有旧副本且与真相源漂移时显性告警。
- * 仅 console.warn，绝不 throw —— 战斗运行时不因清单漂移直接崩溃。
+ * 装载期一致性自检（零静默，仅 console.warn，绝不 throw）。
+ *
+ * ⚠️ 如实说明（s3s5-verifier P3-1 校正）：**当前这是恒真自检**——
+ *   hookChain 的 this.hooks 由 createHookTable() 从 PHASE_KEYS 生成，
+ *   configTagBridge 的 KNOWN_PHASES 亦由 PHASE_KEYS 生成，
+ *   两个消费方都不再持有独立副本，故传入的 keys 必然与真相源一致。
+ *
+ * 它的价值在**未来**：若有人把任一消费方改回硬编码清单、或新增相位时
+ * 只改了一处而漏改 PHASE_KEYS，装载期即会显性告警，避免静默漂移。
+ * 因此两个消费方均须调用（hookChain 构造期 / configTagBridge 模块装载期）。
+ *
  * @returns {boolean} 是否一致
  */
 function assertPhaseKeys(keys, label = 'unknown') {

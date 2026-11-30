@@ -24,9 +24,13 @@ const tagCompiler = require('./tagCompiler.cjs');
 /** 已知 HookChain 相位（canonical + fireReaction 别名）；用于编译后告警"落点无人读取" */
 // ★[COR-02] 契约收口锚点：S3 已完成——本地 31 项 Set 副本删除，改为从零依赖
 //   phaseRegistry.cjs 导入（与 COR-06 hookChain.this.hooks 同源，唯一运行时相位真相源）。
-//   修正说明：不直接 require hookChain.cjs——那会拖入其顶部 6 个重模块到启动装载路径。
+//   不直接 require hookChain.cjs 的真实理由（s3s5-verifier P2-1 校正）：
+//   combat.ts:56 已先加载 hookChain，重链本就在网关进程内，「拖入重链」说法不成立；
+//   真实收益是保持本桥接器可独立 require（3 个测试直接引用）并规避单例构造期耦合/成环风险。
 //   （细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
-const { KNOWN_PHASES } = require('./phaseRegistry.cjs');
+const { KNOWN_PHASES, assertPhaseKeys } = require('./phaseRegistry.cjs');
+// 装载期自检：与 hookChain 构造期断言成对，未来任一方改回硬编码清单会立即显性告警。
+assertPhaseKeys([...KNOWN_PHASES], 'configTagBridge.KNOWN_PHASES');
 
 /** 迁移占位原子：type='status' 且无 preset、value=0、无 duration */
 function isPlaceholderAtom(a) {
