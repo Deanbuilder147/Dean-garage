@@ -290,6 +290,15 @@ class EffectExecutor {
           applied.push({ type, success: true, interrupt: true, reason: result.reason });
           break; // interrupt 中断本段后续效果（如即死已置目标 HP=0）
         }
+        // ★ T-04 切口1（2026-12-01）：尊重 handler 返回的 success。
+        //   原实现无论 handler 返回什么都记 success:true，导致「缺 target_stat → missing_stat_type」
+        //   这类断链被记成「结算 N 个效果」的假成功，问题长期不可见（实测中文 投掷 即如此）。
+        //   现在 handler 显式失败必须原样透出，符合零静默铁律。
+        if (result && result.success === false) {
+          console.warn(`[EffectExecutor] 效果执行失败 ${type}: ${result.reason || 'handler_failed'}`);
+          applied.push({ type, success: false, reason: result.reason || 'handler_failed', detail: result });
+          continue;
+        }
         applied.push({ type, success: true });
       } catch (error) {
         console.error(`[EffectExecutor] 同步执行效果失败: ${type}`, error);
@@ -671,7 +680,11 @@ class EffectExecutor {
    *   2) 瞬时/永久修正 → 直接累加进 unit._meta.stat_modifiers[statType]（供 currentStats 聚合层消费）
    * 注意：context.unit 为施法者自身；若需修正目标，调用方应在 effect 上显式指定 target_unit。
    */
-  async handleModifyStat(params, context) {
+  // ★ T-04 切口1（2026-12-01）：本函数内部无任何 await，改为同步函数。
+  //   原 async 使 executeSync 同步调用时拿到 Promise，result.success 恒为 undefined，
+  //   导致「缺 target_stat → missing_stat_type」等失败无法透出（假成功）。
+  //   executeSingle 侧 `await handler(...)` 对非 Promise 返回值同样兼容，行为不变。
+  handleModifyStat(params, context) {
     // 目标解析：兼容 target_unit(对象) / target('self'|'target' 字符串) / 默认施法者
     let target = params.target_unit || context.unit;
     if (!params.target_unit) {
