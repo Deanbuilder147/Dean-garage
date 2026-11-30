@@ -308,7 +308,12 @@ class BuffManager {
     const expiry_phase = expiryPhase || (uf && uf.expiry_phase) || 'turn_end';
 
     return {
-      id: 'st_' + Date.now().toString(36) + '_' + skillType + '_' + Math.random().toString(36).slice(2, 7),
+      // ★ T-11（2026-12-01）：status 实例 id 改为确定性组成，替代 Date.now()+Math.random()。
+      //   原实现使 助攻/守护 的 statusEffects 全字段签名在换种子时漂移（T-07 验收发现），
+      //   无法进入可回放快照。新 id 由 skillType/applies_on/action_type 组成，完全确定：
+      //   同种子双跑 id 一致；且与 _refreshOrAddStatus 按 source+action_type+applies_on
+      //   去重（同类型刷新）的语义一致——同类型会被刷新，不同类型 id 不同，不会误去重。
+      id: 'st_' + skillType + '_' + appliesOn + '_' + actionType,
       source: skillType,
       label: (uf && (uf.label || uf.name)) || skillType,
       action_type: actionType,
