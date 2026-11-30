@@ -13,7 +13,12 @@
 const path = require('path');
 const fs = require('fs');
 
-const CONFIG_PATH = path.resolve(__dirname, '../../config/glossary-skill-config.json');
+// ★ T-13（2026-12-01）：写入口支持环境变量隔离。
+//   生产默认路径不变；测试在 require 本模块**之前**设置 GLOSSARY_CONFIG_PATH 指向临时副本，
+//   即可避免 saveGlossaryConfig 把「合并视图（含导入桥 31 条）」固化写回生产主配置。
+//   背景：atomRegistry.gateway/integration、triggerSpawn 三个测试此前直接写生产配置，
+//   一次全量测试即向主配置写入 1758 行（31 条导入词条被合并固化）。
+const CONFIG_PATH = process.env.GLOSSARY_CONFIG_PATH || path.resolve(__dirname, '../../config/glossary-skill-config.json');
 // ★ 临时导入：词条卡.xlsx 全量词条（glossary-entries-import.json）。
 //   由 scripts/gen-glossary-import.py 生成，键与主配置不冲突；此处合并进 skills 视图，
 //   不动主配置磁盘文件，后续整批迁出到词条库编辑器时删除此段即可。

@@ -8,6 +8,8 @@ const assert = require('assert');
 const { createRequire } = require('module');
 const path = require('path');
 // 本文件位于 services/combat-service/src/services/combatCore/，atomRegistry 同目录
+// ★ T-13：必须在 require configLoader 之前把写路径隔离到临时副本，避免污染生产配置
+require('../../../test/helpers/isolatedConfig.cjs');
 const req = createRequire(__filename);
 const atomRegistry = req('./atomRegistry.cjs');
 const configLoader = req('./configLoader.cjs');

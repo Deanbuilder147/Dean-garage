@@ -4,6 +4,8 @@
  */
 
 const assert = require('assert');
+// ★ T-13：必须在 require configLoader 之前把写路径隔离到临时副本，避免污染生产配置
+require('../../../test/helpers/isolatedConfig.cjs');
 const executor = require('./effectExecutor.cjs');
 const configLoader = require('./configLoader.cjs');
 
