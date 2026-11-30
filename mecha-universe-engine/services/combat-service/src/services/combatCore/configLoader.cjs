@@ -17,8 +17,35 @@ const CONFIG_PATH = path.resolve(__dirname, '../../config/glossary-skill-config.
 // ★ 临时导入：词条卡.xlsx 全量词条（glossary-entries-import.json）。
 //   由 scripts/gen-glossary-import.py 生成，键与主配置不冲突；此处合并进 skills 视图，
 //   不动主配置磁盘文件，后续整批迁出到词条库编辑器时删除此段即可。
-// ★[COR-08] 契约收口锚点：临时导入桥：阶段二迁出后删除；失败仅 warn 须改显性（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
+// ★[COR-08] 契约收口锚点：临时导入桥。S4 已完成「失败显性化 + 迁出登记」；
+//   阶段二整批迁出到词条库编辑器后删除本锚点至 getImportBridgeStatus 的整段。
+//   （细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
 const IMPORT_PATH = path.resolve(__dirname, '../../config/glossary-entries-import.json');
+
+// ★[COR-08] S4（2026-11-30）：临时导入桥「显性失败 + 迁出登记」。
+//   设计约束：getGlossaryConfig 是战斗运行时热加载路径（gateway 启动装载 + 10s 节流热装载），
+//   返回结构与行为必须 100% 兼容，因此失败只登记到模块级可见清单，绝不 throw、绝不改返回对象。
+//   getImportBridgeStatus() 为只读访问器，供加载报告 / 词条面板在阶段二接线消费。
+const IMPORT_BRIDGE_MIGRATION = Object.freeze({
+    anchor: 'COR-08',
+    phase: '阶段二',
+    action: '整批迁出到词条库编辑器（/glossary-forge-crystal）后，删除本导入桥与 config/glossary-entries-import.json',
+    generator: 'scripts/gen-glossary-import.py',
+});
+let _importBridgeFailures = [];
+function recordImportBridgeFailure(reason, severity = 'error') {
+    _importBridgeFailures.push({ key: 'COR-08:importBridge', reason, severity, visible: true });
+    if (typeof console !== 'undefined' && console.warn) {
+        console.warn(`[ConfigLoader] 显性失败 COR-08:importBridge: ${reason}（severity=${severity}）`);
+    }
+}
+function getImportBridgeStatus() {
+    return {
+        ...IMPORT_BRIDGE_MIGRATION,
+        importPath: IMPORT_PATH,
+        failures: _importBridgeFailures.slice(),
+    };
+}
 
 /**
  * Phase A 防御校验器（单一写入口挂载，非路由层）。
@@ -76,15 +103,20 @@ function getGlossaryConfig(raw) {
         const rawData = fs.readFileSync(CONFIG_PATH, 'utf-8');
         const data = JSON.parse(rawData);
         // ★ 临时合并：词条卡导入文件（若磁盘存在且含 skills）。不动主配置，仅合并视图。
+        // ★[COR-08] S4：每次装载先重置可见清单（热加载 10s 一次，避免历史失败无限累积）；
+        //   三类异常（读取失败 / JSON 损坏 / 缺 skills）一律显性登记，绝不静默跳过。
+        _importBridgeFailures = [];
         try {
             if (fs.existsSync(IMPORT_PATH)) {
                 const imp = JSON.parse(fs.readFileSync(IMPORT_PATH, 'utf-8'));
                 if (imp && imp.skills && typeof imp.skills === 'object') {
                     data.skills = Object.assign({}, data.skills, imp.skills);
+                } else {
+                    recordImportBridgeFailure('导入文件存在但缺少合法 skills 对象，已跳过合并', 'warn');
                 }
             }
         } catch (ie) {
-            console.warn('[ConfigLoader] 导入文件合并失败（已跳过）:', ie.message);
+            recordImportBridgeFailure(`导入文件合并失败（已跳过合并）：${ie.message}`);
         }
         // Phase A 防御校验：仅告警，绝不阻断装载
         const validate = getGlossaryValidator();
@@ -290,6 +322,8 @@ module.exports = {
     normalizeEntry,
     normalizeEffectAtom,
     autoPromoteV1ToV2,
+    // ★[COR-08] S4 新增只读访问器（纯增量导出，不改变任何既有导出签名）
+    getImportBridgeStatus,
 };
 
 /**

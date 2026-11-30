@@ -204,9 +204,11 @@ test('未知/非法触发相位应跳过（不注册休眠垃圾键）', () => {
   eq(r.compiled.length, 0, '非法相位不应注册');
   ok(r.skipped.some(s => s.includes('p6_odd_phase') && s.includes('不在已知')), '应记录跳过原因');
 });
-test('当前真实配置：12 条目全部跳过且各有记录（绝不静默）', () => {
-  // 存量状态：6 迁移占位树 + 2 非法触发相位 + 1 无 DO 段（sweep 分支调度型）+ 3 无树
-  // （sweep / sweep_precise / sweep_area 走技能链 roll.segments，六段树本就不承载其语义）。
+test('当前真实配置：全部条目跳过且各有记录（绝不静默；数量动态读取）', () => {
+  // 存量状态（2026-11-30 独立验收实测 43 条）：
+  //   6 迁移占位树 + 1 缺 DO 段编译失败 + 2 非法触发相位 + 34 无六段树
+  //   （大量 v1 扁平词条走技能链 roll.segments，六段树本就不承载其语义）。
+  // 注意：条目数随配置增长而变化，断言一律用 Object.keys 动态取值，不写死数字（历史曾误写 12）。
   const { getGlossaryConfig } = require('../src/services/combatCore/configLoader.cjs');
   const cfg = getGlossaryConfig(true) || {};
   const r = configTagBridge.compileConfigSkillsToTags(cfg.skills || {}, { builtinIds: Object.keys(tagRegistry.builtin || {}) });

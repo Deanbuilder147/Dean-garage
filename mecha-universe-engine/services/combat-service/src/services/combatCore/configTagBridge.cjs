@@ -71,7 +71,9 @@ function adaptTree(tree) {
  * 编译 cfg.skills 中的真实六段树为 tag 定义集合。
  * @param {object} skills cfg.skills（{ [key]: { name?, tree?, ... } }）
  * @param {object} [opts] { builtinIds?: Set<string>|string[] } 用于覆盖告警
- * @returns {{ tags: object, compiled: string[], skipped: string[], warnings: string[] }}
+ * @returns {{ tags: object, compiled: string[], skipped: string[], warnings: string[],
+ *             failures: Array<{ key: string, reason: string, severity: string, visible: boolean }> }}
+ *   failures 为 COR-01 / S2 引入的显性失败清单，与 skipped 一一对应但结构化、visible 恒为 true。
  */
 function compileConfigSkillsToTags(skills, opts = {}) {
   const tags = {};
