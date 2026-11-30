@@ -5,9 +5,9 @@
  * 锁定两件事：
  *   1. 修复本身：handler 显式失败必须透出（缺 target_stat → missing_stat_type），
  *      成功路径行为不变，executeSingle 的 await 调用仍兼容。
- *   2. 已知边界：其它 async handler 在 executeSync 中仍返回 Promise、仍被记成功。
- *      该用例故意断言「当前仍是假成功」，**未来若修复了 async 边界，本用例会失败，
- *      届时应把它改写为「async 也能透出失败」的正向断言**——以此防止误以为已根治。
+ *   2. T-14（2026-12-01）：19 个 async handler 已全部改同步（内部无 await 或 await 可安全去除），
+ *      executeSync 失败检测同时兼容 ok:false / locked:false 协议；
+ *      direct_damage 无目标时回落施法者真实扣血，属设计如此而非假成功。
  *
  * 本测试只读，不写任何配置文件（与 combatCore 下三个会写生产配置的测试不同）。
  */
@@ -64,11 +64,23 @@ test('切口1：executeSingle 对缺 target_stat 返回 success:false 而非抛�
   assert.strictEqual(u.statusEffects.length, 0);
 });
 
-test('边界登记：async handler 在 executeSync 中仍无法表达失败（待后续切口修复）', () => {
+test('T-14：async handler 已全部改同步，无单位时 grant_extra_turn 显式失败', () => {
   const u = mkUnit();
-  // direct_damage 为 async，executeSync 同步调用拿到 Promise，result.success 为 undefined，
-  // 因而仍落入 success:true 分支。此断言锁定**当前边界**，不是认可该行为。
-  const r = effectExecutor.executeSync([{ type: 'direct_damage' }], { unit: u, target: null, skillType: 'x' });
-  assert.strictEqual(r.applied[0].success, true,
-    'async handler 仍是假成功（已知边界）。若此用例失败，说明 async 边界已被修复，请改写为正向断言。');
+  const r = effectExecutor.executeSync([{ type: 'grant_extra_turn' }], { unit: null, target: null, skillType: 'x' });
+  assert.strictEqual(r.applied[0].success, false);
+  assert.strictEqual(r.applied[0].reason, 'unit_not_found');
+});
+
+test('T-14：equipment_lock 缺 unit/slot 经 locked:false 协议显式失败', () => {
+  const u = mkUnit();
+  const r = effectExecutor.executeSync([{ type: 'equipment_lock' }], { unit: null, skillType: 'x' });
+  assert.strictEqual(r.applied[0].success, false);
+  assert.strictEqual(r.applied[0].reason, 'missing unit/slot');
+});
+
+test('T-14：direct_damage 无目标时回落施法者并真实扣血（设计如此，非假成功）', () => {
+  const u = mkUnit();
+  const r = effectExecutor.executeSync([{ type: 'direct_damage', amount: 5 }], { unit: u, target: null, skillType: 'x' });
+  assert.strictEqual(r.applied[0].success, true);
+  assert.strictEqual(u.hp, 15, '无目标时回落到施法者并真实扣血（20→15），success:true 是真实生效而非假成功');
 });

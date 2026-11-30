@@ -294,9 +294,15 @@ class EffectExecutor {
         //   原实现无论 handler 返回什么都记 success:true，导致「缺 target_stat → missing_stat_type」
         //   这类断链被记成「结算 N 个效果」的假成功，问题长期不可见（实测中文 投掷 即如此）。
         //   现在 handler 显式失败必须原样透出，符合零静默铁律。
-        if (result && result.success === false) {
-          console.warn(`[EffectExecutor] 效果执行失败 ${type}: ${result.reason || 'handler_failed'}`);
-          applied.push({ type, success: false, reason: result.reason || 'handler_failed', detail: result });
+        // ★ T-14（2026-12-01）：兼容 ok:false / locked:false 协议——部分同步 handler
+        //   （slot_occupancy / order_rewrite / preempt / equipment_lock 等）用这些字段表达失败，
+        //   仅看 success:false 会漏判。ok:true / locked:true 不受影响。
+        const _failed = result && (result.success === false || result.ok === false || result.locked === false);
+        if (_failed) {
+          const _reason = result.reason
+            || (result.success === false ? 'handler_failed' : (result.ok === false ? 'handler_not_ok' : 'handler_not_locked'));
+          console.warn(`[EffectExecutor] 效果执行失败 ${type}: ${_reason}`);
+          applied.push({ type, success: false, reason: _reason, detail: result });
           continue;
         }
         applied.push({ type, success: true });
@@ -351,7 +357,7 @@ class EffectExecutor {
   /**
    * 伤害加成 — 去骰化：固定值加成
    */
-  async handleDamageBonusFixed(params, context) {
+  handleDamageBonusFixed(params, context) {
     const bonus = params.fixed || params.bonus?.fixed || 4;
 
     if (context.damageContext) {
@@ -376,7 +382,7 @@ class EffectExecutor {
    * amount 为伤害值；armor_pen 透传（此处做简单减伤：pen 越高实际伤害越接近 amount）。
    * 兼容 params.target_unit（对象）/ params.target('self'|'target'）。
    */
-  async handleDirectDamage(params, context) {
+  handleDirectDamage(params, context) {
     // ★ 阶段一 E/F：damage_mode 占位读取（'override'|'bonus'，默认 bonus）。
     //   注：阶段一 Segment 走 direct_damage 旁路（与谓语主伤害独立），override 与 bonus 在旁路下
     //   除战报标注外数值行为一致；真正"override 并回主伤害线"由阶段二 C 架构改造实现。
@@ -500,11 +506,11 @@ class EffectExecutor {
   /**
    * 伤害减免（抗性）
    */
-  async handleDamageReduction(params, context) {
+  handleDamageReduction(params, context) {
     const { amount = 2, conditions, damage_kind } = params;
 
     if (conditions) {
-      const meetsCondition = await this.checkConditions(conditions, context);
+      const meetsCondition = this.checkConditions(conditions, context);
       if (!meetsCondition) {
         return { type: 'damage_reduction', success: false, reason: 'conditions_not_met' };
       }
@@ -531,7 +537,7 @@ class EffectExecutor {
   /**
    * 决斗判定 — 去骰化：比较 max_attack 值
    */
-  async handleDuelResolution(params, context) {
+  handleDuelResolution(params, context) {
     const attacker = context.attacker || {};
     const defender = context.defender || context.target || {};
 
@@ -557,7 +563,7 @@ class EffectExecutor {
   /**
    * 幸运判定 — 去骰化：始终成功
    */
-  async handleLuckResolution(params, context) {
+  handleLuckResolution(params, context) {
     return {
       type: 'luck_resolution',
       success: true,
@@ -569,7 +575,7 @@ class EffectExecutor {
   /**
    * 抢夺判定 — 去骰化：确定性条件
    */
-  async handlePlunderAttempt(params, context) {
+  handlePlunderAttempt(params, context) {
     const targetWeaponAtk = context.target?.left_hand_melee ||
                             context.target?.left_hand_shooting || 0;
 
@@ -588,7 +594,7 @@ class EffectExecutor {
     };
   }
 
-  async handleGrantExtraTurn(params, context) {
+  handleGrantExtraTurn(params, context) {
     const { unitId } = params;
     const targetUnit = unitId ? context.getUnit(unitId) : context.attacker;
     if (!targetUnit) {
@@ -603,7 +609,7 @@ class EffectExecutor {
    * 真实写入目标 unit._meta.flags.block_movement = true，使移动寻路 / ZOC 判定侧能读取该阻断标记。
    * 可选 params.duration（回合数）记入 flags 元数据，供到期清理/判定过期；缺省为持续阻断。
    */
-  async handleBlockMovement(params, context) {
+  handleBlockMovement(params, context) {
     const target = context.target || context.targetUnit || context.unit;
     if (!target) {
       return { type: 'block_movement', success: false, error: '无目标单位' };
@@ -623,11 +629,11 @@ class EffectExecutor {
     };
   }
 
-  async handleAssistChoice(params, context) {
+  handleAssistChoice(params, context) {
     return { type: 'assist_choice', success: true };
   }
 
-  async handleSpawnItems(params, context) {
+  handleSpawnItems(params, context) {
     return { type: 'spawn_items', success: true, items: params.items || [] };
   }
 
@@ -638,7 +644,7 @@ class EffectExecutor {
    * - 不可驱散防线：挂载 undispellable:true 的实例一律跳过（含全量清理）。
    * 真实就地修改 target.statusEffects，返回移除清单。
    */
-  async handleRemoveBuff(params, context) {
+  handleRemoveBuff(params, context) {
     // 目标解析：兼容 target_unit(对象) / target('self'|'target') / 默认施法者
     let target = params.target_unit || context.unit;
     if (!params.target_unit) {
@@ -731,10 +737,12 @@ class EffectExecutor {
     return { type: 'modify_stat', success: true, modified_stat: statType, value };
   }
 
-  async handleCustomEffect(params, context) {
+  handleCustomEffect(params, context) {
     const { execute } = params;
     if (typeof execute === 'function') {
-      return await execute(params, context);
+      // ★ T-14：直接返回 execute 结果。同步 execute 立即可被 executeSync 读取；
+      //   若 execute 自身是 async 则仍返回 Promise（executeSingle 会 await，行为不变）。
+      return execute(params, context);
     }
     return { type: 'custom', success: false, reason: 'no_execute_function' };
   }
@@ -743,7 +751,7 @@ class EffectExecutor {
   // 隐身系统 — 去骰化
   // ============================================================
 
-  async handleEnterStealth(params, context) {
+  handleEnterStealth(params, context) {
     const unit = context.unit || context.attacker;
     if (!unit) return { type: 'enter_stealth', success: false, reason: 'no_unit' };
 
@@ -762,7 +770,7 @@ class EffectExecutor {
     };
   }
 
-  async handleExitStealth(params, context) {
+  handleExitStealth(params, context) {
     const unit = context.unit || context.attacker;
     if (!unit) return { type: 'exit_stealth', success: false, reason: 'no_unit' };
     const { reason } = params;
@@ -784,7 +792,7 @@ class EffectExecutor {
   /**
    * 隐身攻击加成 — 去骰化：仅基础乘算
    */
-  async handleStealthAttackBonus(params, context) {
+  handleStealthAttackBonus(params, context) {
     const { multiplier = 1.5 } = params;
 
     if (!context.damageContext) {
@@ -818,7 +826,7 @@ class EffectExecutor {
   /**
    * 隐身闪避 — 去骰化：固定概率匹配
    */
-  async handleStealthEvasion(params, context) {
+  handleStealthEvasion(params, context) {
     const { evasionChance = 0.5 } = params;
     const evaded = Math.random() < evasionChance;
 
@@ -840,7 +848,7 @@ class EffectExecutor {
    * 高地优势加成
    * 攻击方比防御方每高1格，给予 per_diff 伤害加成
    */
-  async handleHeightAdvantage(params, context) {
+  handleHeightAdvantage(params, context) {
     const attacker = context.attacker || {};
     const defender = context.defender || context.target || {};
     const attZ = attacker.z ?? attacker.height ?? 0;
@@ -866,7 +874,7 @@ class EffectExecutor {
    * 地形伤害类型修正
    * 根据防御方所在地形的 damage_kind_modifiers 字典，对武器类型施加倍率
    */
-  async handleTerrainKindModifier(params, context) {
+  handleTerrainKindModifier(params, context) {
     const weaponType = context.attacker?.weaponType || 'kinetic';
     const terrainId = context.defender?.terrain || context.target?.terrain || 'moon';
 
@@ -892,7 +900,7 @@ class EffectExecutor {
    * 手动摇骰处理器 (Phase 10 状态机接入点)
    * 当前为自动模拟，实际使用时挂起等待玩家输入
    */
-  async handleManualRoll(params, context) {
+  handleManualRoll(params, context) {
     const isManual = params.is_manual_roll || false;
     if (!isManual) {
       return { type: 'manual_roll', success: true, is_manual: false, message: '自动掷骰' };
@@ -2054,7 +2062,7 @@ class EffectExecutor {
   /**
    * 条件检查（简化版）
    */
-  async checkConditions(conditions, context) {
+  checkConditions(conditions, context) {
     if (!conditions) return true;
     return true;
   }
