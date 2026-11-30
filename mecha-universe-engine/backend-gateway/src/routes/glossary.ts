@@ -172,6 +172,25 @@ export function writeConfig(config: any): void {
 // ========================================
 router.get('/config', (_req, res) => {
   const cfg = readConfig();
+  // ★ T-04a 加载报告：把「设计如此」与「待迁移/真问题」分类随配置一起下发，
+  //   让编辑器直接展示词条现状，而不是只看到一堆编译失败。
+  //   注意排除 CORE_SKILLS（硬编码基础技能），只统计真实词条库（43 条）。
+  let loadReport: any = null;
+  try {
+    const skillsForReport = Object.fromEntries(
+      Object.entries(cfg.skills || {}).filter(([k]) => !CORE_SKILLS[k]),
+    );
+    const bridge = getConfigTagBridge().compileConfigSkillsToTags(skillsForReport);
+    loadReport = {
+      total: Object.keys(skillsForReport).length,
+      compiled: bridge.compiled,
+      notices: bridge.notices,
+      errors: bridge.errors,
+      skippedCount: bridge.skipped.length,
+    };
+  } catch (e) {
+    logger.warn({ msg: '[Glossary] 加载报告生成失败（不影响配置读取）', err: e });
+  }
   res.json({
     success: true,
     glossary: cfg,
@@ -179,6 +198,7 @@ router.get('/config', (_req, res) => {
     is_public: true,
     review_status: 'approved',
     version: cfg.version || '5.0',
+    loadReport,
   });
 });
 
@@ -538,6 +558,14 @@ const HUB_CORE_SKILLS = ['melee_strike', 'ranged_shot', 'shield_wall', 'repair',
 
 function isHubCore(key: string): boolean {
   return HUB_CORE_SKILLS.includes(key);
+}
+
+// ★ T-04a：加载报告用的编译桥（与 combat.ts 同一模块实例）
+let _configTagBridge: any = null;
+function getConfigTagBridge() {
+  if (_configTagBridge) return _configTagBridge;
+  _configTagBridge = nodeRequire('../../services/combat-service/src/services/combatCore/configTagBridge.cjs');
+  return _configTagBridge;
 }
 
 // ★ S1：生成符合强契约的六段式草稿骨架（POST /hub-config 使用）

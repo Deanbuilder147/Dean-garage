@@ -26,6 +26,8 @@
     <div class="hb-body">
       <aside class="hb-col">
         <h3>词条库</h3>
+        <!-- ★ T-04a 加载报告：词条现状分类（设计如此 / 待迁移 / 占位保护），可展开明细 -->
+        <div id="loadReport" class="hb-loadreport"></div>
         <div class="hb-entries" id="entries"></div>
         <div class="hb-entry-actions">
           <button class="hb-entry hb-new" id="newEntry">＋ 新建词条</button>
@@ -276,6 +278,8 @@ const ATOM_CATALOG = {
 };
 function mkRoll(sides,aon,segs){ return {sides,aon,segments:segs}; }
 let SKILLS = {}            // 由后端真实词条库填充（loadDB）
+let LOAD_REPORT = null     // ★ T-04a 加载报告（notices/errors 分类，由 GET /config 下发）
+let loadReportOpen = false // 加载报告明细展开态
 let RAW = {}              // 后端原始 skill（保存时未改动项原样回写，避免误删 script 等遗留字段）
 const CORE_KEYS = ['melee_strike','ranged_shot','shield_wall','repair','overdrive','beam_cannon']
 
@@ -422,11 +426,13 @@ async function loadDB(){
     const { data } = await glossaryAPI.getConfig()
     const raw = data?.glossary?.skills || {}
     RAW = raw
+    LOAD_REPORT = data?.loadReport || null
     SKILLS = {}
     Object.entries(raw).forEach(([k,v])=>{ SKILLS[k]=realToCrystal(v) })
     if(!Object.keys(SKILLS).length){ SKILLS=sampleSkills(); notifyLite('词条库为空，已载入本地样例') }
     else notifyLite('已从数据库载入 '+Object.keys(SKILLS).length+' 个词条')
-  }catch(e){ SKILLS=sampleSkills(); notifyLite('词条库载入失败，使用本地样例') }
+  }catch(e){ SKILLS=sampleSkills(); LOAD_REPORT=null; notifyLite('词条库载入失败，使用本地样例') }
+  renderLoadReport()
 }
 async function saveDB(){
   try{
@@ -811,6 +817,36 @@ function computeScore(){
   ['WHEN','IF','DO','AFTER','COST'].forEach(k=>{ s+=Math.min(20,(sk.atoms[k]||[]).length*4); });
   s+=Math.min(20, (sk.roll?.segments||[]).length*9);
   return Math.min(100,Math.round(s));
+}
+// ★ T-04a：加载报告渲染（词条现状分类，可展开明细）
+function renderLoadReport(){
+  const el=document.getElementById('loadReport');
+  if(!el) return;
+  el.style.margin='4px 0 8px';
+  if(!LOAD_REPORT){ el.innerHTML=''; return; }
+  const r=LOAD_REPORT;
+  const notices=r.notices||[], errors=r.errors||[];
+  const placeholder=errors.filter(e=>String(e.reason).includes('占位'));
+  const noTree=errors.length-placeholder.length;
+  const chip=(txt,color)=>'<span style="font-size:11px;padding:1px 6px;border:1px solid '+color+';border-radius:4px;opacity:.92">'+txt+'</span>';
+  let html='<div id="lrToggle" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;cursor:pointer;user-select:none">'
+    + chip('词条库 '+r.total+' 条','rgba(255,176,0,.45)')
+    + chip('ⓘ 设计如此 '+notices.length,'rgba(120,200,255,.45)')
+    + chip('⚠ 待迁移 '+errors.length,'rgba(255,120,120,.45)')
+    + '<span style="font-size:11px;opacity:.6;margin-left:auto">'+(loadReportOpen?'▾ 收起':'▸ 详情')+'</span></div>';
+  if(loadReportOpen){
+    html+='<div style="margin-top:6px;padding:6px 8px;border:1px solid rgba(255,255,255,.12);border-radius:5px;font-size:11px;line-height:1.7;max-height:260px;overflow:auto">'
+      +'<div style="opacity:.85"><b>ⓘ 设计如此（不注册为相位词条）</b></div>'
+      + notices.map(n=>'<div style="opacity:.7">· '+n.key+'：'+n.reason+'</div>').join('')
+      +'<div style="opacity:.85;margin-top:6px"><b>⚠ 待迁移 / 真问题</b></div>'
+      +'<div style="opacity:.7">· 迁移占位树 '+placeholder.length+' 条（隔离保护，防止空操作覆盖内置词条）</div>'
+      +'<div style="opacity:.7">· 无有效六段树 '+noTree+' 条（待数据迁移，见 T-04）</div>'
+      +'<div style="opacity:.55;margin-top:6px">说明：相位词条编译 '+((r.compiled||[]).length)+' 条；跳过 '+r.skippedCount+' 条（含上述两类）。</div>'
+      +'</div>';
+  }
+  el.innerHTML=html;
+  const t=document.getElementById('lrToggle');
+  if(t) t.onclick=()=>{ loadReportOpen=!loadReportOpen; renderLoadReport(); };
 }
 function renderEntries(){
   const wrap=document.getElementById('entries');
