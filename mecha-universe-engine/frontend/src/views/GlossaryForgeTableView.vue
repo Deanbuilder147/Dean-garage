@@ -1,0 +1,645 @@
+<template>
+  <div class="gt-root" :class="{ simopen: !!simKey }">
+    <header class="gt-head">
+      <div>
+        <div class="gt-title">词条总览 · 混合编辑台</div>
+        <div class="gt-sub">表格骨架 · 管线验算 · 卡面预览 —— 与战斗核心 13 阶段伤害管线对齐</div>
+      </div>
+      <span class="gt-sub gt-head-ops">
+        <button class="gt-btn" @click="goCrystal">⬡ 晶体编辑器（结构编辑）</button>
+        <button class="gt-btn gt-btn-save" :disabled="!dirtyCount" @click="saveAll">保存{{ dirtyCount ? '（' + dirtyCount + ' 项改动）' : '' }}</button>
+        <span class="gt-msg" :class="{show: msg}">{{ msg }}</span>
+      </span>
+    </header>
+
+    <div class="gt-toolbar">
+      <input class="gt-in gt-search" type="text" v-model="q" placeholder="搜索名称 / 描述 / 键…" />
+      <select class="gt-in" v-model="catF">
+        <option value="">全部类别</option>
+        <option v-for="c in cats" :key="c" :value="c">{{ catCN(c) }}</option>
+      </select>
+      <select class="gt-in" v-model="linkF">
+        <option value="">全部挂点状态</option>
+        <option value="linked">连通（接入管线）</option>
+        <option value="broken">断链（路由待接线）</option>
+        <option value="legacy">旧路径（target_stat）</option>
+        <option value="builtin">引擎内置（硬编码消费）</option>
+        <option value="empty">空效果</option>
+      </select>
+      <span class="gt-sep"></span>
+      <label class="gt-chk"><input type="checkbox" :checked="allSel" @change="toggleAll" /> 全选本页</label>
+      <span class="gt-batch">
+        批量改AP
+        <input class="gt-in gt-num" type="number" min="0" max="9" v-model.number="batchAp" />
+        <button class="gt-btn" :disabled="!selKeys.length && !allSel" @click="applyBatch">应用（{{ selCount }} 条）</button>
+      </span>
+      <span class="gt-stats">
+        共 <b>{{ rows.length }}</b> 条 · 连通 <b class="ok">{{ statCount('linked') }}</b> · 断链 <b class="bad">{{ statCount('broken') }}</b> · 旧路径 <b class="warn">{{ statCount('legacy') }}</b> · 内置 <b class="dim">{{ statCount('builtin') }}</b> · 空 <b class="dim">{{ statCount('empty') }}</b>
+      </span>
+    </div>
+
+    <div v-if="report && ((report.errors || report.failures || []).length || (report.notices || []).length)" class="gt-report">
+      <span class="gt-report-hd" @click="reportOpen = !reportOpen">
+        加载报告：收录 {{ report.total ?? '—' }} / 编译 {{ report.compiled ?? '—' }} · 告警 {{ (report.notices || []).length }} 项 · 失败 {{ (report.errors || report.failures || []).length }} 项
+        <em>{{ reportOpen ? '▾ 收起' : '▸ 展开明细' }}</em>
+      </span>
+      <ul v-if="reportOpen" class="gt-report-list">
+        <li v-for="(f, i) in report.errors || report.failures || []" :key="'f' + i" class="bad">{{ textOf(f) }}</li>
+        <li v-for="(n, i) in report.notices || []" :key="'n' + i" class="warn">{{ textOf(n) }}</li>
+      </ul>
+    </div>
+
+    <div class="gt-table-wrap">
+      <table class="gt-table">
+        <thead>
+          <tr>
+            <th class="w-ck"></th>
+            <th class="w-name">名称</th>
+            <th class="w-cat">类别</th>
+            <th class="w-trg">触发</th>
+            <th class="w-ap">AP</th>
+            <th class="w-rng">射程</th>
+            <th class="w-dice">骰子</th>
+            <th>效果摘要</th>
+            <th class="w-badge">公式挂点</th>
+            <th class="w-ops">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="row in paged" :key="row.key">
+            <tr class="gt-row" :class="{ open: row.key === expandKey, mod: editOf(row.key).dirty }">
+              <td class="w-ck"><input type="checkbox" :checked="selKeys.includes(row.key)" @change="toggleSel(row.key)" /></td>
+              <td class="w-name">
+                <span class="gt-name" @mouseenter="hover = row.key" @mouseleave="hover = ''">{{ row.raw.name || row.key }}</span>
+                <span v-if="isCore(row.key)" class="gt-tag core">核心</span>
+                <div v-if="hover === row.key" class="gt-card">
+                  <div class="gt-card-hd">
+                    <b>{{ row.raw.name || row.key }}</b>
+                    <span>{{ catCN(rowCat(row)) }}</span>
+                  </div>
+                  <div class="gt-card-meta">
+                    费用 {{ apOf(row.raw) }}AP · {{ rangeOf(row.raw) }} · 触发：{{ triggerCN(trgOf(row.raw)) }}
+                  </div>
+                  <div v-if="diceOf(row.raw)" class="gt-card-bar">
+                    <div v-for="(s, i) in segListOf(row.raw)" :key="i" class="gt-bar-seg" :style="{ flex: Math.max(1, segWidth(s, row.raw)) }"
+                      :title="'骰 ' + segLabel(s)">{{ segLabel(s) }}</div>
+                  </div>
+                  <div class="gt-card-desc">{{ row.raw.description || '（无描述）' }}</div>
+                </div>
+              </td>
+              <td class="w-cat">{{ catCN(rowCat(row)) }}</td>
+              <td class="w-trg">{{ triggerCN(trgOf(row.raw)) }}</td>
+              <td class="w-ap"><input class="gt-in gt-num" type="number" min="0" max="9"
+                  :value="apOf(row.raw)" @change="setAp(row, $event)" /></td>
+              <td class="w-rng">{{ rangeOf(row.raw) }}</td>
+              <td class="w-dice">{{ diceOf(row.raw) || '—' }}</td>
+              <td class="gt-sum">{{ summaryOf(row.raw) }}</td>
+              <td class="w-badge"><span class="gt-badge" :class="linkOf(row.raw).level" :title="linkOf(row.raw).detail">{{ linkOf(row.raw).label }}</span></td>
+              <td class="w-ops">
+                <button class="gt-mini" @click="toggleExpand(row.key)">{{ expandKey === row.key ? '收起' : '六段' }}</button>
+                <button class="gt-mini" @click="openSim(row)">验算</button>
+              </td>
+            </tr>
+            <tr v-if="expandKey === row.key" class="gt-detail">
+              <td :colspan="10">
+                <div class="gt-six">
+                  <div class="gt-six-cell">
+                    <div class="gt-six-hd">WHEN · 何时</div>
+                    <div class="gt-six-bd">{{ triggerCN(trgOf(row.raw)) }}<template v-if="trgOf(row.raw) !== (row.raw.timing || {}).trigger && row.raw.trigger">（{{ row.raw.trigger }}）</template></div>
+                  </div>
+                  <div class="gt-six-cell">
+                    <div class="gt-six-hd">IF · 条件</div>
+                    <div class="gt-six-bd">{{ condOf(row.raw) }}</div>
+                  </div>
+                  <div class="gt-six-cell">
+                    <div class="gt-six-hd">ROLL · 骰</div>
+                    <div class="gt-six-bd">
+                      <template v-if="segListOf(row.raw).length">
+                        <div v-for="(s, i) in segListOf(row.raw)" :key="i" class="gt-seg-line">
+                          <span class="gt-seg-pt">{{ segLabel(s) }}</span>
+                          <span class="gt-seg-lb">{{ s.label || ('分支' + (i + 1)) }}</span>
+                          <template v-for="(e, j) in s.effects || []" :key="j">
+                            <input v-if="e.value !== undefined" class="gt-in gt-num gt-seg-val" type="number"
+                              :value="e.value" @change="setSegVal(row, i, j, $event)" />
+                            <span class="gt-seg-eff">{{ effCN(e) }}</span>
+                          </template>
+                        </div>
+                      </template>
+                      <span v-else class="dim">无骰分支</span>
+                    </div>
+                  </div>
+                  <div class="gt-six-cell">
+                    <div class="gt-six-hd">DO · 效果</div>
+                    <div class="gt-six-bd">
+                      <div v-for="(e, i) in topEffects(row.raw)" :key="i">{{ effCN(e) }}</div>
+                      <span v-if="!topEffects(row.raw).length" class="dim">无直接效果（见挂点徽章）</span>
+                    </div>
+                  </div>
+                  <div class="gt-six-cell">
+                    <div class="gt-six-hd">AFTER · 后效</div>
+                    <div class="gt-six-bd">
+                      <div v-for="(d, i) in durationsOf(row.raw)" :key="i">{{ d }}</div>
+                      <span v-if="!durationsOf(row.raw).length" class="dim">即时结算</span>
+                    </div>
+                  </div>
+                  <div class="gt-six-cell">
+                    <div class="gt-six-hd">COST · 费用</div>
+                    <div class="gt-six-bd">{{ apOf(row.raw) }}AP<template v-if="(row.raw.cost || {}).limit_scope && row.raw.cost.limit_scope !== 'MATCH'"> · {{ row.raw.cost.limit_scope === 'TURN' ? '每回合限一次' : row.raw.cost.limit_scope }}</template></div>
+                  </div>
+                </div>
+                <div class="gt-edit">
+                  <label class="gt-edit-row">
+                    <span>描述</span>
+                    <textarea class="gt-in" rows="2" :value="row.raw.description || ''" @change="setField(row, 'description', $event)"></textarea>
+                  </label>
+                  <label class="gt-edit-row gt-edit-nr">
+                    <span>射程</span>
+                    <input class="gt-in gt-num" type="number" min="0" max="9" :value="row.raw.min_range ?? 1" @change="setField(row, 'min_range', $event)" /> ~
+                    <input class="gt-in gt-num" type="number" min="0" max="9" :value="row.raw.max_range ?? (row.raw.min_range ?? 1)" @change="setField(row, 'max_range', $event)" /> 格
+                    <span class="dim" style="margin-left:8px">原文：{{ row.raw.range_text || '—' }}</span>
+                  </label>
+                  <div v-if="row.raw.mechanic_notes" class="gt-notes">机理备注：{{ row.raw.mechanic_notes }}</div>
+                  <div v-if="(row.raw.needs_engine_feature || []).length" class="gt-notes warn">待引擎支持：{{ (row.raw.needs_engine_feature || []).join(' · ') }}</div>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      <div class="gt-pager" v-if="pages > 1">
+        <button class="gt-mini" :disabled="page <= 1" @click="page--">上一页</button>
+        <span>{{ page }} / {{ pages }}（{{ rows.length }} 条 · 每页 {{ PAGE }} 条）</span>
+        <button class="gt-mini" :disabled="page >= pages" @click="page++">下一页</button>
+      </div>
+    </div>
+
+    <!-- ★ 管线验算抽屉（方案A） -->
+    <div v-if="simKey" class="gt-sim">
+      <div class="gt-sim-hd">
+        <b>管线验算 · {{ simName }}</b>
+        <span class="dim">{{ linkOf(simRow.raw).label }} · {{ linkOf(simRow.raw).detail }}</span>
+        <button class="gt-sim-x" @click="simKey = ''">✕</button>
+      </div>
+      <div class="gt-sim-pipe">
+        <span v-for="(st, i) in pipeStages" :key="i" class="gt-stage"
+          :class="{ hit: stageHit(st.k), zero: stageVal(st.k) === 0 }"
+          :title="st.title">{{ st.label }}<em v-if="stageVal(st.k)">{{ fmt(stageVal(st.k)) }}</em></span>
+      </div>
+      <div v-if="simSegs.length" class="gt-sim-branch">
+        <label>模拟骰分支：
+          <select class="gt-in" v-model="simBranch">
+            <option value="-1">不掷骰（主干）</option>
+            <option v-for="(s, i) in simSegs" :key="i" :value="i">骰 {{ segLabel(s) }} · {{ s.label }}</option>
+          </select>
+        </label>
+      </div>
+      <div class="gt-sim-ctl">
+        <label v-for="c in simCtrls" :key="c.k" class="gt-sim-row">
+          <span>{{ c.label }}</span>
+          <input type="range" :min="c.min" :max="c.max" v-model.number="simIn[c.k]" />
+          <b>{{ simIn[c.k] }}</b>
+        </label>
+      </div>
+      <div class="gt-sim-stages">
+        <div v-for="r in simOut" :key="r.label" class="gt-sim-line" :class="{ last: r.last }">
+          <span :class="{ dim: !r.last }">{{ r.label }}</span>
+          <b>{{ r.text }}</b>
+        </div>
+      </div>
+      <div class="gt-sim-final">
+        <span>保底终伤（未含命中/暴击判定）</span>
+        <b>{{ fmt(simFinal) }}</b>
+      </div>
+      <p class="gt-sim-note">口径：与 damagePipe 主管线一致 —— 机动差 = min(5, 攻机动 − 守有效机动)；地形与克制修正按实战另计，此处按 0 演示。</p>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { glossaryAPI } from '../api/client.js'
+
+const router = useRouter()
+const PAGE = 15
+
+const rows = ref([])
+const report = ref(null)
+const reportOpen = ref(false)
+const q = ref('')
+const catF = ref('')
+const linkF = ref('')
+const page = ref(1)
+const hover = ref('')
+const expandKey = ref('')
+const selKeys = ref([])
+const batchAp = ref(1)
+const msg = ref('')
+const simKey = ref('')
+const simBranch = ref(-1)
+const simIn = reactive({ atk: 14, amob: 6, dmob: 4, def: 3, block: 2, assist: 0, height: 0 })
+const edits = reactive({}) // key -> {dirty, fields:{}}
+
+const CORE_KEYS = ['melee_strike', 'ranged_shot', 'shield_wall', 'repair', 'overdrive', 'beam_cannon']
+
+function notify(t) { msg.value = t; clearTimeout(notify._t); notify._t = setTimeout(() => (msg.value = ''), 2600) }
+function isCore(k) { return CORE_KEYS.includes(k) }
+function editOf(k) { return edits[k] || (edits[k] = { dirty: false }) }
+function textOf(x) { return typeof x === 'string' ? x : (x?.message || x?.key || JSON.stringify(x)) }
+
+onMounted(async () => {
+  try {
+    const { data } = await glossaryAPI.getConfig()
+    const raw = data?.glossary?.skills || {}
+    report.value = data?.loadReport || null
+    rows.value = Object.entries(raw).map(([key, v]) => ({ key, raw: v }))
+    notify('已载入 ' + rows.value.length + ' 个词条')
+  } catch (e) {
+    notify('词条库载入失败：' + (e?.message || e))
+  }
+})
+
+const cats = computed(() => [...new Set(rows.value.map(rowCat))].sort())
+function rowCat(row) { return row.raw.category || row.raw.type || 'other' }
+function catCN(c) {
+  return ({ melee: '近战', ranged: '远程', passive: '被动', auto: '自动', synergy: '协同', chassis: '底盘', attack: '攻击', active: '主动', faction_attack: '阵营·攻', faction_defense: '阵营·防', faction_ambush: '阵营·袭', other: '其他' })[c] || c
+}
+function trgOf(raw) {
+  const t = (raw.timing || {}).trigger || raw.trigger
+  if (t && typeof t === 'string') return t
+  return 'manual'
+}
+function triggerCN(t) {
+  return ({ manual: '手动', on_attacked: '受击时', on_damage_dealt: '造成伤害后', post_melee_damage: '近战后', on_kill: '击杀后', on_airdrop_received: '空投后', when_both_in_range: '双方射程内', passive: '常驻' })[t] || t
+}
+function apOf(raw) { return raw.ap_cost ?? (raw.cost || {}).ap ?? 1 }
+function rangeOf(raw) {
+  if (raw.range_text) return raw.range_text
+  const a = raw.min_range ?? 1, b = raw.max_range ?? a
+  return b === a ? a + '格' : a + '~' + b + '格'
+}
+function diceOf(raw) {
+  const r = raw.roll || {}
+  if (r.dice_type) return r.dice_type
+  if ((r.segments || []).length) return 'd6'
+  return ''
+}
+function segListOf(raw) { return ((raw.roll || {}).segments || []) }
+function segLabel(s) {
+  if (s.lower != null && s.upper != null) return s.lower === s.upper ? String(s.lower) : s.lower + '–' + s.upper
+  if (Array.isArray(s.points)) return s.points.join('/')
+  return '?'
+}
+function segWidth(s, raw) {
+  const m = /(\d+)d(\d+)/.exec(diceOf(raw) || '')
+  const sides = m ? +m[2] : 6
+  if (s.lower != null && s.upper != null) return Math.max(1, s.upper - s.lower + 1)
+  return Math.max(1, (s.points || [1]).length)
+}
+function topEffects(raw) { return raw.effects || [] }
+function effCN(e) {
+  if (!e || typeof e !== 'object') return String(e)
+  if (e.type === 'trigger_entry') return '→ 转发子词条「' + (e.entry_key || '?') + '」'
+  if (e.type === 'status' || e.type === 'apply_status') {
+    if (e.applies_on) return '状态：' + appliesCN(e.applies_on) + ' ' + (e.value > 0 ? '+' : '') + e.value + (e.duration ? ' · ' + e.duration + '回合' : '')
+    if (e.target_stat) return '状态（旧路径）：' + e.target_stat + ' ' + (e.value > 0 ? '+' : '') + (e.value ?? 0)
+    return '状态原子'
+  }
+  if (e.type === 'damage' || e.type === 'direct_damage' || e.type === 'direct_damage_split') return '直伤 ' + (e.flat_value ?? e.value ?? '?')
+  if (e.type === 'heal') return '治疗 ' + (e.value ?? '?')
+  if (e.type === 'damage_reduction') return '减伤 ' + (e.value ?? '?')
+  return e.type
+}
+function appliesCN(a) {
+  return ({ damage_taken: '受伤侧', damage_dealt: '输出侧', mobility: '机动', attack: '攻击', defense: '防御' })[a] || a
+}
+function durationsOf(raw) {
+  const out = []
+  ;(topEffects(raw) || []).forEach(e => { if (e?.duration) out.push((e.label || e.applies_on || e.type) + ' 持续' + e.duration + '回合') })
+  segListOf(raw).forEach(s => (s.effects || []).forEach(e => { if (e?.duration) out.push((s.label || '分支') + '·' + (e.applies_on || e.type) + ' 持续' + e.duration + '回合') }))
+  return out
+}
+function summaryOf(raw) {
+  const segs = segListOf(raw)
+  if (segs.length) return segs.map(s => segLabel(s) + ' ' + (s.label || '')).join(' / ')
+  const t = topEffects(raw)
+  if (t.length) return t.map(effCN).join('；')
+  const meta = raw.engine_meta || {}
+  if (meta.base_damage) return '内置直伤 ' + meta.base_damage
+  if (meta.reduction || raw.reduction) return '内置减伤 ' + (meta.reduction ?? raw.reduction)
+  if (raw.mechanic_notes) return raw.mechanic_notes.slice(0, 40)
+  return '（无效果声明）'
+}
+function condOf(raw) {
+  const bits = []
+  const a = raw.min_range ?? 1, b = raw.max_range ?? a
+  if (raw.range_text) bits.push(raw.range_text)
+  else bits.push('射程' + a + '~' + b)
+  if (raw.aoe && (raw.aoe.spread > 0 || raw.aoe.radius > 0)) bits.push('范围半径' + (raw.aoe.spread || raw.aoe.radius))
+  if (raw.map_cannon && Object.keys(raw.map_cannon.directions || {}).length) bits.push('定向扇射')
+  const meta = raw.engine_meta || {}
+  if (meta.requires_stealth) bits.push('需隐匿')
+  if (meta.requires_unmoved) bits.push('需未移动')
+  if (meta.requires_skip_move) bits.push('需舍弃移动')
+  return bits.join(' · ')
+}
+
+// ---- 公式挂点徽章：按真实消费路径分四级 ----
+function linkOf(raw) {
+  const anchors = []
+  let broken = false, legacy = false
+  const meta = raw.engine_meta || {}
+  const walk = (effs, where) => (effs || []).forEach(e => {
+    if (!e || typeof e !== 'object') return
+    if ((e.type === 'status' || e.type === 'apply_status') && e.applies_on) {
+      anchors.push(appliesCN(e.applies_on))
+      if (where === 'roll') broken = true
+    } else if ((e.type === 'status' || e.type === 'apply_status') && e.target_stat) {
+      legacy = true
+    } else if (['damage', 'direct_damage', 'direct_damage_split'].includes(e.type)) {
+      anchors.push('直伤')
+    } else if (e.type === 'damage_reduction') {
+      anchors.push('减免')
+    }
+  })
+  walk(topEffects(raw), 'top')
+  ;(raw.tree || []).forEach(n => walk((n || {}).atoms, 'tree'))
+  segListOf(raw).forEach(s => walk(s.effects, 'roll'))
+  if (meta.base_damage || raw.base_damage) anchors.push('基础攻击覆盖')
+  if (meta.reduction || raw.reduction) anchors.push('减免')
+  if (meta.sniper_mobility_reduction) anchors.push('机动差')
+  if (meta.trigger === 'skip_mobility' || meta.requires_skip_move) anchors.push('机动差')
+  const uniq = [...new Set(anchors)]
+  if (broken) return { level: 'broken', label: '断链·待接线', detail: '骰分支内状态用 applies_on 声明，但引擎路由按 target_stat 解析（已知问题，留作最终调试）：' + uniq.join('、') }
+  if (uniq.length) return { level: 'linked', label: '连通', detail: '接入伤害管线：' + uniq.join('、') }
+  if (legacy) return { level: 'legacy', label: '旧路径', detail: '仅 target_stat 旧状态路径（有效属性计算消费），未挂主管线' }
+  if ((raw.tree || []).length || meta.type) return { level: 'builtin', label: '引擎内置', detail: '由核心内置逻辑消费（硬编码路径），不走通用管线' }
+  return { level: 'empty', label: '空效果', detail: '未声明任何效果，仅有描述文本' }
+}
+
+// ---- 过滤 / 分页 / 勾选 ----
+const filtered = computed(() => rows.value.filter(r => {
+  if (catF.value && rowCat(r) !== catF.value) return false
+  if (linkF.value && linkOf(r.raw).level !== linkF.value) return false
+  const s = q.value.trim()
+  if (s) {
+    const hay = (r.key + ' ' + (r.raw.name || '') + ' ' + (r.raw.description || '')).toLowerCase()
+    if (!hay.includes(s.toLowerCase())) return false
+  }
+  return true
+}))
+const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)))
+const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE))
+const allSel = computed(() => paged.value.length > 0 && paged.value.every(r => selKeys.value.includes(r.key)))
+const selCount = computed(() => selKeys.value.length || (allSel.value ? paged.value.length : 0))
+const dirtyCount = computed(() => Object.values(edits).filter(e => e.dirty).length)
+function toggleSel(k) { const i = selKeys.value.indexOf(k); i >= 0 ? selKeys.value.splice(i, 1) : selKeys.value.push(k) }
+function toggleAll() { allSel.value ? paged.value.forEach(r => { const i = selKeys.value.indexOf(r.key); if (i >= 0) selKeys.value.splice(i, 1) }) : paged.value.forEach(r => { if (!selKeys.value.includes(r.key)) selKeys.value.push(r.key) }) }
+function statCount(level) { return rows.value.filter(r => linkOf(r.raw).level === level).length }
+function toggleExpand(k) { expandKey.value = expandKey.value === k ? '' : k }
+
+// ---- 编辑（轻量面：描述/AP/射程/分支数值；结构性编辑走晶体编辑器） ----
+function markDirty(row, field, val) {
+  row.raw[field] = val
+  const e = editOf(row.key)
+  e.dirty = true
+}
+function setAp(row, ev) {
+  const v = Math.max(0, Math.min(9, Number(ev.target.value) || 0))
+  ev.target.value = v
+  row.raw.ap_cost = v
+  if (row.raw.cost) row.raw.cost.ap = v
+  editOf(row.key).dirty = true
+}
+function setField(row, field, ev) { markDirty(row, field, ev.target.value) }
+function setSegVal(row, si, ei, ev) {
+  const seg = segListOf(row.raw)[si], e = (seg.effects || [])[ei]
+  if (!e) return
+  e.value = Number(ev.target.value) || 0
+  editOf(row.key).dirty = true
+}
+function applyBatch() {
+  const keys = selKeys.value.length ? selKeys.value : paged.value.map(r => r.key)
+  let n = 0
+  keys.forEach(k => {
+    const row = rows.value.find(r => r.key === k)
+    if (!row || isCore(k)) return
+    row.raw.ap_cost = batchAp.value
+    if (row.raw.cost) row.raw.cost.ap = batchAp.value
+    editOf(k).dirty = true
+    n++
+  })
+  notify('已对 ' + n + ' 条设置AP=' + batchAp.value + '（保存后生效）')
+}
+async function saveAll() {
+  try {
+    const skills = {}
+    rows.value.forEach(r => { skills[r.key] = r.raw })
+    const { data } = await glossaryAPI.saveConfig({ skills })
+    if (data && data.success === false) throw new Error(data.error || '保存失败')
+    Object.values(edits).forEach(e => (e.dirty = false))
+    notify('已保存 ' + Object.keys(skills).length + ' 条到数据库')
+  } catch (e) { notify('保存失败：' + (e?.message || e)) }
+}
+
+// ---- 管线验算（方案A：13 阶段主管线实算） ----
+const simRow = computed(() => rows.value.find(r => r.key === simKey.value) || { raw: {} })
+const simName = computed(() => simRow.value.raw.name || simKey.value)
+const simSegs = computed(() => segListOf(simRow.value.raw))
+const stageNames = ['base_attack', 'mobility_diff', 'temp_attack', 'extras', 'attack_total', 'height', 'terrain', 'defense', 'penalty', 'reduction', 'status_delta', 'final_damage', 'crit']
+const pipeStages = [
+  { k: 'base_attack', label: '基础攻击', title: '近战取格斗 / 远程取射击；固定伤害词条直接覆盖' },
+  { k: 'mobility_diff', label: '机动差', title: 'min(5, 攻有效机动 − 守有效机动)，下限不封' },
+  { k: 'temp_attack', label: '临时攻击', title: '基础攻击 + 机动差' },
+  { k: 'extras', label: '额外值', title: '助攻等增伤状态的累加器' },
+  { k: 'attack_total', label: '攻击合计', title: '临时攻击 + 额外值' },
+  { k: 'height', label: '高地', title: '每差 1 高度给予 height_bonus_per_diff 加成' },
+  { k: 'terrain', label: '地形', title: '地形×伤害种类修正（按实战另计）' },
+  { k: 'defense', label: '防御', title: '守方防御减免' },
+  { k: 'penalty', label: '克制', title: '武器种类克制惩罚' },
+  { k: 'reduction', label: '减免', title: '装备/技能伤害减免（如格挡）' },
+  { k: 'status_delta', label: '状态增减', title: '受伤侧易伤等骰分支状态注入' },
+  { k: 'final_damage', label: '终伤', title: '以上各阶段合计' },
+  { k: 'crit', label: '暴击', title: '由命中/暴击管线另行判定，此处为保底值' },
+]
+const simCtrls = [
+  { k: 'atk', label: '攻方攻击', min: 1, max: 30 },
+  { k: 'amob', label: '攻方机动', min: 0, max: 15 },
+  { k: 'dmob', label: '守方机动', min: 0, max: 15 },
+  { k: 'def', label: '守方防御', min: 0, max: 10 },
+  { k: 'block', label: '守方格挡', min: 0, max: 8 },
+  { k: 'assist', label: '攻方助攻', min: 0, max: 8 },
+  { k: 'height', label: '高度差', min: -3, max: 3 },
+]
+function branchEffects() {
+  if (simBranch.value < 0) return []
+  const seg = simSegs.value[simBranch.value]
+  if (!seg) return []
+  const out = [...(seg.effects || [])]
+  ;(seg.subLanes || []).forEach(sl => (sl.atoms || []).forEach(a => out.push(a)))
+  return out
+}
+function simStages() {
+  const raw = simRow.value.raw
+  const meta = raw.engine_meta || {}
+  const effs = branchEffects()
+  let vuln = 0, mobDebuff = 0, flatOverride = null
+  effs.forEach(e => {
+    if (!e || typeof e !== 'object') return
+    if ((e.type === 'status' || e.type === 'apply_status') && e.applies_on === 'damage_taken') vuln += Number(e.value) || 0
+    if ((e.type === 'status' || e.type === 'apply_status') && e.applies_on === 'mobility') mobDebuff += Number(e.value) || 0
+    if (['damage', 'direct_damage', 'direct_damage_split'].includes(e.type)) flatOverride = Number(e.flat_value ?? e.value) || 0
+  })
+  const sniper = Number(meta.sniper_mobility_reduction) || 0
+  const dmobEff = Math.max(0, simIn.dmob + mobDebuff - sniper)
+  const base = flatOverride != null ? flatOverride : (Number(meta.base_damage) || simIn.atk)
+  const mobDiff = Math.min(5, simIn.amob - dmobEff)
+  const temp = base + mobDiff
+  const extras = simIn.assist
+  const total = temp + extras
+  const height = simIn.height * (Number(meta.height_bonus_per_diff) || 1)
+  const defense = -simIn.def
+  const penalty = 0
+  const reduction = -(Number(meta.reduction ?? raw.reduction) || 0) - simIn.block
+  const statusDelta = vuln
+  const final = Math.max(0, total + height + defense + penalty + reduction + statusDelta)
+  return {
+    base_attack: base, mobility_diff: mobDiff, temp_attack: temp, extras,
+    attack_total: total, height, terrain: 0, defense, penalty, reduction,
+    status_delta: statusDelta, final_damage: final, crit: 0,
+    _meta: { vuln, mobDebuff, sniper, flatOverride }
+  }
+}
+function stageVal(k) { return simStages()[k] }
+function stageHit(k) {
+  const raw = simRow.value.raw, meta = raw.engine_meta || {}
+  const effs = branchEffects()
+  if (k === 'base_attack') return !!(meta.base_damage || raw.base_damage || effs.some(e => e && ['damage', 'direct_damage', 'direct_damage_split'].includes(e.type)))
+  if (k === 'mobility_diff') return !!(meta.sniper_mobility_reduction || meta.requires_skip_move || effs.some(e => e && e.applies_on === 'mobility'))
+  if (k === 'extras') return effs.some(e => e && e.applies_on === 'attack')
+  if (k === 'reduction') return !!(meta.reduction || raw.reduction)
+  if (k === 'status_delta') return effs.some(e => e && e.applies_on === 'damage_taken')
+  return false
+}
+const simOut = computed(() => {
+  const s = simStages()
+  return [
+    { label: '基础攻击', text: fmt(s.base_attack) },
+    { label: '机动差（封顶+5）', text: (s.mobility_diff >= 0 ? '+' : '') + fmt(s.mobility_diff) },
+    { label: '临时攻击', text: fmt(s.temp_attack) },
+    { label: '额外值（助攻）', text: (s.extras >= 0 ? '+' : '') + fmt(s.extras) },
+    { label: '高地加成', text: (s.height >= 0 ? '+' : '') + fmt(s.height) },
+    { label: '防御减免', text: fmt(s.defense) },
+    { label: '装备/技能减免', text: fmt(s.reduction) },
+    { label: '状态增减（易伤等）', text: (s.status_delta >= 0 ? '+' : '') + fmt(s.status_delta) },
+    { label: '最终伤害', text: fmt(s.final_damage), last: true },
+  ]
+})
+const simFinal = computed(() => simStages().final_damage)
+function fmt(n) { return Math.round(Number(n) * 10) / 10 }
+function openSim(row) { simKey.value = row.key; simBranch.value = simSegs.value.length ? 0 : -1 }
+function goCrystal() { router.push('/glossary-forge-crystal') }
+</script>
+
+<style>
+.gt-root { --gold: #ffb000; --gold-2: #ffd597; --bg: #0a1628; --panel: rgba(14, 22, 40, .72); --line: rgba(255, 176, 0, .2); --ok: #37e0a0; --bad: #ff6b4a; --warn: #ffc555; }
+.gt-root * { box-sizing: border-box; }
+.gt-root { min-height: 100vh; background: radial-gradient(1200px 700px at 50% -10%, #16233c 0%, #0a1628 60%), #0a1628; color: #cfe6ff; font-family: -apple-system, "PingFang SC", system-ui, sans-serif; padding-bottom: 60px; }
+.gt-head, .gt-toolbar, .gt-report, .gt-table-wrap { margin-left: 172px; margin-right: 14px; }
+.gt-root.simopen .gt-table-wrap { margin-right: 404px; transition: margin-right .2s; }
+.gt-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 18px; border-radius: 14px; margin-top: 14px; margin-bottom: 14px; background: linear-gradient(180deg, rgba(255, 176, 0, .10), rgba(10, 22, 40, .6)); border: 1px solid rgba(255, 176, 0, .32); }
+.gt-title { font-size: 18px; color: #fff; letter-spacing: 1px; }
+.gt-sub { font-size: 11.5px; color: var(--gold-2); opacity: .85; }
+.gt-head-ops { display: flex; align-items: center; gap: 8px; }
+.gt-btn { background: #0e1824; color: var(--gold-2); border: 1px solid rgba(255, 176, 0, .32); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+.gt-btn:hover { border-color: var(--gold); background: rgba(255, 176, 0, .15); }
+.gt-btn:disabled { opacity: .4; cursor: default; }
+.gt-btn-save { border-color: var(--gold); }
+.gt-msg { opacity: 0; transition: opacity .3s; min-width: 10px; }
+.gt-msg.show { opacity: 1; }
+.gt-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 0; margin-bottom: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font-size: 12px; }
+.gt-in { background: #0e1824; color: #cfe6ff; border: 1px solid rgba(255, 176, 0, .25); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+.gt-search { width: 180px; }
+.gt-num { width: 52px; }
+.gt-sep { flex: 0 0 1px; height: 18px; background: var(--line); }
+.gt-chk { display: flex; align-items: center; gap: 4px; color: var(--gold-2); }
+.gt-batch { display: flex; align-items: center; gap: 6px; color: var(--gold-2); }
+.gt-stats { margin-left: auto; color: #9fb0c4; }
+.gt-stats b { color: #fff; }
+.gt-stats .ok { color: var(--ok); } .gt-stats .bad { color: var(--bad); } .gt-stats .warn { color: var(--warn); } .gt-stats .dim { color: #7fa8c8; }
+.dim { opacity: .55; }
+.gt-report { margin-top: 0; margin-bottom: 10px; padding: 8px 12px; background: rgba(255, 197, 85, .06); border: 1px solid rgba(255, 197, 85, .25); border-radius: 10px; font-size: 12px; }
+.gt-report-hd { cursor: pointer; color: var(--warn); }
+.gt-report-list { margin: 6px 0 2px; padding-left: 18px; line-height: 1.7; font-size: 11.5px; color: #9fb0c4; }
+.gt-report-list .bad { color: var(--bad); } .gt-report-list .warn { color: var(--warn); }
+.gt-table-wrap { margin-top: 0; margin-bottom: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 13px; overflow-x: auto; }
+.gt-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.gt-table th { text-align: left; font-weight: 500; color: var(--gold); padding: 9px 8px; border-bottom: 1px solid rgba(255, 176, 0, .22); font-size: 11.5px; }
+.gt-table td { padding: 7px 8px; border-bottom: 0.5px solid rgba(255, 176, 0, .1); vertical-align: top; }
+.gt-row:hover { background: rgba(255, 176, 0, .05); }
+.gt-row.open { background: rgba(255, 176, 0, .1); }
+.gt-row.mod td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
+.w-ck { width: 30px; } .w-name { width: 120px; } .w-cat { width: 58px; } .w-trg { width: 74px; } .w-ap { width: 58px; } .w-rng { width: 76px; } .w-dice { width: 46px; } .w-badge { width: 96px; } .w-ops { width: 108px; }
+.gt-name { cursor: default; position: relative; font-weight: 500; color: #fff; }
+.gt-tag.core { margin-left: 5px; font-size: 10px; color: #0a1628; background: var(--gold); border-radius: 6px; padding: 1px 5px; vertical-align: 1px; }
+.gt-card { position: absolute; left: 100%; top: -8px; z-index: 40; width: 260px; background: #10203a; border: 1px solid rgba(255, 176, 0, .4); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
+.gt-card-hd { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }
+.gt-card-hd b { color: var(--gold); font-size: 14px; }
+.gt-card-hd span { font-size: 11px; color: var(--gold-2); opacity: .8; }
+.gt-card-meta { font-size: 11px; color: #9fb0c4; margin-bottom: 6px; }
+.gt-card-bar { display: flex; height: 20px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(255, 176, 0, .3); margin-bottom: 6px; }
+.gt-bar-seg { display: flex; align-items: center; justify-content: center; font-size: 10px; color: #06121f; white-space: nowrap; overflow: hidden; }
+.gt-bar-seg:nth-child(odd) { background: #ffb000; }
+.gt-bar-seg:nth-child(even) { background: #a06bff; }
+.gt-card-desc { font-size: 11px; color: #cfe6ff; line-height: 1.6; max-height: 88px; overflow: hidden; }
+.gt-sum { color: #9fb0c4; }
+.gt-badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+.gt-badge.linked { background: rgba(55, 224, 160, .12); color: var(--ok); border: 1px solid rgba(55, 224, 160, .4); }
+.gt-badge.broken { background: rgba(255, 107, 74, .12); color: var(--bad); border: 1px solid rgba(255, 107, 74, .45); }
+.gt-badge.legacy { background: rgba(255, 197, 85, .1); color: var(--warn); border: 1px solid rgba(255, 197, 85, .4); }
+.gt-badge.builtin { background: rgba(160, 107, 255, .1); color: #c9b1ff; border: 1px solid rgba(160, 107, 255, .4); }
+.gt-badge.empty { background: rgba(127, 168, 200, .1); color: #7fa8c8; border: 1px solid rgba(127, 168, 200, .35); }
+.gt-mini { background: #0e1824; color: var(--gold-2); border: 1px solid rgba(255, 176, 0, .3); border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 11px; margin-right: 4px; }
+.gt-mini:hover { border-color: var(--gold); }
+.gt-detail td { background: rgba(8, 16, 30, .6); padding: 10px 14px 14px; }
+.gt-six { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 10px; }
+.gt-six-cell { background: rgba(14, 22, 40, .85); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.gt-six-hd { font-size: 11px; color: var(--gold); border-bottom: 1px solid rgba(255, 176, 0, .2); padding-bottom: 5px; margin-bottom: 6px; }
+.gt-six-bd { font-size: 11.5px; line-height: 1.7; color: #cfe6ff; min-height: 42px; }
+.gt-seg-line { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.gt-seg-pt { font-family: ui-monospace, monospace; color: var(--gold-2); }
+.gt-seg-lb { color: #fff; }
+.gt-seg-val { width: 46px; }
+.gt-seg-eff { color: #9fb0c4; }
+.gt-edit { display: grid; gap: 8px; }
+.gt-edit-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--gold-2); }
+.gt-edit-row span { flex: none; }
+.gt-edit-row .gt-in { flex: 1; }
+.gt-edit-nr .gt-in { flex: none; width: 54px; }
+.gt-notes { font-size: 11.5px; color: #9fb0c4; line-height: 1.6; }
+.gt-notes.warn { color: var(--warn); }
+.gt-pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px; font-size: 12px; color: #9fb0c4; }
+.gt-sim { position: fixed; right: 0; top: 0; bottom: 0; width: 380px; z-index: 90; background: #0c1a30; border-left: 1px solid rgba(255, 176, 0, .4); padding: 14px 16px; overflow-y: auto; box-shadow: -8px 0 32px rgba(0, 0, 0, .45); }
+.gt-sim-hd { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.gt-sim-hd b { color: var(--gold); font-size: 15px; }
+.gt-sim-hd .dim { font-size: 11px; }
+.gt-sim-x { margin-left: auto; background: none; border: none; color: var(--gold-2); cursor: pointer; font-size: 14px; }
+.gt-sim-pipe { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 12px; }
+.gt-stage { font-size: 11px; padding: 3px 7px; border-radius: 7px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(127, 168, 200, .25); color: #7fa8c8; }
+.gt-stage em { font-style: normal; color: #fff; margin-left: 4px; font-family: ui-monospace, monospace; }
+.gt-stage.hit { border-color: var(--gold); color: var(--gold-2); background: rgba(255, 176, 0, .1); }
+.gt-stage.zero { opacity: .5; }
+.gt-sim-branch { margin-bottom: 10px; font-size: 12px; color: var(--gold-2); }
+.gt-sim-ctl { display: grid; gap: 6px; margin-bottom: 12px; }
+.gt-sim-row { display: grid; grid-template-columns: 64px 1fr 28px; align-items: center; gap: 8px; font-size: 11.5px; color: #9fb0c4; }
+.gt-sim-row b { color: #fff; text-align: right; font-family: ui-monospace, monospace; }
+.gt-sim-stages { background: rgba(14, 22, 40, .8); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
+.gt-sim-line { display: flex; justify-content: space-between; font-size: 12px; line-height: 2; color: #fff; }
+.gt-sim-line .dim { color: #9fb0c4; opacity: 1; }
+.gt-sim-line b { font-family: ui-monospace, monospace; }
+.gt-sim-line.last { border-top: 0.5px solid rgba(255, 176, 0, .3); font-weight: 500; color: var(--gold); }
+.gt-sim-final { display: flex; align-items: baseline; justify-content: space-between; background: rgba(255, 176, 0, .1); border: 1px solid rgba(255, 176, 0, .4); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+.gt-sim-final span { font-size: 11.5px; color: var(--gold-2); }
+.gt-sim-final b { font-size: 26px; color: var(--gold); font-family: ui-monospace, monospace; }
+.gt-sim-note { font-size: 11px; color: #7fa8c8; line-height: 1.6; }
+</style>

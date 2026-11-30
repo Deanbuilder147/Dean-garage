@@ -52,6 +52,9 @@ const routes = [
   { path: '/glossary-forge-prism', redirect: '/glossary-forge-crystal' },
   { path: '/glossary-forge-blueprint', redirect: '/glossary-forge-crystal' },
   { path: '/glossary-forge-crystal', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { requiresAuth: true, title: '词条锻造' } },
+  // ★ 2026-12 混合式总览编辑台：表格骨架（总览/批量）+ 管线验算抽屉 + 卡面悬浮预览
+  { path: '/glossary-table', redirect: '/glossary-forge-table' },
+  { path: '/glossary-forge-table', component: () => import('./views/GlossaryForgeTableView.vue'), meta: { requiresAuth: true, title: '词条总览' } },
   { path: '/glossary-carousel', component: GlossaryCarouselView, meta: { requiresAuth: true, title: '词条展示' } },
   { path: '/dice-config', component: DiceConfigView, meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'] } },
   { path: '/size-config', component: () => import('./views/SizeConfigView.vue'), meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'] } },

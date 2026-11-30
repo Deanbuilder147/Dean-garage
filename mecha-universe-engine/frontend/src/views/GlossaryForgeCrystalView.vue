@@ -7,6 +7,7 @@
       </div>
         <span class="hb-sub">
           <button id="dbSave" class="hb-btn">⚙ 保存到数据库</button>
+          <button class="hb-btn" @click="router.push('/glossary-forge-table')" title="表格总览 + 管线验算 + 卡面预览（混合编辑台）">☰ 总览表格</button>
           <button class="hb-btn" @click="tagCfgOpen = true" title="配置化词条 / 声明式字段（零代码接线运行时）">🧩 词条配置</button>
           <span id="dbMsg" class="hb-dbmsg"></span>
           · 完整度 <b id="scoreTop" style="color:var(--gold)">0</b>/100
@@ -207,6 +208,7 @@
 </style>
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import HexHitGrid from '../components/glossary-forge/HexHitGrid.vue'
 import CascadePopover from '../components/glossary-forge/CascadePopover.vue'
 import TagConfigPanel from '../components/glossary-forge/TagConfigPanel.vue'
@@ -216,6 +218,7 @@ import { ALL_ATOMS, atomGroups } from '../battle/glossary/atomGroups.js'
 import { phaseOfEffect } from '../battle/glossary/laneSkeleton.js'
 // ★ M6：ROLL 取代式保存期校验（与后端共用 shared-kernel 同一份规则，杜绝双端漂移）
 import { lintSkillCrystal } from '@mecha/shared-kernel';
+const router = useRouter()
 const root = ref(null)
 // ★ 词条配置抽屉：tags / checks 零代码接线运行时
 const tagCfgOpen = ref(false)
