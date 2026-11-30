@@ -66,6 +66,23 @@ const excelUpload = multer({
 // 默认配置落地文件路径（容器内 data 目录）
 const GLOSSARY_CONFIG_PATH = path.resolve(__dirname, '../../data/glossary-skill-config.json');
 
+// ★ 数据源统一（2026-12-01）：编辑器与战斗同读 combat-service 的配置。
+//   与 combat.ts:110 使用同一路径与同一模块实例（Node 模块缓存），
+//   合并视图 = 主配置 12 条 + 导入桥 31 条 = 43 条。
+//   此前 readConfig 读 backend-gateway/data/glossary-skill-config.json，
+//   该文件本地不存在（data/ 被 .gitignore 排除），导致前端退回 sampleSkills 本地样例。
+//   读写均复用本文件已有的 getConfigLoader()（见下文「存储A 权威源」懒加载），
+//   与 combat.ts 共享同一模块实例。
+const COMBAT_IMPORT_JSON = path.resolve(__dirname, '../../services/combat-service/src/config/glossary-entries-import.json');
+
+/** 导入桥词条 key 集合（只读）：来自 xlsx 导入文件，保存时不得固化进主配置 */
+function getImportedSkillKeys(): Set<string> {
+  try {
+    const imp = JSON.parse(fs.readFileSync(COMBAT_IMPORT_JSON, 'utf-8'));
+    return new Set(Object.keys(imp.skills || {}));
+  } catch { return new Set(); }
+}
+
 // 默认空配置骨架 — Phase 29-DataSecurity: 核心技能 is_public 锁死 true
 const DEFAULT_CONFIG = {
   version: '5.0',
@@ -115,10 +132,17 @@ const CORE_SKILLS: Record<string, any> = {
 // 导出供 assetGen.ts 复用（AI 素材生成写回地形 material_url），保证单一配置真相、路径不漂移
 export function readConfig(): any {
   try {
+    // ★ 数据源统一：优先读 combat-service 合并视图（含导入桥 31 条），与战斗同源。
+    const cfg = getConfigLoader().getGlossaryConfig(true);
+    if (cfg && cfg.skills && Object.keys(cfg.skills).length) {
+      // 合并核心技能（不可覆盖，始终公开）
+      cfg.skills = { ...CORE_SKILLS, ...(cfg.skills || {}) };
+      return cfg;
+    }
+    // 兼容回退：combat 源不可用时仍读 gateway data（保持旧行为）
     if (fs.existsSync(GLOSSARY_CONFIG_PATH)) {
       const raw = fs.readFileSync(GLOSSARY_CONFIG_PATH, 'utf-8');
       const config = JSON.parse(raw);
-      // 合并核心技能（不可覆盖，始终公开）
       config.skills = { ...CORE_SKILLS, ...(config.skills || {}) };
       return config;
     }
@@ -358,7 +382,21 @@ router.post('/config', authenticate, (req, res) => {
       current.version = incoming.version;
     }
 
-    writeConfig(current);
+    // ★ 数据源统一：写回 combat 主配置，且**不固化导入桥词条**。
+    //   readConfig 返回的是「主配置 + 导入桥」合并视图，若整体写回会把 31 条导入词条
+    //   固化进主配置（正是 T-13 测试曾造成的 1758 行污染）。故保存前剔除导入词条，
+    //   导入词条保持只读，由 T-02 的整批迁出流程处理。
+    const importedKeys = getImportedSkillKeys();
+    const skippedImported: string[] = [];
+    if (importedKeys.size && current.skills) {
+      for (const k of Object.keys(current.skills)) {
+        if (importedKeys.has(k)) { skippedImported.push(k); delete current.skills[k]; }
+      }
+    }
+    if (skippedImported.length) {
+      logger.info({ msg: `[Glossary] 保存时已排除 ${skippedImported.length} 条导入桥只读词条，未固化进主配置` });
+    }
+    getConfigLoader().saveGlossaryConfig(current);
 
     res.json({
       success: true,
@@ -366,6 +404,10 @@ router.post('/config', authenticate, (req, res) => {
       skillCount: Object.keys(current.skills || {}).length,
       terrainCount: Object.keys(current.terrains || {}).length,
       version: current.version,
+      readonlyImported: skippedImported,
+      notice: skippedImported.length
+        ? `${skippedImported.length} 条导入词条为只读（来自词条卡导入文件），本次未保存其修改；如需编辑请先完成导入迁出`
+        : undefined,
     });
   } catch (err: any) {
     logger.error({ msg: `[Glossary] 保存配置失败: ${ err }` });
