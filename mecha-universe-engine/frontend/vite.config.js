@@ -54,6 +54,12 @@ export default defineConfig({
         target: PROXY_TARGET || `http://${SERVICE_HOSTS.combat}:3006`,
         changeOrigin: true
       },
+      // 词条库编辑器（/glossary-forge-crystal）配置读写：
+      // 缺失本规则时 /api/combat-glossary/config 不会被代理，前端 loadDB 失败退回 sampleSkills 本地样例。
+      '/api/combat-glossary': {
+        target: PROXY_TARGET || `http://${SERVICE_HOSTS.combat}:3006`,
+        changeOrigin: true
+      },
       // Comm 服务 (通信/房间实时) — 仍为 3005
       '/api/comm': {
         target: PROXY_TARGET || `http://${SERVICE_HOSTS.comm}:3005`,
