@@ -402,20 +402,8 @@ router.post('/config', authenticate, (req, res) => {
       current.version = incoming.version;
     }
 
-    // ★ 数据源统一：写回 combat 主配置，且**不固化导入桥词条**。
-    //   readConfig 返回的是「主配置 + 导入桥」合并视图，若整体写回会把 31 条导入词条
-    //   固化进主配置（正是 T-13 测试曾造成的 1758 行污染）。故保存前剔除导入词条，
-    //   导入词条保持只读，由 T-02 的整批迁出流程处理。
-    const importedKeys = getImportedSkillKeys();
-    const skippedImported: string[] = [];
-    if (importedKeys.size && current.skills) {
-      for (const k of Object.keys(current.skills)) {
-        if (importedKeys.has(k)) { skippedImported.push(k); delete current.skills[k]; }
-      }
-    }
-    if (skippedImported.length) {
-      logger.info({ msg: `[Glossary] 保存时已排除 ${skippedImported.length} 条导入桥只读词条，未固化进主配置` });
-    }
+    // ★ T-02（2026-12-01）：导入桥 31 条已整批迁入主配置，全部词条均可编辑。
+    //   此前为避免「合并视图固化」而剔除导入词条（只读）；现主配置即唯一数据源，无需再剔除。
     getConfigLoader().saveGlossaryConfig(current);
 
     res.json({
@@ -424,10 +412,6 @@ router.post('/config', authenticate, (req, res) => {
       skillCount: Object.keys(current.skills || {}).length,
       terrainCount: Object.keys(current.terrains || {}).length,
       version: current.version,
-      readonlyImported: skippedImported,
-      notice: skippedImported.length
-        ? `${skippedImported.length} 条导入词条为只读（来自词条卡导入文件），本次未保存其修改；如需编辑请先完成导入迁出`
-        : undefined,
     });
   } catch (err: any) {
     logger.error({ msg: `[Glossary] 保存配置失败: ${ err }` });

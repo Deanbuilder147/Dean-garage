@@ -118,7 +118,18 @@ function getGlossaryConfig(raw) {
             if (fs.existsSync(IMPORT_PATH)) {
                 const imp = JSON.parse(fs.readFileSync(IMPORT_PATH, 'utf-8'));
                 if (imp && imp.skills && typeof imp.skills === 'object') {
-                    data.skills = Object.assign({}, data.skills, imp.skills);
+                    // ★ T-02（2026-12-01）：导入桥幂等——主配置已含该词条时不再覆盖合并。
+                    //   31 条导入词条已整批迁入主配置（本步），主配置成为唯一数据源；
+                    //   本桥仅保留作历史记录与回滚路径，不再改变运行时合并视图。
+                    //   迁移前（主配置 12 条）toMerge=31；迁移后（主配置 43 条）toMerge=0，
+                    //   两种情况下合并视图均为 43 条且逐字段一致，故 T-07 快照指纹不变。
+                    const toMerge = {};
+                    for (const [k, v] of Object.entries(imp.skills)) {
+                        if (!data.skills[k]) toMerge[k] = v;
+                    }
+                    if (Object.keys(toMerge).length) {
+                        data.skills = Object.assign({}, data.skills, toMerge);
+                    }
                 } else {
                     recordImportBridgeFailure('导入文件存在但缺少合法 skills 对象，已跳过合并', 'warn');
                 }
