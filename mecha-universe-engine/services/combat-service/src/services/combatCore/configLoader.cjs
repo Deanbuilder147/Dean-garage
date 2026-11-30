@@ -14,6 +14,10 @@ const path = require('path');
 const fs = require('fs');
 
 const CONFIG_PATH = path.resolve(__dirname, '../../config/glossary-skill-config.json');
+// ★ 临时导入：词条卡.xlsx 全量词条（glossary-entries-import.json）。
+//   由 scripts/gen-glossary-import.py 生成，键与主配置不冲突；此处合并进 skills 视图，
+//   不动主配置磁盘文件，后续整批迁出到词条库编辑器时删除此段即可。
+const IMPORT_PATH = path.resolve(__dirname, '../../config/glossary-entries-import.json');
 
 /**
  * Phase A 防御校验器（单一写入口挂载，非路由层）。
@@ -70,6 +74,17 @@ function getGlossaryConfig(raw) {
     try {
         const rawData = fs.readFileSync(CONFIG_PATH, 'utf-8');
         const data = JSON.parse(rawData);
+        // ★ 临时合并：词条卡导入文件（若磁盘存在且含 skills）。不动主配置，仅合并视图。
+        try {
+            if (fs.existsSync(IMPORT_PATH)) {
+                const imp = JSON.parse(fs.readFileSync(IMPORT_PATH, 'utf-8'));
+                if (imp && imp.skills && typeof imp.skills === 'object') {
+                    data.skills = Object.assign({}, data.skills, imp.skills);
+                }
+            }
+        } catch (ie) {
+            console.warn('[ConfigLoader] 导入文件合并失败（已跳过）:', ie.message);
+        }
         // Phase A 防御校验：仅告警，绝不阻断装载
         const validate = getGlossaryValidator();
         if (validate) {
