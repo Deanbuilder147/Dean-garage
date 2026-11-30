@@ -22,18 +22,11 @@
 const tagCompiler = require('./tagCompiler.cjs');
 
 /** 已知 HookChain 相位（canonical + fireReaction 别名）；用于编译后告警"落点无人读取" */
-// ★[COR-02] 契约收口锚点：KNOWN_PHASES 相位表：改为从 hookChain 相位注册导入（COR-06 为唯一真相源）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
-const KNOWN_PHASES = new Set([
-  // canonical
-  'round_start', 'turn_start', 'turn_end', 'pre_attack', 'on_attack', 'post_attack',
-  'pre_damage', 'on_damage', 'post_damage', 'on_kill', 'on_death', 'on_defended',
-  'on_damage_taken', 'on_ally_attacked', 'movement_check', 'movement_end',
-  'on_airdrop_receive', 'on_buff_expire',
-  // fireReaction 别名（大爆炸 2026-09-22）
-  'on_attacked', 'on_action_order_changed', 'on_battle_start', 'on_target_selected',
-  'on_item_pickup', 'on_round_start', 'on_turn_end', 'on_attack_start', 'pre_damage_apply',
-  'on_unit_turn_start', 'on_damage_dealt', 'post_melee_damage', 'on_move_path',
-]);
+// ★[COR-02] 契约收口锚点：S3 已完成——本地 31 项 Set 副本删除，改为从零依赖
+//   phaseRegistry.cjs 导入（与 COR-06 hookChain.this.hooks 同源，唯一运行时相位真相源）。
+//   修正说明：不直接 require hookChain.cjs——那会拖入其顶部 6 个重模块到启动装载路径。
+//   （细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
+const { KNOWN_PHASES } = require('./phaseRegistry.cjs');
 
 /** 迁移占位原子：type='status' 且无 preset、value=0、无 duration */
 function isPlaceholderAtom(a) {

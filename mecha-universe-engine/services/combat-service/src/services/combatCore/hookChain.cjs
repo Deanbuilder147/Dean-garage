@@ -16,62 +16,17 @@ const DiceService = require('./diceService.cjs');
 //   HookChain 仅负责相位派发 / 优先级排序（register 已排序）/ interrupt 短路（execute 处理）。
 const tagProcessor = require('./tagProcessor.cjs');
 const tagEffectApplier = require('./tagEffectApplier.cjs');
+// ★[COR-06] S3：相位清单收口至零依赖 phaseRegistry.cjs（唯一运行时相位真相源）。
+const { createHookTable, assertPhaseKeys } = require('./phaseRegistry.cjs');
 
 class HookChain {
   constructor() {
     // 定义所有钩子点（对应 trigger.phase）
-// ★[COR-06] 契约收口锚点：hooks 相位表：成为唯一相位真相源并导出给 COR-02 消费（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
-    this.hooks = {
-      // 轮次/回合钩子
-      round_start: [],      // 轮次开始
-      turn_start: [],       // 回合开始
-      turn_end: [],         // 回合结束
-      
-      // 攻击阶段钩子
-      pre_attack: [],       // 攻击前
-      on_attack: [],        // 攻击时
-      post_attack: [],      // 攻击后
-      
-      // 伤害阶段钩子
-      pre_damage: [],       // 伤害计算前
-      on_damage: [],        // 伤害计算时
-      post_damage: [],      // 伤害结算后
-      
-      // 击杀/死亡钩子
-      on_kill: [],          // 击杀时
-      on_death: [],         // 死亡时
-      
-      // 受击/防御钩子
-      on_defended: [],      // 被攻击时
-      on_damage_taken: [],  // 受到伤害时
-      on_ally_attacked: [], // 友军被攻击时
-      
-      // 移动钩子
-      movement_check: [],   // 移动判定
-      movement_end: [],      // 移动结束
-      
-      // 特殊钩子
-      on_airdrop_receive: [], // 获得空投
-      on_buff_expire: [],   // Buff过期
-
-      // ★ 大爆炸 2026-09-22：扩展为 fired 集合的并集（补齐 fireReaction 使用但原 hooks 缺失的相位）
-      on_attacked: [],              // 目标被攻击时
-      on_action_order_changed: [],  // 行动顺序变更
-      on_battle_start: [],          // 战斗开始
-      on_target_selected: [],       // 目标被选中（通用合法性预检）
-      on_item_pickup: [],           // 拾取空投（on_airdrop_receive 的别名，供 fireReaction 直迁）
-
-      // ★ 大爆炸 2026-09-22：fireReaction 原触发名别名（combat.ts 17 处调用不改名即可路由）
-      //   这些名与上方 canonical hook 名不同，但同一相位语义；注册为独立键使 fireRaw(R名) 可命中。
-      on_round_start: [],           // ← round_start
-      on_turn_end: [],              // ← turn_end
-      on_attack_start: [],          // ← on_attack
-      pre_damage_apply: [],         // ← pre_damage
-      on_unit_turn_start: [],       // ← turn_start
-      on_damage_dealt: [],          // ← on_damage
-      post_melee_damage: [],        // ← post_damage
-      on_move_path: [],             // ← movement_check
-    };
+// ★[COR-06] 契约收口锚点：S3 已完成——31 项字面量删除，改为 phaseRegistry.createHookTable()；
+//   与 COR-02 configTagBridge 同源；assertPhaseKeys 做漂移显性告警（warn 级，不 throw）。
+//   分组/别名说明已迁入 phaseRegistry.cjs。（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
+    this.hooks = createHookTable();
+    assertPhaseKeys(Object.keys(this.hooks), 'hookChain.hooks');
     
     // 执行上下文缓存
     this.context = null;
