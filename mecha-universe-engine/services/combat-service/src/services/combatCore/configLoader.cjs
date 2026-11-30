@@ -100,12 +100,15 @@ function deepMerge(target, source) {
 
 function getGlossaryConfig(raw) {
     try {
+        // ★[COR-08] S4 修订（独立验收 P3）：重置必须在外层 try 第一行。
+        //   原位置在 JSON.parse 之后，主配置读取/解析失败会跳到外层 catch，
+        //   导致 _importBridgeFailures 沿用上一轮状态（状态污染）。
+        //   热加载 10s 一次，每次调用无论如何都先清空，保证报告反映「本次装载」。
+        _importBridgeFailures = [];
         const rawData = fs.readFileSync(CONFIG_PATH, 'utf-8');
         const data = JSON.parse(rawData);
         // ★ 临时合并：词条卡导入文件（若磁盘存在且含 skills）。不动主配置，仅合并视图。
-        // ★[COR-08] S4：每次装载先重置可见清单（热加载 10s 一次，避免历史失败无限累积）；
-        //   三类异常（读取失败 / JSON 损坏 / 缺 skills）一律显性登记，绝不静默跳过。
-        _importBridgeFailures = [];
+        //   COR-08 S4：三类异常（读取失败 / JSON 损坏 / 缺 skills）一律显性登记，绝不静默跳过。
         try {
             if (fs.existsSync(IMPORT_PATH)) {
                 const imp = JSON.parse(fs.readFileSync(IMPORT_PATH, 'utf-8'));
