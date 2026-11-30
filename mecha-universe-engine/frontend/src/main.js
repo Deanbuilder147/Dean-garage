@@ -12,7 +12,6 @@ import './styles/glossary-theme.css';
 import NewLoginView from './views/NewLoginView.vue';
 import NewRegisterView from './views/NewRegisterView.vue';
 import NewHomeView from './views/NewHomeView.vue';
-import GlossaryView from './views/GlossaryView.vue';
 import DiceConfigView from './views/DiceConfigView.vue';
 import NewUnitEditorView from './views/NewUnitEditorView.vue';
 import NewBattlefieldSelector from './views/NewBattlefieldSelector.vue';
@@ -42,22 +41,18 @@ const routes = [
   { path: '/units/:id', component: NewUnitEditorView, meta: { requiresAuth: true } },
   { path: '/battlefields', component: NewBattlefieldSelector, meta: { requiresAuth: true } },
   { path: '/battlefield-edit/:id?', component: NewBattlefieldView, meta: { requiresAuth: true } },
-  // /glossary 为词条库应急页面（暂不维护，仅作回退备份）；新词条库中枢请走 /glossary-studio
-  { path: '/glossary', component: GlossaryView, meta: { requiresAuth: true, emergency: true, emergencyNote: '词条库应急页面，暂不维护' } },
-  // ★ 2026-09-09：整页替换为「六段六边形编排」词条锻造（GlossaryForgeCrystalView）。
-  //   原左/中/右栏布局（GlossaryHubNew.vue）已不挂任何路由，源文件已归档至 views/_archive/。
-  { path: '/glossary-studio', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { requiresAuth: true, title: '词条锻造' } },
+  // ★ 2026-11-30 词条库五版本归拢：GlossaryForgeCrystalView 为唯一词条编辑器。
+  //   GlossaryView(2042行应急页) / Prism(430行) / Blueprint(393行) 已归档至 views/_archive/；
+  //   顶层 3 个词条 html 原型已移至 docs/_archive-2611/html-prototypes/。
+  //   旧路由全部改为重定向，防止书签/外链 404。
+  //   顺带修正：/glossary-forge-crystal 此前缺失 requiresAuth，与词条线条其余页面统一补上。
+  { path: '/glossary', redirect: '/glossary-forge-crystal' },
+  { path: '/glossary-studio', redirect: '/glossary-forge-crystal' },
+  { path: '/glossary-studio-v2', redirect: '/glossary-forge-crystal' },
+  { path: '/glossary-forge-prism', redirect: '/glossary-forge-crystal' },
+  { path: '/glossary-forge-blueprint', redirect: '/glossary-forge-crystal' },
+  { path: '/glossary-forge-crystal', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { requiresAuth: true, title: '词条锻造' } },
   { path: '/glossary-carousel', component: GlossaryCarouselView, meta: { requiresAuth: true, title: '词条展示' } },
-  // 独立验证页：六段式画布净化版（WHEN/IF/ROLL/DO/AFTER/COST），确认无误后替换 /glossary-studio
-  // 旧版编辑器（GlossaryStudio.vue / GlossaryHubNew.vue）已归档至 views/_archive/。
-  // 此处保留路由但改为重定向，避免旧书签 / 外链直接 404。
-  { path: '/glossary-studio-v2', redirect: '/glossary-studio' },
-  // ★ 并行新增：词条锻造双皮肤（2026-09-02）
-  //   严禁替换/覆盖现有词条库页面（/glossary、/glossary-studio、/glossary-studio-v2、/glossary-carousel），
-  //   以下两条为新增路由，与原有页面共存，可独立测试编辑。
-  { path: '/glossary-forge-prism', component: () => import('./views/GlossaryForgePrismView.vue'), meta: { requiresAuth: true, title: '词条锻造·棱柱工坊' } },
-  { path: '/glossary-forge-crystal', component: () => import('./views/GlossaryForgeCrystalView.vue'), meta: { title: '词条锻造' } },
-  { path: '/glossary-forge-blueprint', component: () => import('./views/GlossaryForgeBlueprintView.vue'), meta: { requiresAuth: true, title: '词条锻造·蓝图' } },
   { path: '/dice-config', component: DiceConfigView, meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'] } },
   { path: '/size-config', component: () => import('./views/SizeConfigView.vue'), meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'] } },
   { path: '/preparation/:roomId', component: NewPreparationRoom, meta: { requiresAuth: true } },
