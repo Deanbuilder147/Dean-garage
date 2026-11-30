@@ -63,7 +63,13 @@ const SCHEMA = 'glossary-snapshot/v1';
  * --update 亦拒绝把新直调洗进基线。若将来这些 id 需要进入快照，
  * 须先把 id 生成接入 DiceService（登记为迁出清单 T-11）。
  */
-const KNOWN_UNSEEDED_RANDOM = Object.freeze(['助攻', '守护']);
+// ★ T-11（2026-12-01）：白名单已清空。
+//   助攻/守护 的 status 实例 id 已由 Date.now()+Math.random() 改为确定性组成
+//   （'st_'+skillType+'_'+appliesOn+'_'+actionType，见 buffManager.cjs:311），
+//   二者不再产生未播种随机直调（urc=0），故不再有需要豁免的词条。
+//   空白名单意味着「全部词条结算都必须在已播种随机源内」：任何新未播种直调
+//   都会被 --check 判 FAIL、被 --update 拒绝洗进基线（红线不放水）。
+const KNOWN_UNSEEDED_RANDOM = Object.freeze([]);
 
 // 引擎自带防御校验告警会持续刷屏（limit_scope MATCH / timing.trigger manual）。
 // 不丢弃：收集进数组，必要时可查，符合「零静默」。
@@ -330,22 +336,40 @@ function cmdVerifySensitivity() {
   results.push(['白名单外无新增随机直调', unknownUrc.length === 0]);
   // F/G 防「空集恒真」（P3-1 整改）：先断言白名单条目数 == 实测 urc 集合，
   // 且每个白名单词条确在本次结果中，再遍历常量本身（不是 d.urc.every(...)）。
+  // ★ T-11：白名单已清空（助攻/守护 的 status id 已确定性化，不再有未播种直调）。
+  //   空白名单时改为断言「全量无未播种直调」（urc=0），仍具判别力而非空集恒真。
   const urcSet = new Set(d.urc);
-  const whitelistIntact = KNOWN_UNSEEDED_RANDOM.length === d.urc.length
-    && KNOWN_UNSEEDED_RANDOM.every(k => urcSet.has(k) && !!d.entries[k]);
-  // F. 白名单内词条的随机值确实未渗入快照（同种子双跑逐条证明）
+  const whitelistIntact = KNOWN_UNSEEDED_RANDOM.length === 0
+    ? d.urc.length === 0
+    : (KNOWN_UNSEEDED_RANDOM.length === d.urc.length
+        && KNOWN_UNSEEDED_RANDOM.every(k => urcSet.has(k) && !!d.entries[k]));
+  // F. 白名单内词条的随机值确实未渗入快照（同种子双跑逐条证明）；
+  //    空白名单时等价于「全量无未播种直调」（urc=0）。
   const whiteStable = whitelistIntact && KNOWN_UNSEEDED_RANDOM.every(k => {
     const a = runOne(d.cfg, k, SEED_TAG);
     const b = runOne(d.cfg, k, SEED_TAG);
     return JSON.stringify(a) === JSON.stringify(b);
   });
-  results.push([`白名单 ${KNOWN_UNSEEDED_RANDOM.length} 条在册且随机值未渗入快照（逐条双跑一致）`, whiteStable]);
+  results.push([
+    KNOWN_UNSEEDED_RANDOM.length === 0
+      ? '全量无未播种随机直调（urc=0，T-11 已消除白名单）'
+      : `白名单 ${KNOWN_UNSEEDED_RANDOM.length} 条在册且随机值未渗入快照（逐条双跑一致）`,
+    whiteStable,
+  ]);
   // G. 快照字段集合稳定：绝不含 id / 时间戳类字段（否则白名单「未渗入」证明不成立）
   //    注：助攻/守护 自身吃已播种骰子，换种子结果本就应变化，故不在此断言「不漂移」。
+  //    空白名单时改为校验**全部**词条的字段集合（非空集恒真）。
   const STABLE_FIELDS = ['triggered', 'dmg', 'heal', 'n', 'tds', 'st', 'msg', 'err', 'urc'].sort();
-  const fieldsClean = whitelistIntact && KNOWN_UNSEEDED_RANDOM.every(k =>
-    JSON.stringify(Object.keys(d.entries[k]).sort()) === JSON.stringify(STABLE_FIELDS));
-  results.push(['白名单内词条快照字段集合稳定（无 id/时间字段）', fieldsClean]);
+  const fieldsClean = KNOWN_UNSEEDED_RANDOM.length === 0
+    ? d.keys.every(k => JSON.stringify(Object.keys(d.entries[k]).sort()) === JSON.stringify(STABLE_FIELDS))
+    : (whitelistIntact && KNOWN_UNSEEDED_RANDOM.every(k =>
+        JSON.stringify(Object.keys(d.entries[k]).sort()) === JSON.stringify(STABLE_FIELDS)));
+  results.push([
+    KNOWN_UNSEEDED_RANDOM.length === 0
+      ? '全部词条快照字段集合稳定（无 id/时间字段）'
+      : '白名单内词条快照字段集合稳定（无 id/时间字段）',
+    fieldsClean,
+  ]);
 
   let ok = true;
   console.log('=== T-07 反恒真自证（证明测试网不是摆设）===');

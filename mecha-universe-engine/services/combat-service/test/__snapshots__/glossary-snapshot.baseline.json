@@ -3,11 +3,8 @@
   "seedTag": "T07-SNAPSHOT-V1",
   "configFingerprint": "e69bd18aeafc655dfbf7d3cb3b8f48f18ff629b6a78d18ce86a39f589db18a46",
   "skillCount": 43,
-  "unseededRandomEntries": [
-    "助攻",
-    "守护"
-  ],
-  "generatedAt": "2026-11-30T16:41:49.574Z",
+  "unseededRandomEntries": [],
+  "generatedAt": "2026-11-30T19:45:53.010Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -246,7 +243,7 @@
       ],
       "msg": "助攻: +3 [掷1d6=3]",
       "err": null,
-      "urc": 1
+      "urc": 0
     },
     "守护": {
       "triggered": true,
@@ -262,7 +259,7 @@
       ],
       "msg": "守护: +5 [掷1d6=3]",
       "err": null,
-      "urc": 1
+      "urc": 0
     },
     "阻碍": {
       "triggered": false,
