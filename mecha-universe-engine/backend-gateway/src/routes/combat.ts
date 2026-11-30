@@ -135,6 +135,13 @@ function loadTagConfigFromGlossary(): void {
       }
       if (bridge.skipped.length) console.log(`[TagConfig] 六段树跳过 ${bridge.skipped.length} 个：${bridge.skipped.join(' | ')}`);
       if (bridge.warnings.length) console.warn(`[TagConfig] 六段树告警：${bridge.warnings.join(' | ')}`);
+      // ★ T-04a：把「设计如此」与「待迁移/真问题」分开输出，避免 43 条全被误读为错误。
+      if (bridge.notices && bridge.notices.length) {
+        console.log(`[TagConfig] 设计如此（不注册相位词条）${bridge.notices.length} 条：${bridge.notices.map((n: any) => `${n.key}=${n.reason}`).join(' | ')}`);
+      }
+      if (bridge.errors && bridge.errors.length) {
+        console.warn(`[TagConfig] 待迁移/真问题 ${bridge.errors.length} 条（占位树/无有效六段树，详见 failures）`);
+      }
     }
     if (cfg.checks && typeof cfg.checks === 'object') {
       const n = tagProcessor.setDeclaredChecks(cfg.checks);

@@ -45,6 +45,43 @@ function isPlaceholderTree(tree) {
   return atoms.length > 0 && atoms.every(isPlaceholderAtom);
 }
 
+// ────────────────────────────────────────────────────────────────
+// ★ T-04a（2026-12-01）：「设计如此」归类的护栏判定。
+//   原则：只有同时满足全部证据才允许降为 info，绝不把「缺字段/缺段」一概当作正常设计。
+// ────────────────────────────────────────────────────────────────
+
+/** 骰子分支调度器：segment_dispatch 标记 + 非空 roll.segments + 分支引用的子词条全部存在 */
+function isSegmentDispatcher(entry, skills) {
+  const meta = (entry && entry.engine_meta) || {};
+  const segs = (entry && entry.roll && entry.roll.segments) || [];
+  if (meta.model !== 'segment_dispatch' && !(entry && entry.__segment_model__)) return false;
+  if (!segs.length) return false;
+  const refs = segs.flatMap(g => ((g && g.effects) || [])
+    .filter(e => e && e.type === 'trigger_entry').map(e => e.entry_key));
+  return refs.length > 0 && refs.every(k => !!(skills && skills[k]));
+}
+
+/** 主动技能：engine_meta.type='active' 且 timing.trigger 为对象（被误写进 WHEN 的{type,value}） */
+function isActiveSkill(entry) {
+  const meta = (entry && entry.engine_meta) || {};
+  const trig = entry && entry.timing && entry.timing.trigger;
+  return meta.type === 'active' && !!trig && typeof trig === 'object';
+}
+
+/** 基础词条（反向引用图）：自身无有效树，但被其它词条的 trigger_entry 引用 */
+function isTriggerEntryBasis(key, skills) {
+  for (const [otherKey, other] of Object.entries(skills || {})) {
+    if (otherKey === key) continue;
+    const segs = (other && other.roll && other.roll.segments) || [];
+    for (const g of segs) {
+      for (const e of ((g && g.effects) || [])) {
+        if (e && e.type === 'trigger_entry' && e.entry_key === key) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * 原子字段适配：编辑器契约原子（glossary-forge 产出 {type, atom_key, ...params}）
  * → tagCompiler 期望（key/effectType + params）。
@@ -69,8 +106,11 @@ function adaptTree(tree) {
  * @param {object} skills cfg.skills（{ [key]: { name?, tree?, ... } }）
  * @param {object} [opts] { builtinIds?: Set<string>|string[] } 用于覆盖告警
  * @returns {{ tags: object, compiled: string[], skipped: string[], warnings: string[],
- *             failures: Array<{ key: string, reason: string, severity: string, visible: boolean }> }}
- *   failures 为 COR-01 / S2 引入的显性失败清单，与 skipped 一一对应但结构化、visible 恒为 true。
+ *             failures: Array<{key,reason,severity,visible}>,
+ *             notices: Array<{key,reason,severity,visible}>,
+ *             errors: Array<{key,reason,severity,visible}> }}
+ *   failures 为 COR-01 / S2 引入的显性失败清单（**全量**，含 error+info，与 skipped 一一对应）；
+ *   notices 为 T-04a 引入的「设计如此（info）」子集；errors 为「真问题（error）」子集。
  */
 function compileConfigSkillsToTags(skills, opts = {}) {
   const tags = {};
@@ -80,9 +120,14 @@ function compileConfigSkillsToTags(skills, opts = {}) {
   // ★ COR-01 S2（2026-11-30）：显性失败清单。skipped 保持字符串数组以兼容既有测试与调用方；
   //   新增 failures 结构化清单 + 每条 console.warn，杜绝「跳过无感」。
   const failures = [];
+  // ★ T-04a：notices 为「设计如此（info）」子集，errors 为「真问题（error）」子集。
+  //   failures/skipped 仍保持**全量**（含 error+info），以兼容 phase6 等测试对
+  //   `skipped.length=词条总数` 的断言，以及 combat.ts 现有消费方式（只读 skipped/warnings）。
+  const notices = [];
   const recordFailure = (key, reason, severity = 'error') => {
     skipped.push(`${key}: ${reason}`);
     failures.push({ key, reason, severity, visible: true });
+    if (severity === 'info') notices.push({ key, reason, severity, visible: true });
     if (typeof console !== 'undefined' && console.warn) {
       console.warn(`[configTagBridge] 显性失败 ${key}: ${reason}（severity=${severity}）`);
     }
@@ -92,7 +137,16 @@ function compileConfigSkillsToTags(skills, opts = {}) {
   for (const [key, entry] of Object.entries(skills || {})) {
 // ★[COR-01] 契约收口锚点：静默跳过块：skipped.push 改为显性失败清单（阶段一核心改造）（细则见 docs/契约篇阶段一执行细则-锚点版-2026-11-30.md）
     if (!entry || typeof entry !== 'object') { recordFailure(key, '非对象条目'); continue; }
-    if (!Array.isArray(entry.tree) || !entry.tree.length) { recordFailure(key, '无六段树'); continue; }
+    if (!Array.isArray(entry.tree) || !entry.tree.length) {
+      // ★ T-04a：基础词条（被 trigger_entry 调度的空树词条）属设计如此，降 info；
+      //   须以反向引用图证明，不能把所有空树都当成基础词条。
+      if (isTriggerEntryBasis(key, skills)) {
+        recordFailure(key, '基础词条（被 trigger_entry 调度），不单独装载为相位词条', 'info');
+      } else {
+        recordFailure(key, '无六段树');
+      }
+      continue;
+    }
     if (isPlaceholderTree(entry.tree)) { recordFailure(key, '迁移占位树（DO 段全为 value=0 status 占位原子），跳过以防空操作覆盖内置词条'); continue; }
     // ★ 2026-09-23：基础词条（调度用）识别——无 WHEN 段的条目不是「相位触发词条」，而是由
     //   trigger_entry（G10 词条联动）调度的独立效果载体（如 sweep_precise / sweep_area）。
@@ -111,13 +165,26 @@ function compileConfigSkillsToTags(skills, opts = {}) {
     const { tag, errors, warnings: cw } = tagCompiler.compile(adaptTree(entry.tree), meta);
     for (const e of errors || []) warnings.push(`${key}: 编译错误 ${e}`);
     for (const w of cw || []) warnings.push(`${key}: ${w}`);
-    if ((errors || []).length) { recordFailure(key, `编译失败（${errors.join(';')}）`); continue; }
+    if ((errors || []).length) {
+      // ★ T-04a：骰子分支调度器（segment_dispatch + 合法 segments + 子条目存在）属设计如此。
+      if (isSegmentDispatcher(entry, skills)) {
+        recordFailure(key, '骰子分支调度器（无 DO 段，分支由 trigger_entry 调度子词条）', 'info');
+      } else {
+        recordFailure(key, `编译失败（${errors.join(';')}）`);
+      }
+      continue;
+    }
 
     if (!tag.trigger.phase || !KNOWN_PHASES.has(tag.trigger.phase)) {
       // 非法/未知触发相位（如迁移残缺数据 timing.trigger 为对象 → '[object Object]'，
       // 或动作型 'active'）→ 不注册：注册只会落入无人读取的垃圾相位键。
       // 相位日后接线时，ensureTagConfigFresh 热装载（10s 节流）会自动拾起。
-      recordFailure(key, `触发相位「${String(tag.trigger.phase)}」不在已知 HookChain 相位表，跳过（待相位接线后自动装载）`);
+      // ★ T-04a：主动技能（engine_meta.type=active 且 timing.trigger 为对象）本就不该注册为相位词条。
+      if (isActiveSkill(entry)) {
+        recordFailure(key, '主动技能（engine_meta.type=active，timing.trigger 为对象），不注册为相位词条', 'info');
+      } else {
+        recordFailure(key, `触发相位「${String(tag.trigger.phase)}」不在已知 HookChain 相位表，跳过（待相位接线后自动装载）`);
+      }
       continue;
     }
     if (builtinIds.has(meta.id)) {
@@ -127,7 +194,9 @@ function compileConfigSkillsToTags(skills, opts = {}) {
     compiled.push(meta.id);
   }
 
-  return { tags, compiled, skipped, warnings, failures };
+  // ★ T-04a：failures 保持全量（legacy 兼容），另提供 notices（设计如此）与 errors（真问题）两个子集。
+  const errors = failures.filter(f => f.severity !== 'info');
+  return { tags, compiled, skipped, warnings, failures, notices, errors };
 }
 
 module.exports = { compileConfigSkillsToTags, isPlaceholderTree, adaptTree, KNOWN_PHASES };
