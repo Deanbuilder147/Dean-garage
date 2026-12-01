@@ -187,6 +187,8 @@ router.get('/config', (_req, res) => {
       notices: bridge.notices,
       errors: bridge.errors,
       skippedCount: bridge.skipped.length,
+      // ★ T-43：加载期效果契约违规，随配置一起下发，编辑器可直接展示「哪条被拒绝、为什么」
+      effectContract: getConfigLoader().getEffectContractViolations(),
     };
   } catch (e) {
     logger.warn({ msg: '[Glossary] 加载报告生成失败（不影响配置读取）', err: e });

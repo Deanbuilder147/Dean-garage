@@ -71,15 +71,24 @@ const LEGACY_STRUCT_KEYS = Object.freeze([
 /** 非字符串 type（对象型 trigger）的历史脏数据棘轮，同样只减不增 */
 const LEGACY_NON_STRING_TYPE = 2;
 
+/** 锚点源码提取结果缓存：准静态信息只读一次盘，避免长驻进程每次装载都读源码 */
+let _anchorCache = null;
+
 /** 从消费端源码反向提取合法锚点（唯一真相源，禁止手工维护清单） */
 function consumedAnchors() {
+  if (_anchorCache) return new Set(_anchorCache);
   const set = new Set();
   for (const f of ANCHOR_SOURCE_FILES) {
     const src = fs.readFileSync(path.join(CORE, f), 'utf8');
     for (const m of src.matchAll(ANCHOR_RE)) set.add(m[1]);
   }
-  return set;
+  if (!set.size) throw new Error('源码中未提取到任何消费端锚点');
+  _anchorCache = set;
+  return new Set(set);
 }
+
+/** 仅供测试/配置热更新后强制失效，生产路径不调用 */
+function clearContractCache() { _anchorCache = null; }
 
 /** 与 configTagBridge.isPlaceholderAtom 同构 */
 function isPlaceholderAtom(a) {
@@ -154,9 +163,133 @@ function buildContract() {
   return contract;
 }
 
+/* ── 加载期效果契约校验（与接线探针共用同一套原子分类） ─────────── */
+// 延迟 require：effectExecutor / atomRegistry 会反向依赖 configLoader，
+// 顶层直接 require 会成环。此处只在调用时加载，那时 configLoader 已完整导出。
+let _effectExecutorRef = null;
+let _atomRegistryRef = null;
+function getEffectExecutor() {
+  if (!_effectExecutorRef) _effectExecutorRef = require('./effectExecutor.cjs');
+  return _effectExecutorRef;
+}
+function getAtomRegistry() {
+  if (!_atomRegistryRef) _atomRegistryRef = require('./atomRegistry.cjs');
+  return _atomRegistryRef;
+}
+
+/**
+ * 按引擎真实执行口径把全库原子分成三类：
+ *   EXEC        执行链效果（会进入 effectExecutor.executeSync）
+ *   STRUCT      结构声明原子（tree 的 WHEN/IF/ROLL，引擎不做副作用）
+ *   PLACEHOLDER 被装载桥明确跳过的迁移占位桩
+ * 接线探针与加载期校验器共用本函数，杜绝两套分类逻辑漂移。
+ */
+function collectAtoms(skills) {
+  const atomRegistry = getAtomRegistry();
+  const declaration = new Set(DECL_PHASES);
+  const execution = new Set(EXEC_PHASES);
+  const EXEC = [], STRUCT = [], PLACEHOLDER = [], skipped = [];
+
+  const pushExec = (key, where, e, fromTree) => {
+    if (!e || typeof e !== 'object') return;
+    if (typeof e.type !== 'string') { skipped.push({ key, where }); return; }
+    // DO/AFTER/COST 原子先经 atomRegistry 翻译（与 _walkPhaseTree.runAtoms 同口径）
+    const resolved = fromTree ? ((atomRegistry.resolveAll([e]) || [])[0] || e) : e;
+    EXEC.push({ key, where, e: resolved });
+  };
+  const pushStruct = (key, phase, atom, badPhase) => {
+    if (!atom || typeof atom !== 'object') return;
+    if (typeof atom.type !== 'string') { skipped.push({ key, where: `tree.${phase}` }); return; }
+    // 与 tagCompiler.atomType / configTagBridge.adaptTree 同口径：atom_key 优先于 type
+    const raw = atom.atom_key || atom.key || atom.type;
+    STRUCT.push({ key, phase, atom, sem: typeof raw === 'string' ? raw : String(raw), badPhase: !!badPhase });
+  };
+
+  for (const [key, sk] of Object.entries(skills || {})) {
+    (sk.effects || []).forEach((e) => pushExec(key, 'effects', e, false));
+    for (const s of ((sk.roll || {}).segments || [])) {
+      (s.effects || []).forEach((e) => pushExec(key, 'roll.segments', e, false));
+      for (const sl of (s.subLanes || [])) (sl.atoms || []).forEach((e) => pushExec(key, 'roll.subLanes', e, false));
+    }
+    const tree = Array.isArray(sk.tree) ? sk.tree : [];
+    const isStub = isPlaceholderTree(tree);
+    for (const n of tree) {
+      if (!n || typeof n !== 'object') continue;
+      const phase = n.phase;
+      // v2 兼容：_collectEntryEffects 读 seg.effects（不是 seg.atoms）
+      (n.effects || []).forEach((e) => pushExec(key, `tree.${phase}.effects`, e, false));
+      const atoms = n.atoms || [];
+      if (declaration.has(phase)) {
+        atoms.forEach((a) => pushStruct(key, phase, a, false));
+      } else if (execution.has(phase)) {
+        if (isStub) atoms.forEach((a) => PLACEHOLDER.push({ key, phase, type: a && a.type }));
+        else atoms.forEach((a) => pushExec(key, `tree.${phase}`, a, true));
+      } else {
+        // 未知相位：绝不静默，交给校验器/探针报警
+        atoms.forEach((a) => pushStruct(key, phase || '?', a, true));
+      }
+    }
+  }
+  return { EXEC, STRUCT, PLACEHOLDER, skipped };
+}
+
+/**
+ * 加载期效果契约校验。拒绝三类写法：
+ *   ① 效果经别名分流后无真实处理器（含 status 既无 applies_on 又无 target_stat）；
+ *   ② applies_on 锚点不在消费端清单（配置写了、公式没读）；
+ *   ③ 效果字段误写进声明段 / 未知相位（会被引擎静默跳过）。
+ *
+ * 返回 { available, violations, checked }。
+ * available=false 表示契约源不可用（读盘失败等环境问题），调用方必须**跳过拒绝**、
+ * 仅登记告警，绝不把环境抖动变成「整库配置不可用」。
+ */
+function validateSkillEffects(skills) {
+  let anchors, effectExecutor;
+  try {
+    anchors = consumedAnchors();
+    effectExecutor = getEffectExecutor();
+  } catch (e) {
+    return { available: false, reason: e.message, violations: [], checked: 0 };
+  }
+  const { EXEC, STRUCT } = collectAtoms(skills);
+  const violations = [];
+  const handlers = effectExecutor.handlers;
+  const routeOf = (e) => {
+    const { type, ...params } = e;
+    return effectExecutor._resolveHandlerType(type, params).handlerType;
+  };
+
+  for (const { key, where, e } of EXEC) {
+    if (typeof e.type !== 'string') continue;
+    const handlerType = routeOf(e);
+    if (!Object.prototype.hasOwnProperty.call(handlers, handlerType)) {
+      violations.push({ key, where, type: e.type, reason: `路由「${handlerType}」无处理器（未知效果写法）` });
+      continue;
+    }
+    if ((e.type === 'status' || e.type === 'apply_status') && e.applies_on && !anchors.has(e.applies_on)) {
+      violations.push({ key, where, type: e.type, reason: `锚点「${e.applies_on}」无消费端（引擎契约清单未收录）` });
+    }
+  }
+  for (const { key, phase, atom, badPhase } of STRUCT) {
+    if (badPhase) {
+      violations.push({ key, where: `tree.${phase}`, type: String(atom.type), reason: `未知相位「${phase}」，引擎会静默跳过` });
+    }
+    for (const f of EFFECT_ONLY_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(atom, f)) {
+        violations.push({ key, where: `tree.${phase}`, type: String(atom.type), reason: `声明段携带效果字段「${f}」，会被静默丢弃` });
+        break;
+      }
+    }
+  }
+  return { available: true, violations, checked: EXEC.length + STRUCT.length };
+}
+
 module.exports = {
   buildContract,
   consumedAnchors,
+  clearContractCache,
+  collectAtoms,
+  validateSkillEffects,
   isPlaceholderAtom,
   isPlaceholderTree,
   ANCHOR_SOURCE_FILES,

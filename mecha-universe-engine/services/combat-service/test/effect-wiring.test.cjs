@@ -50,80 +50,16 @@ const path = require('node:path');
 const CORE = path.resolve(__dirname, '../src/services/combatCore');
 const effectExecutor = require(path.join(CORE, 'effectExecutor.cjs'));
 const configLoader = require(path.join(CORE, 'configLoader.cjs'));
-const atomRegistry = require(path.join(CORE, 'atomRegistry.cjs'));
-// ★ 当日：契约清单统一来自 engineContract.cjs，探针 / 后端接口 / 编辑器三方同源
+// ★ 当日：契约清单与原子分类统一来自 engineContract.cjs，
+//   探针 / 加载期校验 / 后端接口 / 编辑器四方同源，杜绝两套分类逻辑漂移
 const EC = require(path.join(CORE, 'engineContract.cjs'));
 
-/* ── 契约常量与提取逻辑统一来自 engineContract.cjs（唯一真相源） ──── */
+/* ── 契约常量统一来自 engineContract.cjs（唯一真相源） ───────────── */
 const CONTRACT = EC.buildContract();
-const DECL_PHASES = new Set(CONTRACT.declPhases);
-const EXEC_PHASES = new Set(CONTRACT.execPhases);
 const DECL_CATEGORIES = new Set(CONTRACT.declCategories);
 const EFFECT_ONLY_FIELDS = CONTRACT.effectOnlyFields;
 const LEGACY_STRUCT_KEYS = CONTRACT.legacyStructKeys;
 const LEGACY_NON_STRING_TYPE = CONTRACT.legacyNonStringType;
-
-/**
- * 按引擎真实执行口径把全库原子分成三类：
- *   EXEC        执行链效果（effects / roll.segments.effects / subLanes.atoms /
- *               tree[*].effects / tree 的 DO·AFTER·COST atoms）
- *   STRUCT      结构声明原子（tree 的 WHEN·IF·ROLL atoms，及未知相位原子）
- *   PLACEHOLDER 被 bridge 明确跳过的占位桩原子（显式清点，绝不静默忽略）
- */
-function collectAtoms(skills) {
-  const EXEC = [];
-  const STRUCT = [];
-  const PLACEHOLDER = [];
-  const skipped = [];
-
-  const pushExec = (key, where, e, fromTree) => {
-    if (!e || typeof e !== 'object') return;
-    if (typeof e.type !== 'string') { skipped.push({ key, where }); return; }
-    // DO/AFTER/COST 原子先经 atomRegistry 翻译（与 _walkPhaseTree.runAtoms 同口径）
-    const resolved = fromTree ? ((atomRegistry.resolveAll([e]) || [])[0] || e) : e;
-    EXEC.push({ key, where, e: resolved });
-  };
-  const pushStruct = (key, phase, atom, badPhase) => {
-    if (!atom || typeof atom !== 'object') return;
-    if (typeof atom.type !== 'string') {
-      skipped.push({ key, where: `tree.${phase}` });
-      return;
-    }
-    // 与 tagCompiler.atomType / configTagBridge.adaptTree 同口径：atom_key 优先于 type
-    const raw = atom.atom_key || atom.key || atom.type;
-    STRUCT.push({ key, phase, atom, sem: typeof raw === 'string' ? raw : String(raw), badPhase: !!badPhase });
-  };
-
-  for (const [key, sk] of Object.entries(skills || {})) {
-    (sk.effects || []).forEach((e) => pushExec(key, 'effects', e, false));
-    for (const s of ((sk.roll || {}).segments || [])) {
-      (s.effects || []).forEach((e) => pushExec(key, 'roll.segments', e, false));
-      for (const sl of (s.subLanes || [])) (sl.atoms || []).forEach((e) => pushExec(key, 'roll.subLanes', e, false));
-    }
-    const tree = Array.isArray(sk.tree) ? sk.tree : [];
-    const isStub = EC.isPlaceholderTree(tree);
-    for (const n of tree) {
-      if (!n || typeof n !== 'object') continue;
-      const phase = n.phase;
-      // v2 兼容：_collectEntryEffects 读 seg.effects（不是 seg.atoms）
-      (n.effects || []).forEach((e) => pushExec(key, `tree.${phase}.effects`, e, false));
-      const atoms = n.atoms || [];
-      if (DECL_PHASES.has(phase)) {
-        atoms.forEach((a) => pushStruct(key, phase, a, false));
-      } else if (EXEC_PHASES.has(phase)) {
-        if (isStub) {
-          atoms.forEach((a) => PLACEHOLDER.push({ key, phase, type: a && a.type }));
-        } else {
-          atoms.forEach((a) => pushExec(key, `tree.${phase}`, a, true));
-        }
-      } else {
-        // 未知相位：绝不静默，作为 badPhase 交给结构层报警
-        atoms.forEach((a) => pushStruct(key, phase || '?', a, true));
-      }
-    }
-  }
-  return { EXEC, STRUCT, PLACEHOLDER, skipped };
-}
 
 function routeOf(effect) {
   const { type, ...params } = effect;
@@ -145,7 +81,7 @@ const cfg = configLoader.getGlossaryConfig();
 console.warn = _warn;
 
 const ANCHORS = new Set(CONTRACT.anchors);
-const { EXEC, STRUCT, PLACEHOLDER, skipped } = collectAtoms(cfg.skills || {});
+const { EXEC, STRUCT, PLACEHOLDER, skipped } = EC.collectAtoms(cfg.skills || {});
 
 console.log(`[接线探针] 词条 ${Object.keys(cfg.skills || {}).length} 条 | 执行链效果 ${EXEC.length} 处 | 结构声明原子 ${STRUCT.length} 处 | 占位桩 ${PLACEHOLDER.length} 处 | 非字符串 type ${skipped.length} 处`);
 console.log(`[接线探针] 消费端锚点（源码自动提取）：${[...ANCHORS].sort().join('、')}`);
@@ -238,6 +174,16 @@ test('结构层：未接线语义键棘轮冻结，不得新增', () => {
     `对象型 type 数量不得增长：当前 ${skipped.length} / 基线 ${LEGACY_NON_STRING_TYPE}`);
 });
 
+/* ── 加载期校验器一致性：探针与装载期必须用同一套真相 ─────────── */
+test('加载期校验器：当前全库零违规，且与探针检查同一批原子', () => {
+  const r = EC.validateSkillEffects(cfg.skills || {});
+  assert.strictEqual(r.available, true, '契约源必须可用，否则校验器形同虚设');
+  assert.ok(r.checked > 0, '必须真的校验了原子，否则校验器恒真');
+  assert.deepStrictEqual(r.violations, [], `加载期拒绝清单异常：\n${JSON.stringify(r.violations)}`);
+  assert.strictEqual(r.checked, EXEC.length + STRUCT.length,
+    '校验器与探针必须检查同一批原子，数量不一致即两套分类逻辑已漂移');
+});
+
 /* ── 反恒真自证：证明探针不是摆设 ─────────────────────────────── */
 test('自证·未知效果类型会被路由层拒绝', () => {
   const bad = { type: 'definitely_not_a_handler', value: 1 };
@@ -282,4 +228,27 @@ test('自证·新增未接线结构键会被棘轮拒绝', () => {
   const fake = 'a_brand_new_unwired_key';
   assert.strictEqual(known.has(fake), false);
   assert.strictEqual(LEGACY_STRUCT_KEYS.includes(fake), false);
+});
+
+test('自证·加载期校验器会拒绝五类坏数据，合法样本零误报', () => {
+  const bad = {
+    a_unknown: { effects: [{ type: 'definitely_not_a_handler', value: 1 }] },
+    b_orphan: { effects: [{ type: 'status', applies_on: 'not_an_anchor', value: 5 }] },
+    c_status: { effects: [{ type: 'status', value: 5, duration: 1, target: 'target' }] },
+    d_leak: { tree: [{ phase: 'WHEN', atoms: [{ type: 'trigger', applies_on: 'damage_taken', value: 5 }] }] },
+    e_badphase: { tree: [{ phase: 'WHAT_EVER', atoms: [{ type: 'trigger' }] }] },
+  };
+  const r = EC.validateSkillEffects(bad);
+  assert.strictEqual(r.violations.length, 5, `五类坏数据必须全部被检出，实际 ${r.violations.length}`);
+  const good = EC.validateSkillEffects({
+    f_good: { effects: [{ type: 'status', applies_on: 'damage_taken', value: 5, duration: 1, target: 'target' }] },
+  });
+  assert.deepStrictEqual(good.violations, [], '合法状态效果不得误报');
+});
+
+test('自证·探针与加载期校验器对同一坏效果同时报警', () => {
+  const badEffect = { type: 'status', modifier: 'vulnerability', value: 5, duration: 1 };
+  const badSkill = { probe_bad: { effects: [badEffect] } };
+  assert.strictEqual(hasHandler(routeOf(badEffect)), false, '探针必须判定为无处理器');
+  assert.ok(EC.validateSkillEffects(badSkill).violations.length > 0, '加载期校验器必须同时拒绝');
 });

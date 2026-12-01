@@ -52,6 +52,26 @@ function getImportBridgeStatus() {
     };
 }
 
+// ★ T-43（2026-12-01）：加载期效果契约校验。
+//   约束同 COR-08：getGlossaryConfig 是战斗运行时热加载路径，绝不 throw；
+//   非法词条仅从「合并视图」剔除并显性登记，磁盘原始数据不动。
+//   engineContract 会在函数内延迟 require effectExecutor（后者反向依赖本模块），
+//   因此这里同样用延迟 require，杜绝加载期循环依赖。
+let _effectContractViolations = [];
+let _effectContractUnavailable = null;
+let _effectContractModule = null;
+function getEffectContractModule() {
+    if (!_effectContractModule) _effectContractModule = require('./engineContract.cjs');
+    return _effectContractModule;
+}
+/** 只读访问器：供编辑器加载报告展示被拒绝的词条与环境降级原因 */
+function getEffectContractViolations() {
+    return {
+        violations: _effectContractViolations.slice(),
+        unavailable: _effectContractUnavailable,
+    };
+}
+
 /**
  * Phase A 防御校验器（单一写入口挂载，非路由层）。
  * 安全降级：shared-kernel 未构建/不可用时静默跳过，绝不阻断装载。
@@ -110,6 +130,8 @@ function getGlossaryConfig(raw) {
         //   导致 _importBridgeFailures 沿用上一轮状态（状态污染）。
         //   热加载 10s 一次，每次调用无论如何都先清空，保证报告反映「本次装载」。
         _importBridgeFailures = [];
+        _effectContractViolations = [];
+        _effectContractUnavailable = null;
         const rawData = fs.readFileSync(CONFIG_PATH, 'utf-8');
         const data = JSON.parse(rawData);
         // ★ 临时合并：词条卡导入文件（若磁盘存在且含 skills）。不动主配置，仅合并视图。
@@ -148,6 +170,30 @@ function getGlossaryConfig(raw) {
             } catch (ve) {
                 // 校验异常不影响装载
             }
+        }
+        // ★ T-43：加载期效果契约校验（清单来自 engineContract，与接线探针同源）。
+        //   拒绝装载的是「词条」，不是整份配置：坏词条不进合并视图，其余词条照常可用。
+        try {
+            const chk = getEffectContractModule().validateSkillEffects(data.skills || {});
+            if (!chk.available) {
+                // 环境性读盘失败（如沙箱凭证过期）：只登记告警，绝不因此拒绝任何词条
+                _effectContractUnavailable = chk.reason;
+                console.warn(`[ConfigLoader] 效果契约校验器不可用（${chk.reason}），本轮跳过拒绝，仅告警`);
+            } else {
+                const rejected = new Set();
+                for (const v of chk.violations) {
+                    _effectContractViolations.push(v);
+                    if (v.key && v.key !== '*' && data.skills[v.key]) rejected.add(v.key);
+                }
+                // raw=true 表示「原始磁盘视图」，供保存路径比对，必须保持零剔除
+                if (raw !== true) for (const k of rejected) delete data.skills[k];
+                if (chk.violations.length) {
+                    console.warn(`[ConfigLoader] 效果契约校验拒绝装载 ${rejected.size} 个词条：${[...rejected].join('、') || '（仅结构告警）'}`);
+                }
+            }
+        } catch (ce) {
+            // 校验器异常绝不阻断装载（同 Phase A 安全降级）
+            _effectContractUnavailable = ce.message;
         }
         // Phase C：六段式标准化（仅在请求 normalized 视图时补全；原始 JSON 不动）
         if (raw === true) return data;
@@ -343,6 +389,8 @@ module.exports = {
     autoPromoteV1ToV2,
     // ★[COR-08] S4 新增只读访问器（纯增量导出，不改变任何既有导出签名）
     getImportBridgeStatus,
+    // ★ T-43：加载期效果契约违规只读访问器
+    getEffectContractViolations,
 };
 
 /**

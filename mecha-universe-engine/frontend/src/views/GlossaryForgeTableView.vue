@@ -39,12 +39,14 @@
       </span>
     </div>
 
-    <div v-if="report && ((report.errors || report.failures || []).length || (report.notices || []).length)" class="gt-report">
+    <div v-if="report && ((report.errors || report.failures || []).length || (report.notices || []).length || (report.effectContract && report.effectContract.violations || []).length || (report.effectContract && report.effectContract.unavailable))" class="gt-report">
       <span class="gt-report-hd" @click="reportOpen = !reportOpen">
-        加载报告：收录 {{ report.total ?? '—' }} / 编译 {{ report.compiled ?? '—' }} · 告警 {{ (report.notices || []).length }} 项 · 失败 {{ (report.errors || report.failures || []).length }} 项
+        加载报告：收录 {{ report.total ?? '—' }} / 编译 {{ report.compiled ?? '—' }} · 告警 {{ (report.notices || []).length }} 项 · 失败 {{ (report.errors || report.failures || []).length }} 项<span v-if="(report.effectContract && report.effectContract.violations || []).length" class="bad"> · 契约拒绝 {{ report.effectContract.violations.length }} 项</span><span v-if="report.effectContract && report.effectContract.unavailable" class="warn"> · 校验器降级（仅告警）</span>
         <em>{{ reportOpen ? '▾ 收起' : '▸ 展开明细' }}</em>
       </span>
       <ul v-if="reportOpen" class="gt-report-list">
+        <li v-for="(v, i) in (report.effectContract && report.effectContract.violations) || []" :key="'v' + i" class="bad">[契约拒绝] {{ v.key }}/{{ v.where }}：{{ v.reason }}</li>
+        <li v-if="report.effectContract && report.effectContract.unavailable" class="warn">契约校验器不可用：{{ report.effectContract.unavailable }}（仅告警，未拒绝任何词条）</li>
         <li v-for="(f, i) in report.errors || report.failures || []" :key="'f' + i" class="bad">{{ textOf(f) }}</li>
         <li v-for="(n, i) in report.notices || []" :key="'n' + i" class="warn">{{ textOf(n) }}</li>
       </ul>
