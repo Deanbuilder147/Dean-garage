@@ -3,7 +3,7 @@
     <header class="gt-head">
       <div>
         <div class="gt-title">词条总览 · 混合编辑台</div>
-        <div class="gt-sub">表格骨架 · 管线验算 · 卡面预览 —— 与战斗核心 13 阶段伤害管线对齐</div>
+        <div class="gt-sub">表格骨架 · 管线验算 · 卡面预览 —— 挂点徽章由引擎契约清单驱动 <span class="gt-ctr" :title="contractTip">{{ contractBadge }}</span></div>
       </div>
       <span class="gt-sub gt-head-ops">
         <button class="gt-btn" @click="goCrystal">⬡ 晶体编辑器（结构编辑）</button>
@@ -24,6 +24,7 @@
         <option value="broken">断链（路由待接线）</option>
         <option value="legacy">旧路径（target_stat）</option>
         <option value="builtin">引擎内置（硬编码消费）</option>
+        <option value="stub">占位草稿（待迁移）</option>
         <option value="empty">空效果</option>
       </select>
       <span class="gt-sep"></span>
@@ -34,7 +35,7 @@
         <button class="gt-btn" :disabled="!selKeys.length && !allSel" @click="applyBatch">应用（{{ selCount }} 条）</button>
       </span>
       <span class="gt-stats">
-        共 <b>{{ rows.length }}</b> 条 · 连通 <b class="ok">{{ statCount('linked') }}</b> · 断链 <b class="bad">{{ statCount('broken') }}</b> · 旧路径 <b class="warn">{{ statCount('legacy') }}</b> · 内置 <b class="dim">{{ statCount('builtin') }}</b> · 空 <b class="dim">{{ statCount('empty') }}</b>
+        共 <b>{{ rows.length }}</b> 条 · 连通 <b class="ok">{{ statCount('linked') }}</b> · 断链 <b class="bad">{{ statCount('broken') }}</b> · 旧路径 <b class="warn">{{ statCount('legacy') }}</b> · 内置 <b class="dim">{{ statCount('builtin') }}</b> · 草稿 <b class="warn">{{ statCount('stub') }}</b> · 空 <b class="dim">{{ statCount('empty') }}</b>
       </span>
     </div>
 
@@ -94,7 +95,7 @@
               <td class="w-rng">{{ rangeOf(row.raw) }}</td>
               <td class="w-dice">{{ diceOf(row.raw) || '—' }}</td>
               <td class="gt-sum">{{ summaryOf(row.raw) }}</td>
-              <td class="w-badge"><span class="gt-badge" :class="linkOf(row.raw).level" :title="linkOf(row.raw).detail">{{ linkOf(row.raw).label }}</span></td>
+              <td class="w-badge"><span class="gt-badge" :class="linkOf(row.raw, row.key).level" :title="linkOf(row.raw, row.key).detail">{{ linkOf(row.raw, row.key).label }}</span></td>
               <td class="w-ops">
                 <button class="gt-mini" @click="toggleExpand(row.key)">{{ expandKey === row.key ? '收起' : '六段' }}</button>
                 <button class="gt-mini" @click="openSim(row)">验算</button>
@@ -177,7 +178,7 @@
     <div v-if="simKey" class="gt-sim">
       <div class="gt-sim-hd">
         <b>管线验算 · {{ simName }}</b>
-        <span class="dim">{{ linkOf(simRow.raw).label }} · {{ linkOf(simRow.raw).detail }}</span>
+        <span class="dim">{{ linkOf(simRow.raw, simRow.key).label }} · {{ linkOf(simRow.raw, simRow.key).detail }}</span>
         <button class="gt-sim-x" @click="simKey = ''">✕</button>
       </div>
       <div class="gt-sim-pipe">
@@ -247,7 +248,19 @@ function isCore(k) { return CORE_KEYS.includes(k) }
 function editOf(k) { return edits[k] || (edits[k] = { dirty: false }) }
 function textOf(x) { return typeof x === 'string' ? x : (x?.message || x?.key || JSON.stringify(x)) }
 
+const contract = ref(null)
+const contractTip = computed(() => contract.value
+  ? '来源：' + contract.value.source + '；锚点从 damagePipe / skillExecutor / buffManager 源码反向提取，与接线探针同源'
+  : '未能连接引擎契约接口，当前使用离线兜底清单，徽章仅供参考')
+const contractBadge = computed(() => contract.value
+  ? '契约 ' + contract.value.fingerprint + ' · ' + contract.value.anchors.length + ' 锚点 / ' + contract.value.handlers.length + ' 处理器 / ' + contract.value.knownPhases.length + ' 相位'
+  : '契约离线兜底')
+
 onMounted(async () => {
+  // 契约与配置并行加载；契约失败不阻断词条展示，降级为离线兜底并显式标注
+  glossaryAPI.getContract().then(({ data }) => {
+    if (data?.success && data?.contract) contract.value = data.contract
+  }).catch(() => {})
   try {
     const { data } = await glossaryAPI.getConfig()
     const raw = data?.glossary?.skills || {}
@@ -311,7 +324,9 @@ function effCN(e) {
   return e.type
 }
 function appliesCN(a) {
-  return ({ damage_taken: '受伤侧', damage_dealt: '输出侧', mobility: '机动', attack: '攻击', defense: '防御' })[a] || a
+  // 中文文案以后端引擎契约为准；离线兜底仅覆盖最基本的显示
+  const fromEngine = (contractOf().anchorLabels || {})[a]
+  return fromEngine || ({ damage_taken: '受伤侧', damage_dealt: '输出侧', mobility: '机动', attack: '攻击', defense: '防御' })[a] || a
 }
 function durationsOf(raw) {
   const out = []
@@ -344,43 +359,86 @@ function condOf(raw) {
   return bits.join(' · ')
 }
 
-// ---- 公式挂点徽章：按真实消费路径分四级 ----
-function linkOf(raw) {
+// ---- 公式挂点徽章：以引擎契约清单（engineContract.cjs）为唯一真相源 ----
+// 旧实现硬编码「骰分支内 applies_on 状态 = 断链」，引擎侧 status 路由修复后仍在误报；
+// 现在改为「声明了锚点但消费端清单未收录 = 断链」，锚点/处理器/相位全部来自后端契约。
+// 离线兜底：契约接口不可用时仍能展示，但头部会明确标注，避免误以为已接线。
+const FALLBACK_CONTRACT = {
+  anchors: ['attack', 'attack_debuff_target', 'damage_dealt', 'damage_taken', 'defense', 'mobility'],
+  anchorLabels: { attack: '攻击', attack_debuff_target: '攻击削弱', damage_dealt: '输出侧增伤', damage_taken: '受伤侧易伤', defense: '防御', mobility: '机动' },
+  handlers: [], execPhases: ['DO', 'AFTER', 'COST'], placeholderTrees: [],
+}
+function contractOf() { return contract.value || FALLBACK_CONTRACT }
+
+function linkOf(raw, key) {
+  const C = contractOf()
+  const anchorSet = new Set(C.anchors || [])
+  const handlerSet = new Set(C.handlers || [])
+  const labels = C.anchorLabels || {}
+  const execPhases = C.execPhases || ['DO', 'AFTER', 'COST']
   const anchors = []
-  let broken = false, legacy = false
+  const broken = []
+  let legacy = false, hasHandlerEffect = false
   const meta = raw.engine_meta || {}
-  const walk = (effs, where) => (effs || []).forEach(e => {
+  const walk = (effs) => (effs || []).forEach(e => {
     if (!e || typeof e !== 'object') return
-    if ((e.type === 'status' || e.type === 'apply_status') && e.applies_on) {
-      anchors.push(appliesCN(e.applies_on))
-      if (where === 'roll') broken = true
-    } else if ((e.type === 'status' || e.type === 'apply_status') && e.target_stat) {
+    const t = e.type
+    if ((t === 'status' || t === 'apply_status') && e.applies_on) {
+      if (anchorSet.has(e.applies_on)) anchors.push(labels[e.applies_on] || e.applies_on)
+      else broken.push(e.applies_on)
+    } else if ((t === 'status' || t === 'apply_status') && (e.target_stat || e.stat_type || e.stat)) {
       legacy = true
-    } else if (['damage', 'direct_damage', 'direct_damage_split'].includes(e.type)) {
+    } else if (t === 'damage' || t === 'direct_damage' || t === 'direct_damage_split') {
       anchors.push('直伤')
-    } else if (e.type === 'damage_reduction') {
+    } else if (t === 'damage_reduction') {
       anchors.push('减免')
+    } else if (typeof t === 'string' && (handlerSet.has(t) || t === 'trigger_entry')) {
+      hasHandlerEffect = true
     }
   })
-  walk(topEffects(raw), 'top')
-  ;(raw.tree || []).forEach(n => walk((n || {}).atoms, 'tree'))
-  segListOf(raw).forEach(s => walk(s.effects, 'roll'))
+  walk(topEffects(raw))
+  // 只扫描 DO/AFTER/COST 段：WHEN/IF/ROLL 是声明原子，引擎明确不做副作用
+  ;(raw.tree || []).forEach(n => {
+    if (!n || typeof n !== 'object') return
+    if (execPhases.includes(n.phase)) walk(n.atoms)
+    walk(n.effects)
+  })
+  segListOf(raw).forEach(s => walk(s.effects))
   if (meta.base_damage || raw.base_damage) anchors.push('基础攻击覆盖')
   if (meta.reduction || raw.reduction) anchors.push('减免')
   if (meta.sniper_mobility_reduction) anchors.push('机动差')
   if (meta.trigger === 'skip_mobility' || meta.requires_skip_move) anchors.push('机动差')
   const uniq = [...new Set(anchors)]
-  if (broken) return { level: 'broken', label: '断链·待接线', detail: '骰分支内状态用 applies_on 声明，但引擎路由按 target_stat 解析（已知问题，留作最终调试）：' + uniq.join('、') }
-  if (uniq.length) return { level: 'linked', label: '连通', detail: '接入伤害管线：' + uniq.join('、') }
-  if (legacy) return { level: 'legacy', label: '旧路径', detail: '仅 target_stat 旧状态路径（有效属性计算消费），未挂主管线' }
-  if ((raw.tree || []).length || meta.type) return { level: 'builtin', label: '引擎内置', detail: '由核心内置逻辑消费（硬编码路径），不走通用管线' }
+  const isStub = (C.placeholderTrees || []).includes(key)
+  // 真实断链：声明了锚点但引擎消费端不存在（不再按「是否在骰分支里」硬编码猜测）
+  if (broken.length) return {
+    level: 'broken', label: '断链·待接线',
+    detail: '以下锚点不在引擎消费端清单：' + [...new Set(broken)].join('、') + '（请检查 damagePipe / skillExecutor 是否接线）',
+  }
+  if (uniq.length) return {
+    level: 'linked', label: '连通',
+    detail: '接入伤害管线：' + uniq.join('、') + (isStub ? '；另含迁移占位树（引擎明确跳过）' : ''),
+  }
+  // 占位树在 bridge 里整棵跳过，优先于「旧路径」标注，避免把不生效的草稿当成有效路径
+  if (isStub) return {
+    level: 'stub', label: '占位草稿',
+    detail: '2026-09-21 迁移占位树：DO 段全为 value=0 占位原子，configTagBridge 明确跳过，非缺陷',
+  }
+  if (legacy) return {
+    level: 'legacy', label: '旧路径',
+    detail: '仅 target_stat 旧状态路径（有效属性计算消费），未挂主管线',
+  }
+  if ((raw.tree || []).length || meta.type || hasHandlerEffect) return {
+    level: 'builtin', label: '引擎内置',
+    detail: '由核心内置逻辑或已注册 Handler 消费，不走通用状态锚点',
+  }
   return { level: 'empty', label: '空效果', detail: '未声明任何效果，仅有描述文本' }
 }
 
 // ---- 过滤 / 分页 / 勾选 ----
 const filtered = computed(() => rows.value.filter(r => {
   if (catF.value && rowCat(r) !== catF.value) return false
-  if (linkF.value && linkOf(r.raw).level !== linkF.value) return false
+  if (linkF.value && linkOf(r.raw, r.key).level !== linkF.value) return false
   const s = q.value.trim()
   if (s) {
     const hay = (r.key + ' ' + (r.raw.name || '') + ' ' + (r.raw.description || '')).toLowerCase()
@@ -395,7 +453,7 @@ const selCount = computed(() => selKeys.value.length || (allSel.value ? paged.va
 const dirtyCount = computed(() => Object.values(edits).filter(e => e.dirty).length)
 function toggleSel(k) { const i = selKeys.value.indexOf(k); i >= 0 ? selKeys.value.splice(i, 1) : selKeys.value.push(k) }
 function toggleAll() { allSel.value ? paged.value.forEach(r => { const i = selKeys.value.indexOf(r.key); if (i >= 0) selKeys.value.splice(i, 1) }) : paged.value.forEach(r => { if (!selKeys.value.includes(r.key)) selKeys.value.push(r.key) }) }
-function statCount(level) { return rows.value.filter(r => linkOf(r.raw).level === level).length }
+function statCount(level) { return rows.value.filter(r => linkOf(r.raw, r.key).level === level).length }
 function toggleExpand(k) { expandKey.value = expandKey.value === k ? '' : k }
 
 // ---- 编辑（轻量面：描述/AP/射程/分支数值；结构性编辑走晶体编辑器） ----
@@ -550,6 +608,7 @@ function goCrystal() { router.push('/glossary-forge-crystal') }
 .gt-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 18px; border-radius: 14px; margin-top: 14px; margin-bottom: 14px; background: linear-gradient(180deg, rgba(255, 176, 0, .10), rgba(10, 22, 40, .6)); border: 1px solid rgba(255, 176, 0, .32); }
 .gt-title { font-size: 18px; color: #fff; letter-spacing: 1px; }
 .gt-sub { font-size: 11.5px; color: var(--gold-2); opacity: .85; }
+.gt-ctr { display: inline-block; margin-left: 8px; padding: 1px 8px; border: 1px solid rgba(255, 176, 0, .3); border-radius: 10px; font-size: 10.5px; opacity: .95; cursor: help; }
 .gt-head-ops { display: flex; align-items: center; gap: 8px; }
 .gt-btn { background: #0e1824; color: var(--gold-2); border: 1px solid rgba(255, 176, 0, .32); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
 .gt-btn:hover { border-color: var(--gold); background: rgba(255, 176, 0, .15); }
@@ -598,6 +657,7 @@ function goCrystal() { router.push('/glossary-forge-crystal') }
 .gt-badge.broken { background: rgba(255, 107, 74, .12); color: var(--bad); border: 1px solid rgba(255, 107, 74, .45); }
 .gt-badge.legacy { background: rgba(255, 197, 85, .1); color: var(--warn); border: 1px solid rgba(255, 197, 85, .4); }
 .gt-badge.builtin { background: rgba(160, 107, 255, .1); color: #c9b1ff; border: 1px solid rgba(160, 107, 255, .4); }
+.gt-badge.stub { background: rgba(127, 168, 200, .08); color: #9fb8cc; border: 1px dashed rgba(127, 168, 200, .45); }
 .gt-badge.empty { background: rgba(127, 168, 200, .1); color: #7fa8c8; border: 1px solid rgba(127, 168, 200, .35); }
 .gt-mini { background: #0e1824; color: var(--gold-2); border: 1px solid rgba(255, 176, 0, .3); border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 11px; margin-right: 4px; }
 .gt-mini:hover { border-color: var(--gold); }

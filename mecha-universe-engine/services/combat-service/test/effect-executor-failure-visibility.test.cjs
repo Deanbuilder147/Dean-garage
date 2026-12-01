@@ -20,16 +20,18 @@ const effectExecutor = require(path.join(CORE, 'effectExecutor.cjs'));
 
 const mkUnit = () => ({ id: 'e1', unitId: 'e1', hp: 20, max_hp: 20, statusEffects: [], _meta: {} });
 
-test('切口1：缺 target_stat 的 status 原子必须显式失败（不再假成功）', () => {
+test('契约收口：带 applies_on 的 status 走状态实例通道，成功写回（原断链已修复）', () => {
   const u = mkUnit();
   const r = effectExecutor.executeSync(
     [{ type: 'status', applies_on: 'mobility', modifier: 'mobility_debuff', value: -5, duration: 1, target: 'target' }],
     { unit: u, target: u, skillType: '投掷' });
   assert.strictEqual(r.applied.length, 1);
-  assert.strictEqual(r.applied[0].success, false);
-  assert.strictEqual(r.applied[0].reason, 'missing_stat_type');
-  assert.deepStrictEqual(r.log, ['status:fail']);
-  assert.strictEqual(u.statusEffects.length, 0, '失败时不得写回状态');
+  assert.strictEqual(r.applied[0].success, true);
+  assert.deepStrictEqual(r.log, ['status:ok']);
+  assert.strictEqual(u.statusEffects.length, 1, '状态必须真实写回');
+  assert.strictEqual(u.statusEffects[0].applies_on, 'mobility');
+  assert.strictEqual(u.statusEffects[0].value, -5);
+  assert.strictEqual(u.statusEffects[0].consumption.mode, 'duration');
 });
 
 test('切口1：带 target_stat 的对照仍成功且写回状态（行为不变）', () => {
@@ -54,14 +56,14 @@ test('切口1：executeSingle 的 await 调用对同步 handler 仍兼容', asyn
   assert.strictEqual(u.statusEffects.length, 1);
 });
 
-test('切口1：executeSingle 对缺 target_stat 返回 success:false 而非抛异常', async () => {
+test('契约收口：既无 applies_on 又无 target_stat 的 status 显式失败，绝不静默', async () => {
   const u = mkUnit();
   const r = await effectExecutor.executeSingle(
-    { type: 'status', applies_on: 'mobility', value: -5, duration: 1, target: 'target' },
-    { unit: u, target: u, skillType: '投掷' });
+    { type: 'status', value: -5, duration: 1, target: 'target' },
+    { unit: u, target: u, skillType: 'x' });
   assert.strictEqual(r.success, false);
-  assert.strictEqual(r.reason, 'missing_stat_type');
-  assert.strictEqual(u.statusEffects.length, 0);
+  assert.strictEqual(r.reason, 'unknown_effect_type');
+  assert.strictEqual(u.statusEffects.length, 0, '失败时不得写回状态');
 });
 
 test('T-14：async handler 已全部改同步，无单位时 grant_extra_turn 显式失败', () => {

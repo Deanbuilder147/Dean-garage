@@ -552,6 +552,26 @@ function getConfigTagBridge() {
   return _configTagBridge;
 }
 
+// ★ T-41（2026-12-01）：引擎接线契约清单 —— 编辑器挂点徽章唯一真相源
+//   与 services/combat-service/test/effect-wiring.test.cjs 共用同一 cjs 模块，
+//   锚点 / Handler / 相位均从战斗核心源码自动提取，杜绝「引擎已改、编辑器未改」漂移。
+let _engineContract: any = null;
+function getEngineContract() {
+  if (_engineContract) return _engineContract;
+  _engineContract = nodeRequire('../../services/combat-service/src/services/combatCore/engineContract.cjs');
+  return _engineContract;
+}
+
+// GET /contract — 全量只读、无认证（与 /config 一致），供编辑器驱动五级挂点徽章
+router.get('/contract', (_req, res) => {
+  try {
+    res.json({ success: true, contract: getEngineContract().buildContract() });
+  } catch (e) {
+    logger.warn({ msg: '[Glossary] 引擎契约清单生成失败', err: e });
+    res.status(500).json({ success: false, error: String((e as any)?.message || e) });
+  }
+});
+
 // ★ S1：生成符合强契约的六段式草稿骨架（POST /hub-config 使用）
 // 默认注入引擎 _getUniversalFields 所需的全部字段，保证新建草稿即可被靶场引擎空安全解析。
 const HUB_DRAFT_BASE_RANGE: Record<string, number> = { melee: 1, ranged: 3, auto: 0, support: 3, special: 1 };

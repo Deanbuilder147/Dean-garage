@@ -116,6 +116,22 @@ class DamagePipe {
         const _mobilityBuff = (attacker.statusEffects && Array.isArray(attacker.statusEffects))
             ? BuffManager.getMatchingStatus(attacker, trigCtx, 'mobility') : [];
         const mobilityBuffVal = _mobilityBuff.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        // ★ 2026-12-01 契约收口：补齐三个状态锚点的消费端。
+        //   这些锚点由词条 roll.segments[].effects 的 applies_on 声明，此前只在配置里出现、公式从未读取，
+        //   导致「状态挂上了但伤害不变」的隐性断链。现在按生效方向明确消费：
+        //     damage_dealt → 攻方输出侧增伤（攻击力侧）
+        //     damage_taken → 守方受伤侧易伤（最终伤害侧，不被防御减免吃掉）
+        //     mobility（守方）→ 参与机动差的有效机动计算
+        //   合法锚点清单由测试探针从本文件的 getMatchingStatus 调用反向提取，勿手工维护副本。
+        const _attackerDamageDealt = (attacker.statusEffects && Array.isArray(attacker.statusEffects))
+            ? BuffManager.getMatchingStatus(attacker, trigCtx, 'damage_dealt') : [];
+        const _defenderDamageTaken = (defender.statusEffects && Array.isArray(defender.statusEffects))
+            ? BuffManager.getMatchingStatus(defender, trigCtx, 'damage_taken') : [];
+        const _defenderMobility = (defender.statusEffects && Array.isArray(defender.statusEffects))
+            ? BuffManager.getMatchingStatus(defender, trigCtx, 'mobility') : [];
+        const damageDealtBonus = _attackerDamageDealt.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const damageTakenBonus = _defenderDamageTaken.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const defenderMobilityMod = _defenderMobility.reduce((s, b) => s + (Number(b.value) || 0), 0);
 
         // ---- 阶段 1: 基础攻击力（近战=格斗 / 远程=射击） ----
         // ★ 阶段二 C：baseDamage 覆盖入口。当调用方显式传入 config.baseDamage（如 Segment 模型
@@ -141,10 +157,12 @@ class DamagePipe {
             : (defender.mobility || 0);
         // 狙击技能：目标机动值 -2（Excel: 舍弃移动，机动值差计算中目标机动值-2）
         const sniperReduction = config.sniper_mobility_reduction || 0;
-        const effectiveDefMobility = Math.max(0, defMobility - sniperReduction - blockadeMob);
-        // 机动值差额 = 攻方有效机动 - 守方有效机动；上限封顶 +5，下限不设限制（允许负数无限放大）
+        // ★ 2026-12-01：守方 mobility 状态（如投掷「目标下回移动值-5」）计入有效机动。
+        const effectiveDefMobility = Math.max(0, defMobility + defenderMobilityMod - sniperReduction - blockadeMob);
+        // 机动值差额 = 攻方有效机动 - 守方有效机动；上限封顶 +5，下限不设限制（允许负数无限放大）。
         const mobilityDiff = Math.min(5, attMobility - effectiveDefMobility);
         result.stages.mobility_diff = mobilityDiff;
+        if (defenderMobilityMod) result.stages.defender_mobility_mod = defenderMobilityMod;
         if (sniperReduction > 0) {
             result.stages.sniper_mobility_reduction = sniperReduction;
         }
@@ -196,11 +214,15 @@ class DamagePipe {
           : defense.total;
         if (pierceRatio > 0) result.stages.armor_pierce = { ratio: pierceRatio, reduced_from: defense.total, reduced_to: Math.round(defenseAfterPierce) };
 
-        let finalDamage = Math.max(0, attackAfterExtras - defenseAfterPierce)
+        // ★ 2026-12-01：输出侧增伤并入攻击力侧；受伤侧易伤并入最终伤害侧（语义上「下次收到的伤害+N」）。
+        result.stages.damage_dealt_bonus = damageDealtBonus;
+        result.stages.damage_taken_bonus = damageTakenBonus;
+        let finalDamage = Math.max(0, attackAfterExtras + damageDealtBonus - defenseAfterPierce)
             + heightBonus.bonus
             + weaponPenalty
             - armorReduction
-            + manualRollResult.bonus;
+            + manualRollResult.bonus
+            + damageTakenBonus;
         finalDamage = Math.max(GUARANTEED_DAMAGE, finalDamage);
 
         // 应用地形伤害类型修正
@@ -229,6 +251,10 @@ class DamagePipe {
             ..._attackerStatus.map(b => b.id),
             ..._attackerDebuff.map(b => b.id),
             ..._defenderStatus.map(b => b.id),
+            ..._mobilityBuff.map(b => b.id),
+            ..._attackerDamageDealt.map(b => b.id),
+            ..._defenderDamageTaken.map(b => b.id),
+            ..._defenderMobility.map(b => b.id),
         ];
 
         return result;

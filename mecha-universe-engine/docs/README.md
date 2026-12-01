@@ -22,6 +22,13 @@
 - 配套测试基建：`services/combat-service/test/glossary-snapshot.cjs` 与 `test/__snapshots__/glossary-snapshot.baseline.json`（T-07，43 条 × 9 字段）
 - 改词条 / 改结算后执行 `node services/combat-service/test/glossary-snapshot.cjs --check` 做回归对账；阶段二 CI 门禁还应同时跑 `--verify-sensitivity`（登记 T-12）。
 
+### 防复发接线网（2026-12-01 收口）
+- `services/combat-service/src/services/combatCore/engineContract.cjs` — **引擎接线契约唯一真相源**：消费端锚点从 `damagePipe / skillExecutor / buffManager` 源码反向提取（不手写清单），处理器读 `effectExecutor.handlers`，相位读 `phaseRegistry.KNOWN_PHASES`，占位树按 `configTagBridge.isPlaceholderTree` 同口径枚举。探针、后端接口、编辑器徽章三方共用，杜绝「引擎已改、编辑器未改」的漂移。
+- `services/combat-service/test/effect-wiring.test.cjs` — **全词条接线探针**：路由 / 锚点 / 执行 / 战报 / 结构五层断言 + 9 项反恒真自证，14 项全通过；已并入根 `npm run test:glossary` 一键回归。
+- `GET /api/combat-glossary/contract` — 只读下发契约清单；`GlossaryForgeTableView.vue` 的挂点徽章改为契约驱动，移除「骰分支内状态必然断链」的硬编码误报，新增「占位草稿」分级。页面头部显示契约指纹与锚点 / 处理器 / 相位数量。
+- 口径要点：六段式 `tree` 的 `WHEN / IF / ROLL` 段是**声明性原子**（时机 / 条件 / 骰子），引擎明确不做副作用；只有 `DO / AFTER / COST` 段才经 `atomRegistry` 翻译后进入 `executeSync`；迁移占位树由装载桥整棵跳过。探针按此分为「执行链效果」与「结构声明原子」两条真相，避免把声明原子误判为无处理器的断链。
+- T-07 基线已按本轮修复重建：投掷的状态写回与战报去模板化使 `st` / `msg` 字段从 `[]` /「增伤+0」变为真实锚点与语义话术，属预期变更，`43 条 × 9 字段` 对账通过。
+
 ### 已归档（点击查阅历史口径，不作为当前结论）
 - `docs/_archive-2611/` — 2026-09 及更早的项目内报告（C-待核对-T5、phase-tree 六段式合并方案、skill-hierarchy、前后端连接核查、思想纪要、机甲战棋数据交换遗漏审计、游戏功能需求纪要、结算管线对齐表、语义原子核查、项目地址清单 等 11 份）
 

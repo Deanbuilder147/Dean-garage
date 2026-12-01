@@ -48,6 +48,8 @@ class EffectExecutor {
 
       // 属性修改
       modify_stat: this.handleModifyStat.bind(this),
+      // ★ 2026-12-01：状态实例通道（带 applies_on 的状态效果专用，消费端在 damagePipe）
+      apply_status: this.handleApplyStatus.bind(this),
 
       // 特殊
       custom: this.handleCustomEffect.bind(this),
@@ -205,10 +207,19 @@ class EffectExecutor {
   _resolveHandlerType(type, params) {
     let handlerType = type;
     let p = params;
-    if (type === 'status') {
-      // 7 条存量 status 均带 target_stat/value/duration，modify_stat 原生认这些字段
-      // 注：apply_buff 为空壳，故所有 status 重定向到真实有副作用的 modify_stat
-      handlerType = 'modify_stat';
+    if (type === 'status' || type === 'apply_status') {
+      // ★ 2026-12-01 契约收口：状态效果按「显式声明」分流，不再按字段猜。
+      //   带 applies_on → 走状态实例通道（buildStatusInstance / addStatus），
+      //     由 damagePipe 的 getMatchingStatus 消费；这是投掷、专注射击等骰分支词条的通路。
+      //   带 target_stat / stat_type → 保持 modify_stat 存量路径（14 处旧格式）。
+      //   两者皆无 → 落到无 Handler 的显式失败，绝不静默改道。
+      if (params.applies_on) {
+        handlerType = 'apply_status';
+      } else if (params.target_stat || params.stat_type || params.stat) {
+        handlerType = 'modify_stat';
+      } else {
+        handlerType = 'status_unresolved';
+      }
     } else if (type === 'damage') {
       // 2 条存量 damage 带 flat_value（负=造成伤害，正=加成），直接对 target 真实结算
       handlerType = 'direct_damage';
@@ -305,7 +316,13 @@ class EffectExecutor {
           applied.push({ type, success: false, reason: _reason, detail: result });
           continue;
         }
-        applied.push({ type, success: true });
+        // ★ 2026-12-01：成功时也保留 handler 的语义消息与生效数量，供上层战报呈现，
+        //   避免「只记 type:ok」把「易伤+5 挂到几个目标」这类信息压没。
+        applied.push({
+          type, success: true,
+          message: result && result.message,
+          applied_count: result && result.applied_count,
+        });
       } catch (error) {
         console.error(`[EffectExecutor] 同步执行效果失败: ${type}`, error);
         applied.push({ type, success: false, reason: 'execution_error', error: error.message });
@@ -735,6 +752,80 @@ class EffectExecutor {
     target._meta.stat_modifiers[statType] = (target._meta.stat_modifiers[statType] || 0) + value;
 
     return { type: 'modify_stat', success: true, modified_stat: statType, value };
+  }
+
+  /**
+   * ★ 2026-12-01 契约收口：状态实例通道 handler。
+   *
+   * 处理带 applies_on 的状态效果（投掷的易伤/机动减益、专注射击的伤害增伤）。
+   * 与 modify_stat 的区别：本通道产出的实例带 applies_on / action_type / consumption，
+   * 由 damagePipe 的 getMatchingStatus 按生效方向读取；modify_stat 产出的 stat_modifier
+   * 仅由 calculateEffectiveStat 读取（实战链路无生产调用），两者不可混用。
+   *
+   * 目标解析支持：
+   *   target='self'            → 施法者
+   *   target='target'（默认）  → 主目标
+   *   target='area_N'          → 以主目标为中心、六角距离 N 内的所有单位（含主目标与友军）
+   *   其余值                   → 交给 _resolveEffectTargets 的 target_scope 语义
+   */
+  handleApplyStatus(params, context) {
+    const appliesOn = params.applies_on;
+    if (!appliesOn) return { type: 'apply_status', success: false, reason: 'missing_applies_on' };
+
+    const source = context.unit || context.source || context.attacker;
+    const primary = context.targetUnit || context.target || context.defender;
+    const allUnits = context.allUnits || [];
+    const t = String(params.target || params.target_scope || '');
+    const areaMatch = /^area_(\d+)$/.exec(t);
+
+    let targets;
+    if (t === 'self') {
+      targets = [source];
+    } else if (areaMatch) {
+      const radius = Number(areaMatch[1]);
+      const center = (primary && primary.q != null) ? primary : source;
+      targets = (center && center.q != null)
+        ? allUnits.filter((u) => u && u.q != null && this._hexDistance(center, u) <= radius)
+        : [primary];
+      if (!targets.includes(center) && center && center.q != null) targets.unshift(center);
+    } else if (!t || t === 'target' || t === 'primary') {
+      targets = [primary];
+    } else {
+      targets = this._resolveEffectTargets({ ...params, target_scope: t }, context);
+    }
+    targets = (targets || []).filter(Boolean);
+    if (!targets.length) return { type: 'apply_status', success: false, reason: 'no_target' };
+
+    const skillType = context.skillType || params.source || 'apply_status';
+    const ANCHOR_CN = {
+      damage_taken: '受伤侧易伤', damage_dealt: '输出侧增伤',
+      mobility: '机动', attack: '攻击', defense: '防御',
+    };
+    const labelCN = params.label || ANCHOR_CN[appliesOn] || appliesOn;
+    const uf = { ...params, label: labelCN };
+    const dur = Number(params.duration);
+    if (Number.isFinite(dur) && dur > 0) uf.consumption = { mode: 'duration', duration: dur };
+
+    const added = [];
+    for (const u of targets) {
+      const inst = buffManager.buildStatusInstance(skillType, uf);
+      buffManager.addStatus(u, inst);
+      added.push({
+        unitId: u && u.id,
+        id: inst.id,
+        applies_on: inst.applies_on,
+        action_type: inst.action_type,
+        value: inst.value,
+      });
+    }
+    const val = Number(params.value) || 0;
+    return {
+      type: 'apply_status',
+      success: true,
+      applied_count: added.length,
+      status_effects_added: added,
+      message: `${labelCN}：${added.length} 个目标获得状态（${val > 0 ? '+' : ''}${val}${dur > 0 ? '，持续 ' + dur + ' 回合' : ''}）`,
+    };
   }
 
   handleCustomEffect(params, context) {

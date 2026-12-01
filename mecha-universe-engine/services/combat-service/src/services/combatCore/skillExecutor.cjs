@@ -727,6 +727,21 @@ class SkillExecutor {
         if (segResult && segResult.log && segResult.log.length) {
             result.log = (result.log || []).concat(segResult.log);
         }
+        // ★ 2026-12-01：战报消息去模板化 —— 骰分支实际生效的语义优先于谓语硬编码模板。
+        //   此前投掷的战报恒为「增伤+0」，与「易伤+5 / 机动-5」的真实效果完全脱节。
+        if (segResult && segResult.messages && segResult.messages.length) {
+            result.message = segResult.messages.join('；');
+        }
+        if (segResult && segResult.failures && segResult.failures.length) {
+            result.diagnostics = (result.diagnostics || []).concat(
+                segResult.failures.map(f => ({
+                    level: 'error',
+                    code: 'SEGMENT_EFFECT_FAILED',
+                    message: `骰分支「${f.segment}」效果 ${f.type} 失败：${f.reason}`,
+                    entity: skillType,
+                })),
+            );
+        }
 
         // ★ 2026-09-23：把「调度出去的子技能」的多目标明细合并进 result.targets。
         //   AOE 子技能（如扫射 4-6 范围分支）逐目标伤害只有经 targets[] 才能被网关
@@ -1288,9 +1303,13 @@ class SkillExecutor {
             aoe_radius: uf.aoe_radius || uf.aoe_range || 0,
             status_effects: statusEffects,
             dice,
-            message: dice.roll > 0
-                ? `${uf.label}: 增伤+${finalValue} [掷${dice.diceType}=${dice.roll}]`
-                : `${uf.label}: 目标周围 ${uf.aoe_range || uf.aoe_radius} 格内所有目标下次伤害 +${finalValue}`
+            // ★ 2026-12-01：无基础值、无范围半径的纯骰分支词条（如投掷）不得套用「增伤+0」模板，
+            //   改由中性描述兜底；实际语义由上层合并骰分支消息覆盖。
+            message: (finalValue !== 0 || Number(uf.aoe_range || uf.aoe_radius || 0) > 0)
+                ? (dice.roll > 0
+                    ? `${uf.label}: 增伤+${finalValue} [掷${dice.diceType}=${dice.roll}]`
+                    : `${uf.label}: 目标周围 ${uf.aoe_range || uf.aoe_radius} 格内所有目标下次伤害 +${finalValue}`)
+                : `${uf.label}: 掷骰 ${dice.roll}，效果由骰分支结算`
         };
 
         // 仅当词条显式声明 applies_on（结构化自动化技能：blockade）时生成并写回 statusEffects 实例。
@@ -1755,7 +1774,7 @@ class SkillExecutor {
         const o = opts || {};
         // ★ 2026-09-23：targets 承载「调度出去的子技能」的多目标明细（AOE 逐目标伤害），
         //   供上层合并进 result.targets，是 AOE 分支伤害落地的唯一通道。
-        const out = { applied: 0, log: [], disabled: [], triggered: true, allOrNothingFailed: false, segmentDamage: 0, targets: [] };
+        const out = { applied: 0, log: [], messages: [], failures: [], disabled: [], triggered: true, allOrNothingFailed: false, segmentDamage: 0, targets: [] };
         if (!uf.roll || !Array.isArray(uf.roll.segments) || !uf.roll.segments.length) return out;
         const dualSlot = !!(uf.meta_ops && uf.meta_ops.dual_slot) || (uf.cost && uf.cost.slots === 2);
         // ★ 阶段一 A/B：Segment 匹配支持两种描述
@@ -1802,9 +1821,28 @@ class SkillExecutor {
         for (const seg of matched) {
             if (!seg.effects || !seg.effects.length) continue;
             const routes = dualSlot ? 2 : 1;
+            const segTag = `[段 ${seg.lower != null ? seg.lower + '-' + seg.upper : 'pts:' + JSON.stringify(seg.points || [])} ${seg.label || ''}]`;
+            let okCount = 0, failCount = 0;
             for (let r = 0; r < routes; r++) {
                 const res = effectExecutor.executeSync(seg.effects, fxCtx);
-                out.applied += (res && res.applied ? res.applied.length : 0);
+                const items = (res && res.applied) || [];
+                out.applied += items.length;
+                // ★ 2026-12-01 零静默贯通：每个效果的成败与语义逐条进入战报日志，
+                //   不再把 applied 压成「结算 N 个效果」的一句数量话术。
+                items.forEach((it) => {
+                    if (it.success === false) {
+                        failCount++;
+                        const reason = it.reason || 'unknown';
+                        out.failures.push({ segment: seg.label || '', type: it.type, reason });
+                        out.log.push(`${segTag} 效果 ${it.type} 失败：${reason}`);
+                    } else {
+                        okCount++;
+                        if (it.message) {
+                            out.messages.push(it.message);
+                            out.log.push(`${segTag} ${it.message}`);
+                        }
+                    }
+                });
             }
             for (const ef of seg.effects) {
                 if (ef && ef.permanent_disable_target && target) {
@@ -1816,7 +1854,7 @@ class SkillExecutor {
                     out.disabled.push(ef.permanent_disable_target);
                 }
             }
-            out.log.push(`[段 ${matched.indexOf(seg) >= 0 ? (seg.lower != null ? seg.lower + '-' + seg.upper : 'pts:' + JSON.stringify(seg.points)) : ''} ${seg.label || ''}] 结算 ${seg.effects.length} 个效果${dualSlot ? ' ×2(双槽)' : ''}`);
+            out.log.push(`${segTag} 结算 ${seg.effects.length} 个效果（成功 ${okCount} / 失败 ${failCount}）${dualSlot ? ' ×2(双槽)' : ''}`);
         }
         // ★ 阶段二 C：汇流所需——Segment 内 damage 效果的真实管线伤害累计值。
         out.segmentDamage = fxCtx.segDamageAccum || 0;
@@ -1845,7 +1883,16 @@ class SkillExecutor {
                 const routes = dualSlot ? 2 : 1; // [项5] 双槽：效果路由执行两遍
                 for (let r = 0; r < routes; r++) {
                     const res = effectExecutor.executeSync(seg.effects, fxCtx);
-                    segApplied += (res && res.applied ? res.applied.length : 0);
+                    const items = (res && res.applied) || [];
+                    segApplied += items.length;
+                    // ★ 2026-12-01 零静默贯通：分支路径同样逐条透出成败与语义
+                    items.forEach((it) => {
+                        if (it.success === false) {
+                            segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] 效果 ${it.type} 失败：${it.reason || 'unknown'}`);
+                        } else if (it.message) {
+                            segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] ${it.message}`);
+                        }
+                    });
                     // [项6] 扫描 permanent_disable_target：写入目标永久失效列表
                     for (const ef of seg.effects) {
                         if (ef && ef.permanent_disable_target) {

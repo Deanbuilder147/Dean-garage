@@ -12,7 +12,7 @@
     "build:all": "npm run build --workspaces --if-present",
     "dev:gateway": "npm run dev --workspace=backend-gateway",
     "lint": "tsc --noEmit --project tsconfig.base.json",
-    "test:glossary": "node services/combat-service/test/glossary-snapshot.cjs --check && node services/combat-service/test/glossary-snapshot.cjs --verify-sensitivity"
+    "test:glossary": "node services/combat-service/test/glossary-snapshot.cjs --check && node services/combat-service/test/glossary-snapshot.cjs --verify-sensitivity && node services/combat-service/test/effect-wiring.test.cjs"
   },
   "engines": {
     "node": ">=18.0.0"

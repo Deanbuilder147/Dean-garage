@@ -220,6 +220,8 @@ export const glossaryAPI = {
   saveConfig: (data) => apiClient.post('/combat-glossary/config', data),
   // 方案 A：原子元数据清单（atomRegistry.listMeta 后端真相源），前端编辑器据此派生语义原子下拉
   getAtomMeta: () => apiClient.get('/combat-glossary/atom-meta'),
+  // T-41：引擎接线契约清单（engineContract.cjs 真相源），驱动挂点徽章，杜绝前后端口径漂移
+  getContract: () => apiClient.get('/combat-glossary/contract'),
   // Excel 导入（两步法）：步骤一预览 / 步骤二落盘
   importExcel: (formData) =>
     apiClient.post('/combat-glossary/import-excel', formData, {
