@@ -87,8 +87,65 @@ function consumedAnchors() {
   return new Set(set);
 }
 
+/* ── T-44：被引擎硬编码消费的词条键（同名双表示判定依据） ─────────── */
+// 与 consumedAnchors 同一原则：从源码反向提取，绝不手写 9 键白名单。
+// 这些函数都以固定字符串取词条配置，是「运行时权威键」的可验证证据。
+const RUNTIME_KEY_SOURCE_FILES = Object.freeze([
+  'skillExecutor.cjs', 'reactionHooks.cjs', 'pendingResolvers.cjs',
+  'damageModifiers.cjs', 'skillRegistry.cjs',
+]);
+const RUNTIME_KEY_RE = /(?:getSkillConfig|_getUniversalFields|registerSkill|unitHasSkill)\s*\(\s*(?:[^'")]+,\s*)?['"]([a-z][a-z0-9_]*)['"]/g;
+let _skillKeyCache = null;
+
+function consumedSkillKeys() {
+  if (_skillKeyCache) return new Set(_skillKeyCache);
+  const set = new Set();
+  for (const f of RUNTIME_KEY_SOURCE_FILES) {
+    let src;
+    try { src = fs.readFileSync(path.join(CORE, f), 'utf8'); } catch (_) { continue; }
+    for (const m of src.matchAll(RUNTIME_KEY_RE)) set.add(m[1]);
+  }
+  _skillKeyCache = set;
+  return new Set(set);
+}
+
+/**
+ * 从配置按显示名分组推导「同名双表示」清单。
+ * 纯只读推导、纯增量：不写配置、不参与 collectAtoms / validateSkillEffects 口径。
+ * authoritativeKey 优先取有源码硬编码消费证据的键，保证结论可复核而非拍脑袋。
+ */
+function collectDuplicatePairs(skills, runtimeKeys = consumedSkillKeys()) {
+  const groups = new Map();
+  for (const [key, sk] of Object.entries(skills || {})) {
+    const name = (sk && typeof sk.name === 'string' && sk.name.trim()) ? sk.name.trim() : key;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(key);
+  }
+  const pairs = [];
+  for (const [name, keys] of groups) {
+    if (keys.length < 2) continue;
+    const sorted = keys.slice().sort();
+    const evidenced = sorted.filter((k) => runtimeKeys.has(k));
+    const authoritativeKey = evidenced[0]
+      || sorted.find((k) => !/[\u4e00-\u9fa5]/.test(k))
+      || sorted[0];
+    pairs.push({
+      name,
+      keys: sorted,
+      authoritativeKey,
+      specKeys: sorted.filter((k) => k !== authoritativeKey),
+      runtimeEvidence: evidenced,
+      evidence: evidenced.length
+        ? `引擎源码硬编码消费：${evidenced.join('、')}`
+        : '未在引擎源码检出硬编码消费，按非中文键推定（需人工复核）',
+      inferred: evidenced.length === 0,
+    });
+  }
+  return pairs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+}
+
 /** 仅供测试/配置热更新后强制失效，生产路径不调用 */
-function clearContractCache() { _anchorCache = null; }
+function clearContractCache() { _anchorCache = null; _skillKeyCache = null; }
 
 /** 与 configTagBridge.isPlaceholderAtom 同构 */
 function isPlaceholderAtom(a) {
@@ -140,6 +197,10 @@ function buildContract() {
     .map(([key]) => key)
     .sort();
 
+  // ★ T-44：同名双表示清单。纯增量派生字段，不参与 fingerprint(5 项) 计算，
+  //   也不触碰 collectAtoms / validateSkillEffects，保证契约指纹与加载期拒绝清单零漂移。
+  const duplicatePairs = collectDuplicatePairs(skills, consumedSkillKeys());
+
   const contract = {
     source: 'services/combat-service/src/services/combatCore',
     anchorSourceFiles: [...ANCHOR_SOURCE_FILES],
@@ -157,6 +218,7 @@ function buildContract() {
     legacyStructKeys: [...LEGACY_STRUCT_KEYS],
     legacyNonStringType: LEGACY_NON_STRING_TYPE,
     skillCount: Object.keys(skills).length,
+    duplicatePairs,
     loadWarnings,
   };
   contract.fingerprint = fingerprint(contract);
@@ -290,6 +352,8 @@ module.exports = {
   clearContractCache,
   collectAtoms,
   validateSkillEffects,
+  consumedSkillKeys,
+  collectDuplicatePairs,
   isPlaceholderAtom,
   isPlaceholderTree,
   ANCHOR_SOURCE_FILES,

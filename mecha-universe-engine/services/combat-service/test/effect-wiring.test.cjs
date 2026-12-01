@@ -252,3 +252,42 @@ test('自证·探针与加载期校验器对同一坏效果同时报警', () => 
   assert.strictEqual(hasHandler(routeOf(badEffect)), false, '探针必须判定为无处理器');
   assert.ok(EC.validateSkillEffects(badSkill).violations.length > 0, '加载期校验器必须同时拒绝');
 });
+
+/* ── T-44：同名双表示清单（展示层去重的唯一依据） ────────────────── */
+test('契约清单·同名双表示 9 对且权威键有源码证据，探针仍按全库 43 条检查', () => {
+  const pairs = CONTRACT.duplicatePairs || [];
+  assert.strictEqual(pairs.length, 9, `同名双表示应为 9 对，实际 ${pairs.length}（清单若漂移，前端折叠会出错）`);
+  const runtimeKeys = EC.consumedSkillKeys();
+  assert.ok(runtimeKeys.size >= 9, '必须能从引擎源码反向提取到运行时键，否则权威键判定不可信');
+  for (const p of pairs) {
+    assert.strictEqual(p.keys.length, 2, `${p.name} 应为一对两键`);
+    assert.strictEqual(p.inferred, false, `${p.name} 的权威键必须有源码硬编码消费证据，不得靠推定`);
+    assert.ok(runtimeKeys.has(p.authoritativeKey), `${p.name} 权威键 ${p.authoritativeKey} 未在源码检出`);
+    assert.ok(p.keys.includes(p.authoritativeKey));
+    assert.strictEqual(p.specKeys.length, 1);
+  }
+  // 与配置实际按显示名分组逐字核对，禁止手写清单漂移
+  const groups = new Map();
+  for (const [k, v] of Object.entries(cfg.skills || {})) {
+    const n = (v && typeof v.name === 'string' && v.name.trim()) ? v.name.trim() : k;
+    if (!groups.has(n)) groups.set(n, []);
+    groups.get(n).push(k);
+  }
+  const actual = [...groups.entries()]
+    .filter(([, ks]) => ks.length > 1)
+    .map(([n, ks]) => n + ':' + ks.slice().sort().join(','))
+    .sort();
+  const fromContract = pairs.map(p => p.name + ':' + p.keys.join(',')).sort();
+  assert.deepStrictEqual(fromContract, actual, '契约清单的重复对必须与配置实际分组逐字一致');
+  // R1 红线：展示层去重不得改变探针口径，探针始终读全库 43 条
+  assert.strictEqual(Object.keys(cfg.skills || {}).length, 43,
+    '探针必须仍按全库 43 条检查，不因前端折叠设计稿副本而漏检');
+
+  // 反恒真自证：构造假同名对必须被识别；抹掉源码证据时必须显式标记 inferred，
+  // 不得静默把「推定」伪装成「已验证」。
+  const fake = EC.collectDuplicatePairs({
+    aa_fake: { name: '伪造同名' }, bb_fake: { name: '伪造同名' },
+  }, new Set());
+  assert.strictEqual(fake.length, 1, '构造的假同名对必须被识别，否则重复对探测恒真');
+  assert.strictEqual(fake[0].inferred, true, '无源码证据时必须显式标记 inferred，不得伪装成已验证');
+});

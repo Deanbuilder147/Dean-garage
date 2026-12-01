@@ -29,14 +29,19 @@
       </select>
       <span class="gt-sep"></span>
       <label class="gt-chk"><input type="checkbox" :checked="allSel" @change="toggleAll" /> 全选本页</label>
+      <label class="gt-chk" title="同名双表示：英文键为运行时权威定义，中文键为词条卡设计稿"><input type="checkbox" v-model="showSpecCopies" /> 显示设计稿副本（{{ dupPairs.length }} 对）</label>
       <span class="gt-batch">
         批量改AP
         <input class="gt-in gt-num" type="number" min="0" max="9" v-model.number="batchAp" />
         <button class="gt-btn" :disabled="!selKeys.length && !allSel" @click="applyBatch">应用（{{ selCount }} 条）</button>
       </span>
       <span class="gt-stats">
-        共 <b>{{ rows.length }}</b> 条 · 连通 <b class="ok">{{ statCount('linked') }}</b> · 断链 <b class="bad">{{ statCount('broken') }}</b> · 旧路径 <b class="warn">{{ statCount('legacy') }}</b> · 内置 <b class="dim">{{ statCount('builtin') }}</b> · 草稿 <b class="warn">{{ statCount('stub') }}</b> · 空 <b class="dim">{{ statCount('empty') }}</b>
+        共 <b>{{ baseRows.length }}</b> 条<span v-if="dupPairs.length && !showSpecCopies" class="dim">（折叠 {{ dupPairs.length }} 份设计稿）</span> · 连通 <b class="ok">{{ statCount('linked') }}</b> · 断链 <b class="bad">{{ statCount('broken') }}</b> · 旧路径 <b class="warn">{{ statCount('legacy') }}</b> · 内置 <b class="dim">{{ statCount('builtin') }}</b> · 草稿 <b class="warn">{{ statCount('stub') }}</b> · 空 <b class="dim">{{ statCount('empty') }}</b>
       </span>
+    </div>
+
+    <div v-if="dupPairs.length" class="gt-dup-tip">
+      同名双表示 <b>{{ dupPairs.length }}</b> 对：英文键为<b>运行时权威定义</b>，中文键为词条卡<b>设计稿</b>（含待接线清单）。默认已折叠设计稿副本，勾选「显示设计稿副本」可查看全量 {{ rows.length }} 条。运行时、验算与保存始终按原始键处理，不受折叠影响。
     </div>
 
     <div v-if="report && ((report.errors || report.failures || []).length || (report.notices || []).length || (report.effectContract && report.effectContract.violations || []).length || (report.effectContract && report.effectContract.unavailable))" class="gt-report">
@@ -75,6 +80,10 @@
               <td class="w-name">
                 <span class="gt-name" @mouseenter="hover = row.key" @mouseleave="hover = ''">{{ row.raw.name || row.key }}</span>
                 <span v-if="isCore(row.key)" class="gt-tag core">核心</span>
+                <span v-if="isSpecKey(row.key)" class="gt-tag spec" title="词条卡设计稿副本（含待接线清单），非运行时权威定义">设计稿</span>
+                <span v-else-if="!showSpecCopies && specOf[row.key]" class="gt-tag spec-link"
+                  :title="'另有设计稿副本 ' + specOf[row.key] + '，点击切到全量视图并展开其六段结构'"
+                  @click="openSpecCopy(specOf[row.key])">+设计稿</span>
                 <div v-if="hover === row.key" class="gt-card">
                   <div class="gt-card-hd">
                     <b>{{ row.raw.name || row.key }}</b>
@@ -219,7 +228,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { glossaryAPI } from '../api/client.js'
 
@@ -232,6 +241,7 @@ const reportOpen = ref(false)
 const q = ref('')
 const catF = ref('')
 const linkF = ref('')
+const showSpecCopies = ref(false) // T-44：默认折叠设计稿副本，只显示运行时权威定义
 const page = ref(1)
 const hover = ref('')
 const expandKey = ref('')
@@ -442,8 +452,40 @@ function linkOf(raw, key) {
   return { level: 'empty', label: '空效果', detail: '未声明任何效果，仅有描述文本' }
 }
 
+// ---- T-44 展示层去重 ----
+// R1 硬约束：rows.value 永远保持全量 49 条 {key, raw}，绝不裁剪/合并。
+// saveAll / simRow / hover / linkOf / applyBatch 一律按原始 row.key 取数，
+// 去重只作用于下面这个展示层 computed，因此保存与验算不受任何影响。
+const dupPairs = computed(() => (contract.value && contract.value.duplicatePairs) || [])
+const specKeySet = computed(() => new Set(dupPairs.value.flatMap(p => p.specKeys || [])))
+const specOf = computed(() => {
+  const m = {}
+  dupPairs.value.forEach(p => (p.specKeys || []).forEach(k => { m[p.authoritativeKey] = k }))
+  return m
+})
+function isSpecKey(k) { return specKeySet.value.has(k) }
+const baseRows = computed(() => {
+  // 契约离线兜底（contract=null）时不做任何折叠，安全降级为全量 49 条
+  if (showSpecCopies.value || !dupPairs.value.length) return rows.value
+  const s = q.value.trim().toLowerCase()
+  return rows.value.filter(r => {
+    if (!specKeySet.value.has(r.key)) return true
+    // 设计稿副本默认折叠；主动搜索到其键名/名称时临时露出，保证两套定义都可被搜到
+    return !!s && (r.key.toLowerCase().includes(s) || (r.raw.name || '').toLowerCase().includes(s))
+  })
+})
+// 折叠视图下点「+设计稿」：切到全量视图、清筛选、定位到该行所在页并展开六段。
+// 直接 toggleExpand(specKey) 无效——该行不在折叠后的 paged 里，六段行不会渲染。
+function openSpecCopy(specKey) {
+  showSpecCopies.value = true
+  q.value = ''; catF.value = ''; linkF.value = ''
+  expandKey.value = specKey
+  const idx = rows.value.findIndex(r => r.key === specKey)
+  page.value = Math.max(1, Math.floor(idx / PAGE) + 1)
+}
+
 // ---- 过滤 / 分页 / 勾选 ----
-const filtered = computed(() => rows.value.filter(r => {
+const filtered = computed(() => baseRows.value.filter(r => {
   if (catF.value && rowCat(r) !== catF.value) return false
   if (linkF.value && linkOf(r.raw, r.key).level !== linkF.value) return false
   const s = q.value.trim()
@@ -454,13 +496,15 @@ const filtered = computed(() => rows.value.filter(r => {
   return true
 }))
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)))
+// 折叠/展开设计稿、搜索或筛选后把越界页码收敛到有效范围，避免 paged 为空表
+watch(pages, (n) => { if (page.value > n) page.value = n })
 const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE))
 const allSel = computed(() => paged.value.length > 0 && paged.value.every(r => selKeys.value.includes(r.key)))
 const selCount = computed(() => selKeys.value.length || (allSel.value ? paged.value.length : 0))
 const dirtyCount = computed(() => Object.values(edits).filter(e => e.dirty).length)
 function toggleSel(k) { const i = selKeys.value.indexOf(k); i >= 0 ? selKeys.value.splice(i, 1) : selKeys.value.push(k) }
 function toggleAll() { allSel.value ? paged.value.forEach(r => { const i = selKeys.value.indexOf(r.key); if (i >= 0) selKeys.value.splice(i, 1) }) : paged.value.forEach(r => { if (!selKeys.value.includes(r.key)) selKeys.value.push(r.key) }) }
-function statCount(level) { return rows.value.filter(r => linkOf(r.raw, r.key).level === level).length }
+function statCount(level) { return baseRows.value.filter(r => linkOf(r.raw, r.key).level === level).length }
 function toggleExpand(k) { expandKey.value = expandKey.value === k ? '' : k }
 
 // ---- 编辑（轻量面：描述/AP/射程/分支数值；结构性编辑走晶体编辑器） ----
@@ -648,6 +692,11 @@ function goCrystal() { router.push('/glossary-forge-crystal') }
 .w-ck { width: 30px; } .w-name { width: 120px; } .w-cat { width: 58px; } .w-trg { width: 74px; } .w-ap { width: 58px; } .w-rng { width: 76px; } .w-dice { width: 46px; } .w-badge { width: 96px; } .w-ops { width: 108px; }
 .gt-name { cursor: default; position: relative; font-weight: 500; color: #fff; }
 .gt-tag.core { margin-left: 5px; font-size: 10px; color: #0a1628; background: var(--gold); border-radius: 6px; padding: 1px 5px; vertical-align: 1px; }
+.gt-tag.spec { margin-left: 5px; font-size: 10px; color: #0a1628; background: #7fa8c8; border-radius: 6px; padding: 1px 5px; vertical-align: 1px; }
+.gt-tag.spec-link { margin-left: 5px; font-size: 10px; color: var(--warn); border: 1px solid var(--warn); border-radius: 6px; padding: 0 5px; vertical-align: 1px; cursor: pointer; }
+.gt-tag.spec-link:hover { background: rgba(255, 190, 90, .14); }
+.gt-dup-tip { margin: 0 0 10px 172px; padding: 8px 12px; font-size: 12px; line-height: 1.7; color: #b9cde0; background: rgba(127, 168, 200, .08); border-left: 3px solid #7fa8c8; border-radius: 4px; }
+.gt-dup-tip b { color: #fff; }
 .gt-card { position: absolute; left: 100%; top: -8px; z-index: 40; width: 260px; background: #10203a; border: 1px solid rgba(255, 176, 0, .4); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
 .gt-card-hd { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }
 .gt-card-hd b { color: var(--gold); font-size: 14px; }

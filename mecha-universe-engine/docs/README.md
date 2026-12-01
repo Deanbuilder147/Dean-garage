@@ -18,6 +18,8 @@
 - `docs/契约篇阶段一-迁出清单-2026-11-30.md` — 阶段二迁出台账 T-01~T-12
 - `docs/契约篇阶段一-S5回归验收包-2026-11-30.md` — 阶段一总回归证明与收口
 - `docs/契约篇阶段二-T07快照测试网交付说明-2026-12-01.md` — **阶段二第一前置项 T-07 交付物**（词条快照 + 同种子回放对账：三模式命令 / 反恒真自证 / T-11 新发现 / 独立验收结论 / 亲手验收 5 步）
+- `docs/契约篇阶段二-T04迁移前勘查与方案-2026-12-01.md` — T-04 迁移前只读勘查与字段级根因修复方案
+- `docs/契约篇阶段二-T44重复副本收口-迁移前勘查与方案-2026-12-01.md` — **T-44 重复副本收口**（9 对同名双表示勘查 / 四个迁移陷阱 / 阶段一零破坏收口 / 阶段二前置条件 / 独立验收意见与修订记录；动数据前必读）
 - `docs/名实对齐映射表-2026-11-30.md` — S1 产出：73 语义名 ↔ 64 handler ↔ 119 原子
 - 配套测试基建：`services/combat-service/test/glossary-snapshot.cjs` 与 `test/__snapshots__/glossary-snapshot.baseline.json`（T-07，43 条 × 9 字段）
 - 改词条 / 改结算后执行 `node services/combat-service/test/glossary-snapshot.cjs --check` 做回归对账；阶段二 CI 门禁还应同时跑 `--verify-sensitivity`（登记 T-12）。
