@@ -249,17 +249,22 @@ function editOf(k) { return edits[k] || (edits[k] = { dirty: false }) }
 function textOf(x) { return typeof x === 'string' ? x : (x?.message || x?.key || JSON.stringify(x)) }
 
 const contract = ref(null)
+const contractDegraded = ref(false)
 const contractTip = computed(() => contract.value
   ? '来源：' + contract.value.source + '；锚点从 damagePipe / skillExecutor / buffManager 源码反向提取，与接线探针同源'
+    + (contractDegraded.value ? '；当前读盘异常，正在使用上次成功的缓存契约（清单仍与引擎一致）' : '')
   : '未能连接引擎契约接口，当前使用离线兜底清单，徽章仅供参考')
 const contractBadge = computed(() => contract.value
-  ? '契约 ' + contract.value.fingerprint + ' · ' + contract.value.anchors.length + ' 锚点 / ' + contract.value.handlers.length + ' 处理器 / ' + contract.value.knownPhases.length + ' 相位'
+  ? '契约 ' + contract.value.fingerprint + ' · ' + contract.value.anchors.length + ' 锚点 / ' + contract.value.handlers.length + ' 处理器 / ' + contract.value.knownPhases.length + ' 相位' + (contractDegraded.value ? ' · 缓存' : '')
   : '契约离线兜底')
 
 onMounted(async () => {
   // 契约与配置并行加载；契约失败不阻断词条展示，降级为离线兜底并显式标注
   glossaryAPI.getContract().then(({ data }) => {
-    if (data?.success && data?.contract) contract.value = data.contract
+    if (data?.success && data?.contract) {
+      contract.value = data.contract
+      contractDegraded.value = !!data.degraded
+    }
   }).catch(() => {})
   try {
     const { data } = await glossaryAPI.getConfig()

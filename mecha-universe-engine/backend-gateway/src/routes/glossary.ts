@@ -562,12 +562,31 @@ function getEngineContract() {
   return _engineContract;
 }
 
-// GET /contract — 全量只读、无认证（与 /config 一致），供编辑器驱动五级挂点徽章
+// 契约清单是准静态信息（从源码/注册表提取），没必要每个请求都读盘。
+// 缓存 60 秒；若读盘瞬时失败（如容器只读抖动、运行时代理凭证过期），
+// 降级返回上次成功结果并显式标记 degraded，避免编辑器徽章整体退回离线兜底。
+let _contractCache: any = null;
+let _contractCacheAt = 0;
+const CONTRACT_TTL_MS = 60_000;
+
+// GET /contract — 全量只读、无认证（与 /config 一致），供编辑器驱动挂点徽章
 router.get('/contract', (_req, res) => {
+  const now = Date.now();
+  if (_contractCache && now - _contractCacheAt < CONTRACT_TTL_MS) {
+    res.json({ success: true, contract: _contractCache, cached: true });
+    return;
+  }
   try {
-    res.json({ success: true, contract: getEngineContract().buildContract() });
+    const contract = getEngineContract().buildContract();
+    _contractCache = contract;
+    _contractCacheAt = now;
+    res.json({ success: true, contract, cached: false });
   } catch (e) {
     logger.warn({ msg: '[Glossary] 引擎契约清单生成失败', err: e });
+    if (_contractCache) {
+      res.json({ success: true, contract: _contractCache, cached: true, degraded: true });
+      return;
+    }
     res.status(500).json({ success: false, error: String((e as any)?.message || e) });
   }
 });

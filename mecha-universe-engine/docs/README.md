@@ -25,7 +25,7 @@
 ### 防复发接线网（2026-12-01 收口）
 - `services/combat-service/src/services/combatCore/engineContract.cjs` — **引擎接线契约唯一真相源**：消费端锚点从 `damagePipe / skillExecutor / buffManager` 源码反向提取（不手写清单），处理器读 `effectExecutor.handlers`，相位读 `phaseRegistry.KNOWN_PHASES`，占位树按 `configTagBridge.isPlaceholderTree` 同口径枚举。探针、后端接口、编辑器徽章三方共用，杜绝「引擎已改、编辑器未改」的漂移。
 - `services/combat-service/test/effect-wiring.test.cjs` — **全词条接线探针**：路由 / 锚点 / 执行 / 战报 / 结构五层断言 + 9 项反恒真自证，14 项全通过；已并入根 `npm run test:glossary` 一键回归。
-- `GET /api/combat-glossary/contract` — 只读下发契约清单；`GlossaryForgeTableView.vue` 的挂点徽章改为契约驱动，移除「骰分支内状态必然断链」的硬编码误报，新增「占位草稿」分级。页面头部显示契约指纹与锚点 / 处理器 / 相位数量。
+- `GET /api/combat-glossary/contract` — 只读下发契约清单；`GlossaryForgeTableView.vue` 的挂点徽章改为契约驱动，移除「骰分支内状态必然断链」的硬编码误报，新增「占位草稿」分级。页面头部显示契约指纹与锚点 / 处理器 / 相位数量。接口带 60 秒缓存；读盘瞬时失败时降级返回上次成功清单并标记 `degraded`，页面提示「缓存」，避免徽章整体退回离线兜底。
 - 口径要点：六段式 `tree` 的 `WHEN / IF / ROLL` 段是**声明性原子**（时机 / 条件 / 骰子），引擎明确不做副作用；只有 `DO / AFTER / COST` 段才经 `atomRegistry` 翻译后进入 `executeSync`；迁移占位树由装载桥整棵跳过。探针按此分为「执行链效果」与「结构声明原子」两条真相，避免把声明原子误判为无处理器的断链。
 - T-07 基线已按本轮修复重建：投掷的状态写回与战报去模板化使 `st` / `msg` 字段从 `[]` /「增伤+0」变为真实锚点与语义话术，属预期变更，`43 条 × 9 字段` 对账通过。
 
