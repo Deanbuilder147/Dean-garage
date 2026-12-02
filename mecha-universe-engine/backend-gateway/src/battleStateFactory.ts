@@ -307,8 +307,14 @@ export function buildRoyroyState(parts: Record<string, any>): RoyroyState | unde
   }
   if (!part) return undefined;
 
-  const structure = part.结构 ?? part.structure ?? 5;
-  const hp = part.hp ?? structure;
+  // ★ 2026-12-03（D8）修正 Royroy HP 换算。
+  //   权威：战斗规则.xlsx→设定器 表1「Royroy：结构 ×3 = hp」。
+  //   缺陷：原写法 `part.hp ?? structure`——而 excel-schema-normalizer 对「跟随」部件
+  //   已写入 hp: 0（0 不是 null/undefined，空值兜底接不住），导致 Royroy 血量恒为 0。
+  //   现改为：有正数 hp 则尊重之；否则按结构 ×3 换算（结构缺省 5 → 15）。
+  const structure = Number(part.结构 ?? part.structure ?? 5) || 0;
+  const declaredHp = Number(part.hp);
+  const hp = Number.isFinite(declaredHp) && declaredHp > 0 ? declaredHp : structure * 3;
   const attack = part.格斗 ?? part.射击 ?? part.attack ?? 0;
   const skills = Array.isArray(part.skills)
     ? part.skills
