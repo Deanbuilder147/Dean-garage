@@ -85,8 +85,13 @@ function cellsEqual(a, b) {
 // ---------------------------------------------------------------
 // 形状规格：全部由「同一份词条配置」提取，另补少量合成边界形状
 // ---------------------------------------------------------------
-// 方向名 → 网关 aoe_dir 1–6（与 skillExecutor.cjs:178 DIR_MAP、
-// 前端 hexUtils.DIRECTIONS/DIRECTION_LABELS 同一顺时针口径）
+// 词条 map_cannon.directions 的方向名 → 1–6（与 skillExecutor.cjs:178 DIR_MAP、
+// 前端 hexUtils.DIRECTIONS/DIRECTION_LABELS 同一顺时针口径）。
+// ★ 口径分层（kernel-agent 2026-12-03 澄清）：B 主网的 dir 是「同时喂给预览侧
+//   与结算侧的同一个内核旋转步编号」，目的只是证明两条格集合构造路径逐格相等，
+//   不代表路由透传语义。/attack 与 /skill 路由透传必须保留 aoe_dir 1–6 原值；
+//   只有进内核旋转（computeHitCells / enumerateShapeCells 的 AoeShape.dir）才
+//   转为 dir-1，由下面 C2 段按生产口径复验，D 段真实链路载荷亦保持 1–6 原值。
 const DIR_MAP = { right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6 }
 const DIRS = [1, 2, 3, 4, 5, 6]
 const TARGETS = [{ q: 0, r: 0 }, { q: 5, r: 5 }, { q: -2, r: 7 }]
@@ -314,6 +319,7 @@ if (process.env.BATTLE_API_BASE) {
     const payload = {
       attackerId: 'parity-probe', targetId: 'parity-target',
       skillId: spec.source === 'glossary' ? spec.id.split(':')[1].split('.')[0] : 'sweep_area',
+      // 路由透传边界：aoe_dir 保留 1–6 原值（此处 dir=1），绝不做 dir-1 转换
       aoe_dir: dir, aoe_origin: 'target', targetPos: { q: target.q, r: target.r },
     }
     resp = await fetch(`${base}/attack`, {

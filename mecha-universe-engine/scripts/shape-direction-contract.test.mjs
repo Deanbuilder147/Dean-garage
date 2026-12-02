@@ -100,9 +100,18 @@ const SHAPES = [
   { id: 'mc.square5x5', kind: 'mapcannon', baseShadowEast: SQUARE_5X5 }, // 任务书 §二「火力覆盖 5×5」
 ]
 
-// 六个方向：取网关 /attack 的 aoe_dir 口径 1–6。
-// rotateShadowEast 以 ((dir%6)+6)%6 归一，1..6 恰好映射到 6 个互不相同的旋转步
-// （1,2,3,4,5,0），因此六个值即完整覆盖六个方向。
+// 主网六个方向：这里的 DIRS 是**喂给 computeAOECells / rotateShadowEast 的
+// 内核旋转步编号**，不是网关 aoe_dir 原值。rotateShadowEast 以 ((dir%6)+6)%6
+// 归一，1..6 恰好得到 6 个互不相同的旋转步（1,2,3,4,5,0），因此六个值即完整
+// 覆盖六个几何方向（三不变量只关心「六个旋转各对不对」，与编号语义无关）。
+//
+// ★ 方向口径分层（kernel-agent 2026-12-03 澄清，第二波接线务必遵守）：
+//   · /attack 与 /skill 路由透传边界：保留 aoe_dir 1–6 原值
+//     （gateway.normalizeAoeDir 按 1–6 校验、skillExecutor.explicitDir 按 [1,6]
+//       消费、mcShapes[fireDir] 以 1–6 为查表键；改成 0–5 会让 0 非法、1–5 错位）。
+//   · 进内核旋转那一处：AoeShape.dir / rotateShadowEast 要的是 0–5 步数，
+//     必须经 parseDirection(aoe_dir).steps 或 rotateShadowForDirection 转为 aoe_dir-1。
+//   本脚本下面 B2 段的 96 组「生产口径」正是对这一转换的三不变量复验。
 const DIRS = [1, 2, 3, 4, 5, 6]
 // 目标原点含负坐标 / 奇偶行，专门抓 offset↔axial 回转错位
 const TARGETS = [{ q: 0, r: 0 }, { q: 5, r: 5 }, { q: 3, r: 4 }, { q: -2, r: 7 }]
@@ -266,6 +275,8 @@ for (const shape of SHAPES.filter((s) => s.kind === 'mapcannon')) {
 //     → rotateShadowEast 步数 0–5，即 dir-1）。主网 1..6 已覆盖六个不同
 //     旋转步；此段按生产编号再跑一遍位置级三不变量，确保编号→步数的
 //     off-by-one 不引入误入 / 漏格。
+//     ★ 该转换**只**发生在「进内核旋转」这一处；/attack 与 /skill 的
+//       路由透传、以及引擎 mcShapes 查表，仍一律保留 aoe_dir 1–6 原值。
 // ---------------------------------------------------------------
 let prodGroups = 0
 for (const shape of SHAPES.filter((s) => s.kind === 'mapcannon')) {
