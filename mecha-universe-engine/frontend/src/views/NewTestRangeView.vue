@@ -252,6 +252,14 @@
         </div>
       </template>
 
+      <!-- 棋子图例：测试机 / 友军 / 敌军，与 Canvas 基底色环保持一致 -->
+      <div class="range-unit-legend">
+        <span class="unit-legend-title">棋子</span>
+        <span v-for="item in TEST_RANGE_UNIT_LEGEND" :key="item.key" class="legend-item">
+          <i class="unit-legend-swatch" :style="{ background: item.color }"></i>{{ item.label }}
+        </span>
+      </div>
+
       <!-- Legend (浮动壳, 锚定于 .dm-main position:relative) -->
       <div class="map-legend" style="position:absolute; bottom:12px; left:12px; z-index:10; pointer-events:none;">
         <span v-for="(info, key) in usedTerrains" :key="key" class="legend-item">
@@ -2119,6 +2127,26 @@ const FACTION_CONFIG = {
   unknown:{ label: '未知阵营', color: '#888888', order: 99 },
 }
 
+// 靶场专用显示色：只影响视觉，不参与敌友判定或战斗结算。
+const TEST_RANGE_UNIT_COLORS = {
+  tester: '#00b4dc',
+  friend: '#13ff43',
+  enemy: '#ff4d4d',
+}
+const TEST_RANGE_UNIT_LEGEND = [
+  { key: 'tester', label: '测试机', color: TEST_RANGE_UNIT_COLORS.tester },
+  { key: 'friend', label: '友军靶机', color: TEST_RANGE_UNIT_COLORS.friend },
+  { key: 'enemy', label: '敌军靶机', color: TEST_RANGE_UNIT_COLORS.enemy },
+]
+
+function getTestRangeUnitColor(unit) {
+  if (String(unit?.id) === 'test-mecha') return TEST_RANGE_UNIT_COLORS.tester
+  const role = unit?.role || getFactionRole(unit?.faction)
+  if (role === 'attack') return TEST_RANGE_UNIT_COLORS.friend
+  if (role === 'defense') return TEST_RANGE_UNIT_COLORS.enemy
+  return getFactionColor(unit?.faction)
+}
+
 // Phase 28: 阵营 Logo 缓存 { factionCode: HTMLImageElement }
 const factionLogos = ref({})
 const factionLogoLoaded = ref(false)
@@ -2829,8 +2857,9 @@ function drawBattleScene(ctx, opts) {
     if (isStealth && !isMyUnit && !isGod) return
     const isConcealed = isStealth && !isGod
 
-    // 阵营主色与选中态（供下方矢量降级圆标 / 选中环使用）
-    const fc = getFactionColor(unit.faction)
+    // 靶场显示色与选中态：测试机青色、友军绿色、敌军红色。
+    // 该颜色只用于绘制，不改变原有 role/faction 敌友判定。
+    const fc = getTestRangeUnitColor(unit)
     const isSelected = selectedUnit.value?.id === unit.id || selectedDeployUnit.value?.id === unit.id
 
     // === Step A: 计算屏幕空间锚点 (unit 脚底中心) ===
@@ -2868,6 +2897,21 @@ function drawBattleScene(ctx, opts) {
     _grad.addColorStop(1, 'rgba(0,0,0,0)')
     ctx.fillStyle = _grad
     ctx.fill()
+
+    // 靶场三类棋子的固定色环：即使加载立绘/七视图，也能直接辨认身份。
+    ctx.beginPath()
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 2
+      const px = HEX_RADIUS * 0.82 * Math.cos(a)
+      const py = HEX_RADIUS * 0.82 * Math.sin(a)
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py)
+    }
+    ctx.closePath()
+    ctx.fillStyle = hexToRGBA(fc, 0.18)
+    ctx.fill()
+    ctx.strokeStyle = hexToRGBA(fc, 0.95)
+    ctx.lineWidth = 2
+    ctx.stroke()
 
     // === Step D: 查询切图纹理 ===
     const visual = getUnitVisual(unit)
@@ -3020,6 +3064,10 @@ function drawBattleScene(ctx, opts) {
     ctx.fillRect(-barW / 2, barY, barW, barH)
     ctx.fillStyle = hpPct > 0.5 ? '#13ff43' : hpPct > 0.25 ? '#ffb000' : '#ff4d4d'
     ctx.fillRect(-barW / 2, barY, barW * hpPct, barH)
+    // 血条内容仍按血量变色；外框使用棋子身份色，避免与身份色混淆。
+    ctx.strokeStyle = hexToRGBA(fc, 0.9)
+    ctx.lineWidth = 1
+    ctx.strokeRect(-barW / 2 - 0.5, barY - 0.5, barW + 1, barH + 1)
 
     // === Step E: 恢复 CTM ===
     ctx.restore()
@@ -5193,6 +5241,42 @@ function onDiceKeyDown(e) {
 
 /* Phase 29-DOM_Purge: .game-canvas-sandbox 与 .canvas-container 已拆除，Canvas 由 HexGridCanvasEngine 自身 .hex-engine-sandbox 管理 */
 
+.range-unit-legend {
+  position: absolute;
+  bottom: 38px;
+  left: 118px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 9px;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 4px;
+  background: rgba(0,0,0,0.78);
+  color: rgba(255,255,255,0.78);
+  font-size: 10px;
+  font-family: 'Fira Code', monospace;
+  pointer-events: none;
+  user-select: none;
+}
+
+.unit-legend-title {
+  padding-right: 7px;
+  border-right: 1px solid rgba(255,255,255,0.18);
+  color: rgba(255,255,255,0.46);
+}
+
+.unit-legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255,255,255,0.42);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255,255,255,0.06);
+}
+
 .map-legend {
   position: absolute;
   bottom: 6px;
@@ -6724,6 +6808,7 @@ function onDiceKeyDown(e) {
 .trp-apply:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 720px) {
   .test-range-panel { top: 112px; left: 8px; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 128px); }
+  .range-unit-legend { left: 12px; bottom: 34px; }
   .program-panel { right: 8px; bottom: 8px; width: min(320px, calc(100vw - 16px)); }
   .program-panel.collapsed { width: 168px; }
   .pp-body { max-height: 170px; }
