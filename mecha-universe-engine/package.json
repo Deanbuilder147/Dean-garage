@@ -10,10 +10,12 @@
   ],
   "scripts": {
     "build:all": "npm run build --workspaces --if-present",
+    "build:kernel": "npm run build -w @mecha/shared-kernel",
     "dev:gateway": "npm run dev --workspace=backend-gateway",
     "lint": "tsc --noEmit --project tsconfig.base.json",
-    "test:kernel-parity": "node scripts/kernel-parity.test.mjs",
-    "test:glossary": "node scripts/kernel-parity.test.mjs && node services/combat-service/test/glossary-snapshot.cjs --check && node services/combat-service/test/glossary-snapshot.cjs --verify-sensitivity && node services/combat-service/test/effect-wiring.test.cjs && node services/combat-service/test/effect-contract-loader.test.cjs"
+    "test:kernel-parity": "npm run build:kernel && node scripts/kernel-parity.test.mjs",
+    "test:s1": "npm run build:kernel && node scripts/shape-direction-contract.test.mjs && node scripts/preview-settlement-parity.test.mjs && node scripts/rules-default-freeze.test.mjs && node shared-kernel/test/rules-and-combat-query.test.mjs && node services/combat-service/test/b1-status-anchor.test.cjs && node services/combat-service/test/equipment-durability-round.test.cjs && node services/combat-service/test/rules-adapter-key-map.test.cjs",
+    "test:glossary": "npm run test:s1 && node scripts/kernel-parity.test.mjs && node services/combat-service/test/glossary-snapshot.cjs --check && node services/combat-service/test/glossary-snapshot.cjs --verify-sensitivity && node services/combat-service/test/effect-wiring.test.cjs && node services/combat-service/test/effect-contract-loader.test.cjs"
   },
   "engines": {
     "node": ">=18.0.0"

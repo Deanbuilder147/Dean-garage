@@ -129,8 +129,19 @@ class DamagePipe {
             ? BuffManager.getMatchingStatus(defender, trigCtx, 'damage_taken') : [];
         const _defenderMobility = (defender.statusEffects && Array.isArray(defender.statusEffects))
             ? BuffManager.getMatchingStatus(defender, trigCtx, 'mobility') : [];
-        const damageDealtBonus = _attackerDamageDealt.reduce((s, b) => s + (Number(b.value) || 0), 0);
-        const damageTakenBonus = _defenderDamageTaken.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        // ── ★ D17（2026-12-03）：按 modifier 定方向，damage_reduction 取负，其余取正 ──
+        //   配置实况：抗性 damage_taken/damage_reduction/2、守护 damage_taken/damage_reduction/5、
+        //   助攻 damage_dealt/damage_bonus/3；此前一律 +value 会让「开守护反而更疼」。
+        //   本块覆盖上文「damage_taken 一律易伤」的旧口径；damagePipe / skillExecutor
+        //   两侧逐行等价，S3 合并单通道时只需搬一份。
+        const signedStatusValue = (b) => {
+            const v = Number(b && b.value) || 0;
+            return String((b && b.modifier) || '').toLowerCase().includes('reduction')
+                ? -Math.abs(v) : v;
+        };
+        const damageDealtBonus = _attackerDamageDealt.reduce((s, b) => s + signedStatusValue(b), 0);
+        const damageTakenBonus = _defenderDamageTaken.reduce((s, b) => s + signedStatusValue(b), 0);
+        // D17：mobility 的 value 自带符号（阻碍 -5 / 投掷目标机动 -5），直接相加方向已正确
         const defenderMobilityMod = _defenderMobility.reduce((s, b) => s + (Number(b.value) || 0), 0);
 
         // ---- 阶段 1: 基础攻击力（近战=格斗 / 远程=射击） ----

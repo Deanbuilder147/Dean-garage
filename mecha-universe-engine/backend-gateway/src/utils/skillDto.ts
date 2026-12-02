@@ -12,14 +12,32 @@
  *   - 纯函数、零 IO、零外部依赖。
  */
 
-/** 允许穿透到引擎的 context 白名单键（仅元数据，不含任何单位/战局实例）。 */
+/**
+ * 允许穿透到引擎的 context 白名单键（仅元数据，不含任何单位/战局实例）。
+ * ★ 口径登记：总计划 §1.2 C2 裁定施工前本白名单为 **5 个键**
+ *   （skillDefinition / diceBranches / isWeaponAttack / surpriseAllowed / source），
+ *   旧报告把施工前状态误记为「6 键」已撤销；M04 施工按契约在此 5 键基础上
+ *   追加 aoe_dir 增量键（前者是事实基准，后者是本次增量，不要混为一谈）。
+ */
 const CONTEXT_ALLOWLIST = new Set<string>([
   'skillDefinition', // 词条库技能定义（由网关从 glossary 取，非客户端自由对象）
   'diceBranches', // 骰子分支配置（词条驱动）
   'isWeaponAttack', // 是否武器攻击（布尔开关）
   'surpriseAllowed', // 奇袭是否可用（布尔开关）
   'source', // 来源标记（如 'skill' / 'attack'），用于日志
+  'aoe_dir', // ★ M04：地图炮显式方向（1–6），仅放行经 normalizeAoeDir 校验的值
 ]);
+
+/**
+ * ★ M04：地图炮显式方向归一化。/attack 与 /skill 两条路由共用本函数，
+ *   仅接受整数 1–6（number）或单字符 '1'–'6'（string）；其余一律 null（忽略，不抛错、不崩溃）。
+ *   引擎侧按 Number(context.aoe_dir) ∈ [1,6] 消费，故非法值绝不可透传。
+ */
+export function normalizeAoeDir(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 6) return value;
+  if (typeof value === 'string' && /^[1-6]$/.test(value)) return Number(value);
+  return null;
+}
 
 /** 必须被强制剔除的键（任何情况下都不允许客户端注入战局实例）。 */
 const CONTEXT_BLOCKLIST = new Set<string>([
@@ -55,6 +73,13 @@ export function sanitizeSkillContext(raw: unknown): SkillContextDTO {
   for (const key of Object.keys(src)) {
     if (CONTEXT_BLOCKLIST.has(key)) continue; // 强制剔除伪造战局字段
     if (!CONTEXT_ALLOWLIST.has(key)) continue; // 不在白名单的一律丢弃
+    // ★ M04：aoe_dir 是白名单中唯一需要值域校验的键——非法方向（0/7/小数/对象/乱码）
+    //   直接丢弃而非透传，避免引擎把非法值当显式方向导致地图炮形状落空；绝不抛错崩溃。
+    if (key === 'aoe_dir') {
+      const dir = normalizeAoeDir(src[key]);
+      if (dir != null) out[key] = dir;
+      continue;
+    }
     out[key] = src[key];
   }
 

@@ -109,3 +109,37 @@ export {
   type LintResult,
   type RollLintInput,
 } from './skillLint.js';
+
+// S1 / D9：规则数值配置层（默认值 = 现行行为值；运行时覆盖 / 读取 / 重置）
+export {
+  DEFAULT_RULES,
+  RULES_KEY_LIST,
+  getRules,
+  getRule,
+  overrideRules,
+  resetRules,
+  type RulesConfig,
+  type RulesKey,
+  type AIDifficultyTier,
+} from './rulesConfig.js';
+
+// S1 / D1：五个判定纯函数统一封装（射程派生 / 形状枚举 / 方向解析 / 目标过滤 / 命中集合）
+// 注：AoeShape / SkillRangeFields / HexCoord 已在上方从 hexMath / types 导出，此处不重复导出。
+export {
+  deriveRangeFields,
+  parseDirection,
+  rotateShadowForDirection,
+  enumerateShapeCells,
+  filterTargets,
+  computeHitCells,
+  type SkillLike,
+  type CasterContext,
+  type RangeFields,
+  type DirectionInfo,
+  type TargetFilter,
+  type CombatUnit,
+  type ShapeEnumOptions,
+  type FilterOptions,
+  type HitCellsInput,
+  type HitResult,
+} from './combatQuery.js';

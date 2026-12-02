@@ -44,8 +44,19 @@ import { getSkillRangeFields, resolveSkillCategory } from '@mecha/shared-kernel'
 import { getSkillExecutor, getEffectExecutor, getEquipmentDurabilityManager } from '../combatBridge.js';
 import { logger } from '../utils/logger.js';
 import { pickUnitId } from '../utils/combatId.js';
-import { sanitizeSkillContext } from '../utils/skillDto.js';
+import { sanitizeSkillContext, normalizeAoeDir } from '../utils/skillDto.js';
 import { createRequire } from 'module';
+
+// ★ M04 跨路由断言：/attack 与 /skill 都必须能把前端显式方向 1–6 透传到引擎 context.aoe_dir。
+//   两条路由一律经同一个 normalizeAoeDir（1–6 类型校验，非法值 → null 忽略，不崩溃），
+//   且在 sanitizeSkillContext 之后显式回填，不再依赖字段展开顺序；
+//   context.aoe_dir 亦由 CONTEXT_ALLOWLIST 放行并同样经 1–6 校验（见 utils/skillDto.ts）。
+//   下列启动期自检把「1–6 均可透传」固化为可执行断言，防止任一路由日后悄悄退化。
+for (const _aoeDirProbe of [1, 2, 3, 4, 5, 6]) {
+  if (normalizeAoeDir(_aoeDirProbe) !== _aoeDirProbe || normalizeAoeDir(String(_aoeDirProbe)) !== _aoeDirProbe) {
+    throw new Error(`[M04] /attack 与 /skill 的 aoe_dir 1–6 透传断言失败: ${_aoeDirProbe}`);
+  }
+}
 
 // H1~H7 反应钩子注册表与联防纯函数（F 基础：文件隔离，零侵入主链路）
 const nodeRequire = createRequire(import.meta.url);
@@ -1265,6 +1276,7 @@ function testRangeCore(raw: any, fallback: any): any {
 // 四维 → 战斗层 UnitStats（宪法红线公式，与单位编辑器 normalizeForm / excel-schema-normalizer 同口径）
 // 攻击=总格斗*2+5；HP=结构*5+20；护甲=floor(结构*0.25)；射程=1+floor(总射击/25)；
 // 移动力/机动基准=机体机动；防御与护盾按现行规则恒为 0。
+// ★ D10 裁定（2026-12-03）：机体 HP 以「结构 ×5+20」为准，设定器「结构 ×10」已作废；存量单位不重算（公式不改）。
 function testRangeStatsFromCore(core: any): any {
   const hp = core.结构 * 5 + 20;
   return {
@@ -2424,8 +2436,9 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
         terrainMap: battle ? buildTerrainMap(battle) : (context?.terrainMap || null),
         weaponMobility: weaponInfo.mobility,
         isWeaponAttack: weaponInfo.isWeapon,
-        // ★ 地图炮方向选择：前端显式 aoe_dir（1-6）透传给战斗引擎
-        aoe_dir: (typeof aoe_dir === 'number' && aoe_dir >= 1 && aoe_dir <= 6) ? aoe_dir : (typeof aoe_dir === 'string' && /^[1-6]$/.test(aoe_dir) ? Number(aoe_dir) : null),
+        // ★ M04 地图炮方向选择：前端显式 aoe_dir（1-6）透传给战斗引擎。
+        //   与 /attack 共用 normalizeAoeDir，跨路由断言见文件顶部；非法值 → null 忽略不崩溃。
+        aoe_dir: normalizeAoeDir(aoe_dir),
       },
       skillDefinition || null,
     );
@@ -2771,6 +2784,11 @@ function runAttackInternal(battle: any, opts: any): any {
         terrainMap: buildTerrainMap(battle),
         weaponMobility: weaponInfo.mobility,
         isWeaponAttack: weaponInfo.isWeapon,
+        // ★ M04（照 /skill 写法）：在 sanitizeSkillContext 之后显式回填地图炮方向，
+        //   保证 /attack 顶层 aoe_dir 与 context.aoe_dir 都能透传 1–6，不依赖字段展开顺序。
+        //   顶层优先（与 /skill 一致）：顶层存在即以顶层为准，非法值 → null 忽略、不回退 context；
+        //   顶层缺省（如旧奇袭 pending 数据）才取 context.aoe_dir；绝不崩溃。
+        aoe_dir: normalizeAoeDir(opts.aoe_dir !== undefined ? opts.aoe_dir : (opts.context as any)?.aoe_dir),
       },
       inlineDef || null,
     );
@@ -3155,6 +3173,7 @@ function forceSettleOnTimeout(battleId: string, battle?: any): void {
       skill_key: req.skill_key,
       skill_name: req.skill_name,
       context: req.context,
+      aoe_dir: req.aoe_dir, // ★ M04：奇袭恢复原攻击时显式方向一并重放
       skillKey: req.skillKey,
       inlineDef: req.inlineDef,
       isSurpriseResolution: true,
@@ -3225,6 +3244,7 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
       skill_key: req.skill_key,
       skill_name: req.skill_name,
       context: req.context,
+      aoe_dir: req.aoe_dir, // ★ M04：奇袭恢复原攻击时显式方向一并重放
       skillKey: req.skillKey,
       inlineDef: req.inlineDef,
       isSurpriseResolution: true,
@@ -3276,6 +3296,7 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
         skill_key: req.skill_key,
         skill_name: req.skill_name,
         context: req.context,
+        aoe_dir: req.aoe_dir, // ★ M04：奇袭恢复原攻击时显式方向一并重放
         skillKey: req.skillKey,
         inlineDef: req.inlineDef,
         isSurpriseResolution: true,
@@ -3329,7 +3350,14 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
     skill_key,
     skill_name,
     context,
+    // ★ M04：前端地图炮显式方向（1-6）此前在 /attack 被丢弃，导致方向选择失灵；
+    //   与 /skill 同口径解构，经 normalizeAoeDir 校验后透传给引擎（见 runAttackInternal）。
+    aoe_dir,
   } = req.body || {};
+
+  // ★ M04：1–6 类型校验——合法方向原样透传，非法值忽略为 null（不拒绝整次攻击、不崩溃）。
+  //   与 /skill 共用同一归一化器，跨路由断言见文件顶部。
+  const safeAoeDir = normalizeAoeDir(aoe_dir);
 
   if (!attacker_id) {
     res.status(400).json({ success: false, error: 'VALIDATION_ERROR', message: 'attacker_id 为必填项' });
@@ -3459,6 +3487,7 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
       skill_key,
       skill_name,
       context,
+      aoe_dir: safeAoeDir, // ★ M04：奇袭挂起后恢复原攻击时方向不丢失
       skillKey,
       inlineDef,
     });
@@ -3478,6 +3507,7 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
     skill_key,
     skill_name,
     context: context || {},
+    aoe_dir: safeAoeDir, // ★ M04：/attack 显式方向（1-6）透传，与 /skill 同口径
     skillKey,
     inlineDef,
     isSurpriseResolution: !!(req.body as any).__surpriseResolution,

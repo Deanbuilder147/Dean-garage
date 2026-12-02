@@ -16,7 +16,7 @@ import { authenticate, requireFeature } from '../middleware/auth.js';
 import { resolveRoleFeatures } from '../services/featurePermissions.js';
 import { UserRole, ErrorCode } from '@mecha/shared-kernel';
 // ★ Phase 31 治本：射程真相源统一从 shared-kernel 引入，禁止本地再写默认表（陷阱2：四头分化）
-import { resolveSkillCategory } from '@mecha/shared-kernel';
+import { resolveSkillCategory, DEFAULT_RANGE_BY_CATEGORY } from '@mecha/shared-kernel';
 // ★ M6（2026-09-19）：ROLL 取代式保存期校验（与前端共用 shared-kernel 同一份规则）
 import { lintSkillReal } from '@mecha/shared-kernel';
 import { parseGlossaryExcel } from '../services/glossary-excel-parser.js';
@@ -25,6 +25,13 @@ import { validateGlossaryExcel } from '../services/glossary-excel-validator.js';
 import { TriggerContract } from '@mecha/shared-kernel';
 // ★ 分歧D：靶场接入真实战斗引擎结算
 import { getSkillExecutor } from '../combatBridge.js';
+
+// ★ S1 / M03：旧 cast_range 迁移兼容表（唯一一份）。
+//   只保留历史数据里出现过的 support / special 两个分类，且**不含 melee / ranged / auto**——
+//   否则会被 frontend/scripts/check-mirror.mjs 第 4 段识别成第二份射程基准表并再次告警。
+//   合法分类一律查 shared-kernel 的 DEFAULT_RANGE_BY_CATEGORY（唯一真相源）；
+//   数值沿用旧本地表（support=3 / special=1），保证历史 cast_range 迁移结果逐值不变。
+const LEGACY_CATEGORY_RANGE: Record<string, number> = { support: 3, special: 1 };
 
 /**
  * ★ §8.9③ 旧数据兼容：将任意名称转英文 snake_case 主键。
@@ -218,7 +225,7 @@ router.get('/config', (_req, res) => {
  * 2. trigger 字段为「死字段」——仅被 _getUniversalFields 读出，无任何调度逻辑；此处保留
  *    该字段但强制为字符串（单一触发标识），并对非空值告警，提示维护者勿将其当作分派键使用。
  */
-// ★ 射程加法模型（裁定 6.1）：maxRange = BASE_RANGE_BY_CATEGORY[category] + (Number(bonus_range)||0)；
+// ★ 射程加法模型（裁定 6.1）：maxRange = DEFAULT_RANGE_BY_CATEGORY[category] + (Number(bonus_range)||0)；
 //   分类识别统一走 shared-kernel.resolveSkillCategory，并把 category 显式落库，下游 getSkillRangeFields 无需再猜。
 function normalizeSkillForSave(key: string, raw: any): any {
   const skill = { ...(raw || {}) };
@@ -227,8 +234,9 @@ function normalizeSkillForSave(key: string, raw: any): any {
     const abs = Number(skill.cast_range);
     if (Number.isFinite(abs)) {
       const cat = skill.category || resolveSkillCategory(skill) || 'ranged';
-      const BASE: Record<string, number> = { melee: 1, ranged: 3, auto: 0, support: 3, special: 1 };
-      const base = BASE[cat] ?? 3;
+      // ★ S1 / M03：删本地射程表，改查唯一真相源；未命中再查历史迁移兼容表，最后 ?? 3。
+      //   用 ??（非 ||）保证 auto=0 不被吞；兼容表数值与旧表完全一致，历史迁移结果不变。
+      const base = DEFAULT_RANGE_BY_CATEGORY[cat] ?? LEGACY_CATEGORY_RANGE[cat] ?? 3;
       skill.category = cat;
       skill.bonus_range = (Number(skill.bonus_range) || 0) + (abs - base);
       delete skill.cast_range;
@@ -597,7 +605,7 @@ router.get('/contract', (_req, res) => {
 
 // ★ S1：生成符合强契约的六段式草稿骨架（POST /hub-config 使用）
 // 默认注入引擎 _getUniversalFields 所需的全部字段，保证新建草稿即可被靶场引擎空安全解析。
-const HUB_DRAFT_BASE_RANGE: Record<string, number> = { melee: 1, ranged: 3, auto: 0, support: 3, special: 1 };
+// ★ S1 / M03：草稿基准射程同样改查 DEFAULT_RANGE_BY_CATEGORY + 唯一一份历史兼容表，不再写第二份本地表。
 function generateHubDraft(body: any): any {
   const b = body || {};
   const name = b.name || '新技能草稿';
@@ -605,7 +613,7 @@ function generateHubDraft(body: any): any {
   const actionType = b.action_type || 'attack';
   const targetScope = b.target_scope || 'single_enemy';
   const key = b.skill_key || b.key || ('skill_draft_' + Date.now().toString(36));
-  const baseRange = HUB_DRAFT_BASE_RANGE[category] ?? 3;
+  const baseRange = DEFAULT_RANGE_BY_CATEGORY[category] ?? LEGACY_CATEGORY_RANGE[category] ?? 3;
   const raw = {
     skill_key: key,
     name,

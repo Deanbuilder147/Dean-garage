@@ -12,6 +12,7 @@
  *                                       已废除其对战斗射程判定的影响（2026-08-02 归拢改造）。
  *                                       射程一律由技能定义经 getSkillRangeFields（shared-kernel 真相源）决定。
  *   结构(structure)→ UnitStats.hp/maxHp = 结构 * 5 + 20       (0-99 → 20-515)
+ *   ★ D10 裁定（2026-12-03）：机体 HP 以「结构 ×5 + 20」为准，设定器「结构 ×10」已作废；存量单位不重算。
  *   机动(mobility) → UnitStats.speed    = 2 + floor(机动/20)  (0-99 → 2-6)
  *
  * 派生属性：
@@ -151,6 +152,7 @@ function mapToUnitStats(
   bodyMobility: number,
   carrierMobility: number
 ): UnitStats {
+  // D10 裁定：以 ×5+20 为准，设定器 ×10 已作废；存量不重算（公式本身保持不变）。
   const hp = bodyStructure * 5 + 20;
   const moveRange = bodyMobility + carrierMobility; // 移动力 = 实际可走格子数（废除 /20 公式）
   return {

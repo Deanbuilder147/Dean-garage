@@ -832,6 +832,38 @@ class SkillExecutor {
         const assistVal = _attackerStatus.reduce((s, b) => s + (Number(b.value) || 0), 0);
         const guardVal = _defenderStatus.reduce((s, b) => s + (Number(b.value) || 0), 0);
 
+        // ── ★ B1（2026-12-03 S1 第一波）：补齐 damagePipe.cjs 已有的 4 个状态锚点 ──
+        //   线上 /attack 走本内联公式，此前只有 attack / attack_debuff_target / defense 三个锚点，
+        //   配置里 6 条声明 applies_on 的词条（投掷 damage_taken,mobility / 助攻 damage_dealt /
+        //   守护 damage_taken / 阻碍 mobility / 专注射击 damage_dealt / 抗性 damage_taken）
+        //   全部命中漏掉的锚点 → 状态挂上了、层数也会扣，但伤害数字不变（《伤害通道统一修改方案》B1）。
+        //   以下调用写法与消费方向逐行镜像 damagePipe.cjs L115–134；只补锚点消费，
+        //   不改内联公式的常数/结构、不改阶段顺序（公式单通道是 S3，不越界）。
+        //   合法锚点由 engineContract.cjs 的 ANCHOR_RE 从本文件反向提取，勿手工维护副本。
+        const _mobilityBuff = (unit && Array.isArray(unit.statusEffects))
+            ? BuffManager.getMatchingStatus(unit, trigCtx, 'mobility') : [];
+        const mobilityBuffVal = _mobilityBuff.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const _attackerDamageDealt = (unit && Array.isArray(unit.statusEffects))
+            ? BuffManager.getMatchingStatus(unit, trigCtx, 'damage_dealt') : [];
+        const _defenderDamageTaken = (target && Array.isArray(target.statusEffects))
+            ? BuffManager.getMatchingStatus(target, trigCtx, 'damage_taken') : [];
+        const _defenderMobility = (target && Array.isArray(target.statusEffects))
+            ? BuffManager.getMatchingStatus(target, trigCtx, 'mobility') : [];
+        // ── ★ D17（2026-12-03）：按 modifier 定方向，damage_reduction 取负，其余取正 ──
+        //   配置实况：抗性 damage_taken/damage_reduction/2、守护 damage_taken/damage_reduction/5、
+        //   助攻 damage_dealt/damage_bonus/3；此前一律 +value 会让「开守护反而更疼」。
+        //   本块覆盖上文「damage_taken 一律易伤」的旧口径；damagePipe / skillExecutor
+        //   两侧逐行等价，S3 合并单通道时只需搬一份。
+        const signedStatusValue = (b) => {
+            const v = Number(b && b.value) || 0;
+            return String((b && b.modifier) || '').toLowerCase().includes('reduction')
+                ? -Math.abs(v) : v;
+        };
+        const damageDealtBonus = _attackerDamageDealt.reduce((s, b) => s + signedStatusValue(b), 0);
+        const damageTakenBonus = _defenderDamageTaken.reduce((s, b) => s + signedStatusValue(b), 0);
+        // D17：mobility 的 value 自带符号（阻碍 -5 / 投掷目标机动 -5），直接相加方向已正确
+        const defenderMobilityMod = _defenderMobility.reduce((s, b) => s + (Number(b.value) || 0), 0);
+
         // ── 1d6 伤害倍率梯度（替代原二元 dodge：roll1→60% … roll6→110%）──
         // 仅作用于纯伤害技能（has_dice 分支模型走 _executeBranchModelSkill，豁免本梯度）。
         // 倍率缩放基础伤害，其后机动/地形/防御仍真实加减（方式A：减伤可见、不被地板吃掉）。
@@ -849,9 +881,9 @@ class SkillExecutor {
         // 若攻击来源为武器类装备，攻击方有效机动需叠加该武器机动值（context.isWeaponAttack / weaponMobility）。
         const weaponMobRaw = (context && context.isWeaponAttack) ? Number(context.weaponMobility ?? 0) : 0;
         const attMobBase = Number(unit?.mobility ?? 0);
-        const attMob = attMobBase + weaponMobRaw;   // 含武器机动的攻击方有效机动
+        const attMob = attMobBase + weaponMobRaw + mobilityBuffVal;   // 含武器机动 + B1 mobility 攻方状态
         const defMobRaw = Number(target?.mobility ?? 0);
-        const defMob = Math.max(0, defMobRaw - blockadeMob);   // 扣除 blockade 机动削弱
+        const defMob = Math.max(0, defMobRaw + defenderMobilityMod - blockadeMob);   // B1 mobility 守方状态 + blockade 机动削弱
         const mobilityDiff = defMob - attMob;        // 防御方机动优势
         let mobilityMod = -mobilityDiff;             // 实际并入伤害的符号值（攻击方机动高则为正）
         // 上限封顶：攻击方机动优势带来的增伤最高 +4；防御方机动优势（减伤）无上限。
@@ -905,8 +937,12 @@ class SkillExecutor {
         }
 
         // ── 阶段3.5 / 8.5：assist 增伤 + guard 减伤 ──
+        // ★ B1：damage_dealt（攻方输出侧）/ damage_taken（守方受伤侧）与 assist/guard 同阶段消费，
+        //   保持既有阶段顺序；无状态时 4 个增量全为 0 → 行为零变化（D14）。
         if (assistVal) finalDamage = finalDamage + assistVal;
         if (guardVal) finalDamage = Math.max(0, finalDamage - guardVal);
+        if (damageDealtBonus) finalDamage = finalDamage + damageDealtBonus;
+        if (damageTakenBonus) finalDamage = Math.max(0, finalDamage + damageTakenBonus);
 
         // ★ Phase 4A: 条件词条·额外伤害门控（仅对带 trigger.condition 的 damage effect 生效；不满足则跳过，基础伤害不受影响）
         const _condDmgEffects = (uf.effects || []).filter(e => e && e.type === 'damage' && e.trigger && e.trigger.condition);
@@ -991,10 +1027,16 @@ class SkillExecutor {
             evasion_mod: uf.evasion_mod,
             status_effects: uf.status_effects,
             // 本轮结算中被「命中条件且被实际使用」的 statusEffects.id 列表（供调用方扣减层数）
+            // ★ B1：7 个锚点全部纳入（与 damagePipe.cjs L250–258 同口径），
+            //   否则新补的 4 个锚点命中后层数不会扣。
             triggered_status: [
                 ..._attackerStatus.map(b => b.id),
                 ..._attackerDebuff.map(b => b.id),
                 ..._defenderStatus.map(b => b.id),
+                ..._mobilityBuff.map(b => b.id),
+                ..._attackerDamageDealt.map(b => b.id),
+                ..._defenderDamageTaken.map(b => b.id),
+                ..._defenderMobility.map(b => b.id),
             ],
             formula,
         };

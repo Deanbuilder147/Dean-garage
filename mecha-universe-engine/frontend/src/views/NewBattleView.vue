@@ -50,6 +50,8 @@
           <button class="toolbar-btn" @click="clearSelection">取消选择</button>
         </template>
 
+        <!-- S1 第一波 / D9：规则数值配置「只读」入口（不显眼，第二波接后端写入） -->
+        <RulesConfigPanel />
         <button class="toolbar-btn" @click="endTurn" :disabled="isDeployPhase" style="margin-left:auto;">结束回合</button>
       </div>
 
@@ -278,6 +280,8 @@
       <div class="lz-block lz-attr">
         <div class="lz-title">属性 & 装备</div>
         <template v-if="selectedUnit">
+          <!-- S1 第一波 / D8：装备耐久只读显示，紧邻装备栏（数据唯一来源 unit.equipState） -->
+          <EquipDurabilityList :equip-state="selectedUnit.equipState" />
           <div class="attr-skills">
             <div
               v-for="skill in activeSkillList"
@@ -416,6 +420,9 @@ import { connectBattleSocket, disconnectBattleSocket } from '../utils/battleSock
 import { useApStore } from '../stores/apStore.js'
 import { useMoveStore } from '../stores/moveStore.js'
 import MapViewSettingsPanel from '../components/MapViewSettingsPanel.vue'
+// S1 第一波 / D8：装备耐久只读显示（数据来自 unit.equipState）；D9：规则数值配置只读面板入口
+import EquipDurabilityList from '../components/EquipDurabilityList.vue'
+import RulesConfigPanel from '../components/RulesConfigPanel.vue'
 import { useLogStore } from '../stores/logStore.js'
 import { enqueueState, freezeQueue, unfreezeQueue } from '../utils/animationQueue.js'
 import { useRoute, useRouter } from 'vue-router'
@@ -2175,30 +2182,42 @@ function drawBattleScene(ctx, opts) {
         ctx.stroke()
       }
 
-      // Skill range highlight (yellow ring)
+      // 技能射程 / 预览高亮（M10 对比度提升）
+      // 旧值：与黄色地形外框(stroke rgba(255,176,0,0.9))同色的 rgba(255,176,0,0.08) 填充 /
+      //       rgba(255,176,0,0.3) 描边、线宽 1.5 —— 太淡且同色，无法逐格清点。
+      // 新值：改用冷蓝色系与黄色外框区分；填充 0.24；深色衬底描边 0.9/4px +
+      //       亮色主描边 0.95/2px，保证任意地形底色上边缘均可逐格清点。
+      // 仅调整绘制参数：不改范围数学、不改 getSkillRange / getSkillRangeMin 委托逻辑；
+      // 半透明填充且绘制在单位之前，不遮挡 HP 数字与阶段轨道。
       if (skillRangeHexes && skillRangeHexes.has(hexKey)) {
         const isTarget = validTargets && validTargets.has(hexKey)
         if (isTarget) {
-          // Valid target cell → red highlight + crosshair
-          ctx.fillStyle = 'rgba(255,77,77,0.2)'
+          // 有效目标格 → 红色高亮 + 十字准星（描边 0.6→0.92、填充 0.2→0.28）
+          ctx.fillStyle = 'rgba(255,77,77,0.28)'
           drawHexPath(ctx, cx, cy)
           ctx.fill()
-          ctx.strokeStyle = 'rgba(255,77,77,0.6)'
+          ctx.strokeStyle = 'rgba(255,100,100,0.92)'
           ctx.lineWidth = 2.5
           drawHexPath(ctx, cx, cy)
           ctx.stroke()
-          ctx.fillStyle = 'rgba(255,77,77,0.8)'
+          ctx.fillStyle = 'rgba(255,220,220,0.95)'
           ctx.font = '14px sans-serif'
           ctx.textAlign = 'center'
           ctx.textBaseline = 'middle'
           ctx.fillText('⊕', cx, cy)
         } else {
-          // Range cell → yellow outline
-          ctx.fillStyle = 'rgba(255,176,0,0.08)'
+          // 射程格（非目标）→ 冷蓝填充 + 双层描边，与黄色地形外框明显区分
+          ctx.fillStyle = 'rgba(56,132,255,0.24)'
           drawHexPath(ctx, cx, cy)
           ctx.fill()
-          ctx.strokeStyle = 'rgba(255,176,0,0.3)'
-          ctx.lineWidth = 1.5
+          // 深色衬底：浅色/高亮地形上仍能看清边界
+          ctx.strokeStyle = 'rgba(3,10,26,0.9)'
+          ctx.lineWidth = 4
+          drawHexPath(ctx, cx, cy)
+          ctx.stroke()
+          // 亮色主线：与黄色外框 / 青色移动范围 / 红色目标格均可区分
+          ctx.strokeStyle = 'rgba(130,200,255,0.95)'
+          ctx.lineWidth = 2
           drawHexPath(ctx, cx, cy)
           ctx.stroke()
         }

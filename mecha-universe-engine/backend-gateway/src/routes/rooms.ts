@@ -11,7 +11,7 @@ import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
 import { authenticate, requireAuth, requireRole } from '../middleware/auth.js';
 import { run, get, all, persistChanges } from '../db/sqlite.js';
-import { ErrorCode, RoomStatus, UserRole } from '@mecha/shared-kernel';
+import { ErrorCode, RoomStatus, UserRole, DEFAULT_RANGE_BY_CATEGORY } from '@mecha/shared-kernel';
 import { validateBody } from '../middleware/validateBody.js';
 import { z } from 'zod';
 import { UnitContract, SkillContract, makeDiagnostic } from '@mecha/shared-kernel/contracts';
@@ -75,7 +75,9 @@ function passthroughSkills(rawList: any[]): any[] {
     // ★ 遗漏2治本：历史单位技能直接用绝对射程字段（cast_range/max_range/range_max），
     //   而引擎 getSkillRangeFields 只读相对字段 bonus_range（= 绝对 - 类型基准）。
     //   此处做绝对→相对折算，保证旧数据（编辑器未产出 bonus_range 前）射程不丢失。
-    const BASE_RANGE = { melee: 1, ranged: 3, auto: 0 } as Record<string, number>;
+    // ★ S1 / M03：删本地射程表副本，统一查 shared-kernel 的 DEFAULT_RANGE_BY_CATEGORY（唯一真相源）。
+    //   本处只做绝对→相对折算，原本地表仅含 melee/ranged/auto 三种合法分类（无 support/special），
+    //   故无需引入历史兼容表，也绝不新增第二份射程基准表；兜底语义与原 `|| 0` 等价（?? 0）。
     const catForBase = (() => {
       const t = String(rest.type || gSkill?.type || '').toLowerCase();
       if (t === 'ranged' || t === '远程') return 'ranged';
@@ -84,10 +86,10 @@ function passthroughSkills(rawList: any[]): any[] {
     })();
     const absMax = Number(cast_range ?? max_range ?? range_max ?? rest.range) || 0;
     const absMin = Number(rest.min_cast_range ?? rest.range_min ?? 0) || 0;
-    const legacyBonus = absMax > 0 ? Math.max(0, absMax - (BASE_RANGE[catForBase] || 0)) : null;
+    const legacyBonus = absMax > 0 ? Math.max(0, absMax - (DEFAULT_RANGE_BY_CATEGORY[catForBase] ?? 0)) : null;
     const bonusRange = (rest.bonus_range != null) ? Number(rest.bonus_range) : legacyBonus;
     const minRange = (rest.min_range != null) ? Number(rest.min_range)
-      : (absMin > 0 ? Math.max(0, absMin - (BASE_RANGE[catForBase] || 0)) : (catForBase === 'auto' ? 0 : 1));
+      : (absMin > 0 ? Math.max(0, absMin - (DEFAULT_RANGE_BY_CATEGORY[catForBase] ?? 0)) : (catForBase === 'auto' ? 0 : 1));
     seen.set(key, {
       id: rest.id,                 // 保留原始 id，避免 UUID 重生成导致前端引用错位
       name: rest.name,

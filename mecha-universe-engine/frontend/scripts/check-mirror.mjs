@@ -19,6 +19,10 @@
  *     `ranged: 6` 长期无人发现（缺陷 B9：远程权威值一直是 3）。
  *     该段不要求消灭副本，只强制**任何本地射程表不得与权威值冲突**，
  *     并拒绝非法分类键（support / special 不是合法类型）。
+ *     ★ S1 / C 代理已把 gateway 的本地表改为 import DEFAULT_RANGE_BY_CATEGORY：
+ *       import 形态不是「具名本地射程表」，不会被下面的 NEEDLE 匹配，故第 4 段
+ *       不会因清理而误报（已实跑确认）。「值冲突阻断构建」与「告警不改成通过」
+ *       两条规则均保持不变。
  *
  * 解析策略：用轻量正则从 TS/JS 源里抽取具名 const 对象，做 JSON 深比较。
  * 不依赖任何第三方包，纯 Node 内置。
@@ -201,11 +205,14 @@ try {
   for (const d of SCAN_DIRS) walk(d, files)
 
   let scanned = 0
+  let importRefs = 0 // 只读统计：已改为 import 真相源的文件数（确证清理后不误报）
   const drift = []
   const warns = []
   for (const rel of files) {
     if (SKIP.has(rel)) continue
     const src = read(rel)
+    // import 形态不是「具名本地射程表」，不参与数值扫描，也不产生告警/阻断
+    if (/import\s*\{[^}]*DEFAULT_RANGE_BY_CATEGORY[^}]*\}/s.test(src)) importRefs++
     NEEDLE.lastIndex = 0
     let m
     while ((m = NEEDLE.exec(src))) {
@@ -223,8 +230,11 @@ try {
         continue
       }
       // 非法分类键：support / special 不是合法射程类型（见 hexMath.ts 注释）。
-      // 这两处现存于 backend-gateway/src/routes/glossary.ts 的**旧数据兼容表**（均带 `?? 3` 兜底），
-      // 直接删键会改变历史 cast_range 迁移数值，故此处仅告警不阻断；属已登记数据层待清理项。
+      // 历史背景：曾存在于 backend-gateway 的旧 cast_range 兼容表（带 `?? 3` 兜底），S1 第一波
+      // gateway 侧已收敛为独立 LEGACY_CATEGORY_RANGE = { support:3, special:1 }（不含
+      // melee/ranged/auto，故不再被本段 NEEDLE 命中，非法键告警归零）。
+      // 此处保留为防复发网：一旦有人重新引入带非法键的具名射程表，即刻告警但不阻断，
+      // 避免误伤仍需平移的历史迁移数值。
       const extra = [...tail.matchAll(/\b([a-z_]+)\s*:/g)]
         .map((x) => x[1])
         .filter((k) => !LEGAL_KEYS.has(k))
@@ -235,6 +245,11 @@ try {
         )
       }
     }
+  }
+  // 只读确证：C 代理清理后这些文件改为 import 真相源，不会被 NEEDLE 误判为
+  // 本地射程表。此行不改变 failures，也不把任何告警改成通过。
+  if (importRefs) {
+    log(`  ✓ [射程散落表] ${importRefs} 处已改为 import DEFAULT_RANGE_BY_CATEGORY（唯一真相源；import 形态不参与本地表数值扫描，不误报）`)
   }
   if (drift.length) {
     drift.forEach(log)

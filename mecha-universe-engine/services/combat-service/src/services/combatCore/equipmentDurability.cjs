@@ -3,14 +3,15 @@
  * 
  * 管理战斗中装备耐久度的消耗、归零和加成移除。
  * 
- * 耐久度规则（按 Excel 设定器 + 战斗规则表）：
+ * 耐久度规则（按 Excel 设定器 + 战斗规则表 + 2026-12-03 用户裁定）：
  *   武器：        结构 × 1，每次攻击消耗 1
  *   防具（装甲/盾牌）：固定 5，每次抵消伤害消耗 1
- *   载具（推进器）：结构 × 1 = 可被攻击次数
- *   背包（辅助）：  固定 5，被击中消耗
+ *   载具（推进器）：结构 × 1；★ 2026-12-03 裁定：每过自己一个回合 −1，与是否被攻击无关
+ *                  （设定器「耐久度 = 可被攻击次数」口径作废，见总计划 §9.7.3）
+ *   背包（辅助）：  固定 5；★ 同上裁定：每过自己一个回合 −1（原有「回出击点恢复」规则仍有效）
  *   全覆式装甲：  固定 5，对实体武器 -3 减免，消耗后失效
  *   抗性涂层：    固定 5，对光束武器 -3 减免，消耗后失效
- * 
+ *
  * 防具抵消规则：
  *   每次承受攻击时，若防具耐久 > 0：
  *     防具抵消 3 点伤害 → 耐久度 -1
@@ -18,9 +19,15 @@
  *   若装备了全覆式装甲 + 抗性涂层：
  *     对 kinetic(实体) 武器额外 -3，全覆式装甲耐久 -1
  *     对 beam(光束，含 energy/laser/em 别名) 武器额外 -3，抗性涂层耐久 -1
+ *
+ * ★ S1 第一波（D9/D14）：可直接替换的数值字面量一律走 rulesAdapter.cjs 适配层，
+ *   默认值 = 现行行为值（行为零变化）；不改公式语义、不改既有读取点。
+ * ★ S1 第一波（D13）：新增「装备数值参与结算即扣耐久」的登记/提交接口，
+ *   Set 去重、同一 settlementId 不重复扣、预览不扣；只提供接口，接线由第二波主代理完成。
  */
 
 const { normalizeDamageKind } = require('./skillContract.cjs');
+const rulesAdapter = require('./rulesAdapter.cjs');
 
 class EquipmentDurability {
     constructor() {
@@ -30,6 +37,10 @@ class EquipmentDurability {
         this._locks = {};
         // K1：恢复上限快照 { unit_id: { slot: max } }
         this._maxDurability = {};
+        // D13：本次结算链登记到的装备槽 { unit_id: Set<slot> }（Set 天然去重）
+        this._pendingUsage = {};
+        // D13：已提交过的结算 id { unit_id: Set<settlementId> }（同一结算不重复扣）
+        this._committedSettlements = {};
     }
 
     /**
@@ -53,17 +64,21 @@ class EquipmentDurability {
         // 保证每局从干净状态装载（避免跨局锁定残留导致装备永久不可用）。
         if (this._locks[uid]) delete this._locks[uid];
         if (this._maxDurability && this._maxDurability[uid]) delete this._maxDurability[uid];
+        // D13：新一局清空本单位的结算登记与已提交集合，避免跨局残留导致「结算不扣」
+        if (this._pendingUsage) delete this._pendingUsage[uid];
+        if (this._committedSettlements) delete this._committedSettlements[uid];
 
         const slots = ['left_hand', 'right_hand', 'extra'];
+        const fixedDurability = rulesAdapter.getRule('fixed_durability');
         const state = {
             left_hand: { type: null, durability: 0, melee: 0, ranged: 0, defense: 0, resistance: null, hp: 0, maxHp: 0, broken: false },
             right_hand: { type: null, durability: 0, melee: 0, ranged: 0, defense: 0, resistance: null, hp: 0, maxHp: 0, broken: false },
             extra: { type: null, durability: 0, melee: 0, ranged: 0, defense: 0, resistance: null, hp: 0, maxHp: 0, broken: false },
-            // 特殊装备耐久度
-            special_full_armor: (unit.equipment && unit.equipment.full_armor) ? 5 : 0,
-            special_coating: (unit.equipment && unit.equipment.coating) ? 5 : 0,
-            special_shield_gen: (unit.equipment && unit.equipment.shield_gen) ? 5 : 0,
-            special_reactive_armor: (unit.equipment && unit.equipment.reactive_armor) ? 5 : 0
+            // 特殊装备耐久度（固定值走适配层，默认值 5 = 现行行为）
+            special_full_armor: (unit.equipment && unit.equipment.full_armor) ? fixedDurability : 0,
+            special_coating: (unit.equipment && unit.equipment.coating) ? fixedDurability : 0,
+            special_shield_gen: (unit.equipment && unit.equipment.shield_gen) ? fixedDurability : 0,
+            special_reactive_armor: (unit.equipment && unit.equipment.reactive_armor) ? fixedDurability : 0
         };
 
         // 阶段二：优先从新模型 unit.equipState（数组）构建装备槽
@@ -153,6 +168,9 @@ class EquipmentDurability {
         let remaining = incomingDamage;
         let absorbed = 0;
         const changes = [];
+        // D9/D14：每次抵消上限走适配层（默认 3 = 现行行为值，公式语义不变）
+        const armorAbsorbPerHit = rulesAdapter.getRule('armor_absorb_per_hit');
+        const specialArmorReduction = rulesAdapter.getRule('special_armor_reduction');
 
         // 阶段二：防具/背包作为独立伤害吸收槽，每次分担 3 点（扣减独立 HP 与耐久）
         const armorSlots = ['left_hand', 'right_hand', 'extra'].filter(
@@ -162,7 +180,7 @@ class EquipmentDurability {
         for (const slot of armorSlots) {
             if (remaining <= 0) break;
             const armor = state[slot];
-            const absorbAmount = Math.min(remaining, 3); // 每个吸收槽每次最多分担 3 点伤害
+            const absorbAmount = Math.min(remaining, armorAbsorbPerHit); // 每个吸收槽每次最多分担 3 点伤害
             remaining -= absorbAmount;
             absorbed += absorbAmount;
             armor.durability -= 1;
@@ -190,7 +208,7 @@ class EquipmentDurability {
 
         // 2. 全覆式装甲抵消（kinetic 实体武器）
         if (remaining > 0 && state.special_full_armor > 0 && dk === 'kinetic') {
-            const absorbAmount = Math.min(remaining, 3);
+            const absorbAmount = Math.min(remaining, specialArmorReduction);
             remaining -= absorbAmount;
             absorbed += absorbAmount;
             state.special_full_armor -= 1;
@@ -209,7 +227,7 @@ class EquipmentDurability {
 
         // 3. 抗性涂层抵消（beam 光束武器，含 energy/laser/em 别名）
         if (remaining > 0 && state.special_coating > 0 && dk === 'beam') {
-            const absorbAmount = Math.min(remaining, 3);
+            const absorbAmount = Math.min(remaining, specialArmorReduction);
             remaining -= absorbAmount;
             absorbed += absorbAmount;
             state.special_coating -= 1;
@@ -296,6 +314,203 @@ class EquipmentDurability {
     }
 
     /**
+     * 把 _state 槽位的耐久/HP/损坏状态同步回 unit.equipState（供前端耐久条与属性拦截读取）。
+     * 只在新接口（按回合 / 按结算链）里调用，不改任何既有读取点。
+     * @private
+     */
+    _syncEquipState(unit, equipData) {
+        if (!unit || !equipData || equipData._idx == null || equipData._idx < 0) return;
+        if (!Array.isArray(unit.equipState) || !unit.equipState[equipData._idx]) return;
+        const target = unit.equipState[equipData._idx];
+        const dur = Math.max(0, equipData.durability ?? 0);
+        target.durability = dur;
+        target.destroyed = !!equipData.broken || dur <= 0;
+        if (equipData.hp != null) target.hp = Math.max(0, equipData.hp);
+    }
+
+    /** 载具/背包类型槽（round / usage 接口共用），跳过 special_* 数值槽与默认空槽 */
+    _isRoundConsumable(equipData) {
+        return !!equipData && typeof equipData === 'object'
+            && (equipData.type === 'thruster' || equipData.type === 'support')
+            && !equipData.broken && (equipData.durability ?? 0) > 0;
+    }
+
+    /** 按槽位扣一次耐久并回写 equipState，返回扣减明细（便于写战报） */
+    _consumeSlot(unit, slot, cost) {
+        const eq = this._state[unit.id || unit.unit_id][slot];
+        const before = eq.durability ?? 0;
+        const res = this.consumeDurability(unit, slot, cost);
+        const after = eq.durability ?? 0;
+        this._syncEquipState(unit, eq);
+        return {
+            slot,
+            type: eq.type,
+            before,
+            after,
+            consumed: res.consumed,
+            broken: res.broken || after <= 0,
+        };
+    }
+
+    /**
+     * ★ 2026-12-03 用户裁定（总计划 §9.7.3 / 任务书 D8）：
+     *   载具（thruster）与背包（support）每过「自己一个回合」扣 1 点耐久，
+     *   与该回合是否被攻击无关；设定器「耐久度 = 可被攻击次数」口径作废。
+     *   武器 / 防具 / Royroy 不受此方法影响（按 type 精确过滤）。
+     *
+     * 边界：本方法只负责「扣 1 次」，「谁的回合结束」由调用方决定；
+     *       接线（backend-gateway 回合结束调用点）由第二波主代理完成，本波不触碰。
+     *
+     * @param {Object} unit - 单位
+     * @returns {{ round_cost:number, changes:Array<Object>, total_consumed:number, message:string }}
+     */
+    consumeRoundDurability(unit) {
+        const empty = { round_cost: 0, changes: [], total_consumed: 0, message: '' };
+        if (!unit) return empty;
+        this._ensureRegistered(unit);
+        const uid = unit.id || unit.unit_id;
+        if (!this._state[uid]) return empty;
+
+        const cost = rulesAdapter.getRule('round_durability_cost');
+        const changes = [];
+        for (const slot of Object.keys(this._state[uid])) {
+            if (this.isLocked(unit, slot)) continue;
+            const eq = this._state[uid][slot];
+            if (!this._isRoundConsumable(eq)) continue;
+            changes.push(this._consumeSlot(unit, slot, cost));
+        }
+        const total = changes.reduce((s, c) => s + c.consumed, 0);
+        return {
+            round_cost: cost,
+            changes,
+            total_consumed: total,
+            message: `回合耐久结算：载具/背包 ${changes.length} 个槽位各扣 ${cost}，共 ${total} 点`,
+        };
+    }
+
+    /**
+     * ★ D13：登记「本次结算链中数值被读到的装备槽位」。
+     *   只登记、绝不扣减；真正的扣减发生在结算成功后调用 commitUsage()。
+     *   Set 去重：同一结算链里同一槽位被读到多次也只扣 1。
+     *   预览/预演同样可以调用本方法登记（登记无副作用），但必须走
+     *   commitUsage(unit, settlementId, { preview: true }) 才会「不扣」。
+     *   既有「装备数值参与结算」的读取点（getActiveEquipment 等）本波不改行为。
+     *
+     * @param {Object} unit - 单位
+     * @param {string} slot - 被读到的装备槽位名
+     * @returns {{ registered:boolean, slot:string, pending:string[], reason?:string }}
+     */
+    registerUsage(unit, slot) {
+        const noop = (reason) => ({ registered: false, slot: slot || null, pending: [], reason });
+        if (!unit || !slot) return noop('missing_unit_or_slot');
+        this._ensureRegistered(unit);
+        const uid = unit.id || unit.unit_id;
+        if (!this._state[uid]) return noop('unregistered_unit');
+        if (!this._pendingUsage[uid]) this._pendingUsage[uid] = new Set();
+        const pending = this._pendingUsage[uid];
+
+        const eq = this._state[uid][slot];
+        if (!eq || typeof eq !== 'object') return { registered: false, slot, pending: [...pending], reason: 'unknown_slot' };
+        if (this.isLocked(unit, slot) || eq.broken || (eq.durability ?? 0) <= 0) {
+            return { registered: false, slot, pending: [...pending], reason: 'unavailable_slot' };
+        }
+        const before = pending.size;
+        pending.add(slot); // Set 去重
+        return {
+            registered: pending.size > before,
+            slot,
+            pending: [...pending],
+            ...(pending.size === before ? { reason: 'already_registered' } : {}),
+        };
+    }
+
+    /**
+     * ★ D13：结算成功后提交本次结算链的装备使用登记，每槽扣 1、同一 settlementId 不重复扣。
+     *   - 预览/预演：传 options.preview=true（或 dryRun=true / commit=false）→ 只返回计划扣减
+     *     明细，绝不写状态、不标记 settlementId，后续真实结算仍可正常扣。
+     *   - 同一 settlementId 重复调用 → 直接返回 committed:false，不再扣第二次。
+     *   - 结算失败根本不要调用本方法（登记留在 pending，可用 discardUsage 丢弃）。
+     *   返回扣减明细（changes）便于写战报。
+     *
+     * @param {Object} unit - 单位
+     * @param {string|number} settlementId - 本次结算链唯一 id
+     * @param {Object} [options] - { preview?:boolean, dryRun?:boolean, commit?:boolean }
+     * @returns {{ committed:boolean, preview:boolean, settlementId:string|null,
+     *            changes:Array<Object>, planned?:Array<Object>, total_consumed:number,
+     *            reason:string|null, message:string }}
+     */
+    commitUsage(unit, settlementId, options = {}) {
+        const preview = !!(options && (options.preview || options.dryRun || options.commit === false));
+        const detail = {
+            committed: false,
+            preview,
+            settlementId: settlementId == null ? null : String(settlementId),
+            changes: [],
+            total_consumed: 0,
+            reason: null,
+            message: '',
+        };
+        if (!unit) { detail.reason = 'missing_unit'; return detail; }
+        if (settlementId == null || settlementId === '') { detail.reason = 'missing_settlement_id'; return detail; }
+        this._ensureRegistered(unit);
+        const uid = unit.id || unit.unit_id;
+        if (!this._state[uid]) { detail.reason = 'unregistered_unit'; return detail; }
+        const sid = String(settlementId);
+        if (!this._committedSettlements[uid]) this._committedSettlements[uid] = new Set();
+
+        const pending = this._pendingUsage[uid] ? [...this._pendingUsage[uid]] : [];
+        // 同一 settlementId 不重复扣：幂等返回，并清掉本链登记，防止泄漏到下一次结算
+        if (this._committedSettlements[uid].has(sid)) {
+            delete this._pendingUsage[uid];
+            detail.reason = 'duplicate_settlement';
+            detail.message = `结算 ${sid} 已提交过，本次不重复扣减`;
+            return detail;
+        }
+
+        const cost = rulesAdapter.getRule('usage_durability_cost');
+        if (preview) {
+            // 预览/预演：只给计划明细，不扣、不标记、不清 pending（真实结算随后照常提交）
+            detail.planned = pending.map((slot) => {
+                const eq = this._state[uid][slot];
+                return {
+                    slot,
+                    type: eq && typeof eq === 'object' ? eq.type : null,
+                    before: eq && typeof eq === 'object' ? (eq.durability ?? 0) : 0,
+                    would_consume: cost,
+                };
+            });
+            detail.reason = 'preview_no_commit';
+            detail.message = `预览结算 ${sid}：计划扣减 ${detail.planned.length} 个槽位（未实际扣减）`;
+            return detail;
+        }
+
+        for (const slot of pending) {
+            if (this.isLocked(unit, slot)) continue;
+            const eq = this._state[uid][slot];
+            if (!eq || typeof eq !== 'object' || eq.broken || (eq.durability ?? 0) <= 0) continue;
+            detail.changes.push(this._consumeSlot(unit, slot, cost));
+        }
+        detail.total_consumed = detail.changes.reduce((s, c) => s + c.consumed, 0);
+        this._committedSettlements[uid].add(sid);
+        delete this._pendingUsage[uid];
+        detail.committed = true;
+        detail.message = `结算 ${sid} 装备使用登记：${detail.changes.length} 个槽位各扣 ${cost}，共 ${detail.total_consumed} 点`;
+        return detail;
+    }
+
+    /**
+     * 丢弃未提交的登记（预览结束 / 结算链失败时清理，避免残留槽位泄漏到下一次结算）。
+     * 绝不扣减任何耐久。
+     */
+    discardUsage(unit) {
+        if (!unit) return { discarded: 0 };
+        const uid = unit.id || unit.unit_id;
+        const n = this._pendingUsage[uid] ? this._pendingUsage[uid].size : 0;
+        delete this._pendingUsage[uid];
+        return { discarded: n };
+    }
+
+    /**
      * 装备耐久度归零 → 移除加成
      * @private
      */
@@ -331,8 +546,8 @@ class EquipmentDurability {
                 unit.shield = Math.max(0, (unit.shield || 0) - equipData.defense);
                 break;
             case 'thruster':
-                // 载具损坏：移除机动加成
-                unit.mobility = Math.max(0, (unit.mobility || 0) - Math.floor((equipData.durability || 0) * 0.5));
+                // 载具损坏：移除机动加成（折算系数走适配层，默认值 0.5 = 现行行为，语义不变）
+                unit.mobility = Math.max(0, (unit.mobility || 0) - Math.floor((equipData.durability || 0) * rulesAdapter.getRule('thruster_broken_mobility_factor')));
                 break;
             case 'support':
                 // 背包损坏：移除辅助加成
@@ -426,6 +641,9 @@ class EquipmentDurability {
     reset() {
         this._state = {};
         this._locks = {};
+        // D13：结算登记 / 已提交集合一并清空，避免跨局残留
+        this._pendingUsage = {};
+        this._committedSettlements = {};
     }
 }
 
