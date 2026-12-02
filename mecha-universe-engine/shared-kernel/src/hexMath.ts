@@ -80,8 +80,12 @@ export function getNeighbors(q: number, r: number): HexCoord[] {
 
 /**
  * 枚举以 (centerQ, centerR) 为中心、半径 range 内的所有格（含中心）。
- * 基于 axial/cube 范围环（满足 |q|+|r|+|s| <= range 的六边形范围），
- * 与 hexDistance 同源，可直接用于「射程可达格枚举」「辐射范围 aoe_radius 枚举」。
+ * ★ 2026-12-02 改造（方案乙·全量过滤）：遍历中心周围 (2R+1)² 候选矩形，
+ * 逐格用 hexDistance（本文件唯一测距真相）判定 <= range 才收录。
+ * 旧实现按 axial 范围环枚举后，把 axial 偏移直接加到 offset 中心上，
+ * 缺少 axial→offset 回转，导致「数量对、位置错」（R(R+1)/2 格误入 + 同数漏格）。
+ * 性能：R=5 仅 121 次距离计算，20×20 / 100×100 地图均可忽略。
+ * 与 frontend/src/utils/hexUtils.js 的同名函数逐字一致。
  */
 export function getHexesInRange(
   centerQ: number,
@@ -89,13 +93,14 @@ export function getHexesInRange(
   range: number,
 ): HexCoord[] {
   const results: HexCoord[] = [];
-  for (let q = -range; q <= range; q++) {
-    for (
-      let r = Math.max(-range, -q - range);
-      r <= Math.min(range, -q + range);
-      r++
-    ) {
-      results.push({ q: centerQ + q, r: centerR + r });
+  for (let dq = -range; dq <= range; dq++) {
+    for (let dr = -range; dr <= range; dr++) {
+      const q = centerQ + dq;
+      const r = centerR + dr;
+      // 唯一判定口径：与 hexDistance 同源，杜绝「画圈器」与「尺子」分叉
+      if (hexDistance(centerQ, centerR, q, r) <= range) {
+        results.push({ q, r });
+      }
     }
   }
   return results;
