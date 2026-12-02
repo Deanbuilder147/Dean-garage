@@ -1243,17 +1243,59 @@ function testRangeSkills(raw: any): any[] {
   return out;
 }
 
-function testRangeEquipment(stats: any): Record<string, any> {
-  const mobility = testRangeNum(stats.mobility, 8, 0, 99);
-  const common = { hp: 100, maxHp: 100, durability: 100, maxDurability: 100, destroyed: false };
+// 靶场机体四维（格斗/射击/结构/机动）清洗；兼容旧版「直接结算值」配置反推四维
+function testRangeCore(raw: any, fallback: any): any {
+  if (raw && raw.格斗 === undefined && raw.结构 === undefined && raw.attack !== undefined) {
+    const oldRange = testRangeNum(raw.range, 3, 1, 20);
+    return {
+      格斗: testRangeNum(Math.floor((Number(raw.attack) - 5) / 2), fallback.格斗, 0, 999),
+      射击: testRangeNum((oldRange - 1) * 25, fallback.射击, 0, 999),
+      结构: testRangeNum(Math.floor((Number(raw.hp) - 20) / 5), fallback.结构, 0, 999),
+      机动: testRangeNum(raw.mobility, fallback.机动, 0, 999),
+    };
+  }
   return {
-    body: { ...common, slot: 'main', name: '测试机体', type: '机体', normalizedType: '机体', 机动: mobility, hp: stats.hp, maxHp: stats.hp },
-    left: { ...common, slot: 'left', name: '测试近战武器', type: '武器', normalizedType: '武器', 格斗: stats.attack, 射击: 0, defense: 0 },
-    right: { ...common, slot: 'right', name: '测试远程武器', type: '武器', normalizedType: '武器', 格斗: 0, 射击: stats.attack, defense: 0 },
-    extra: { ...common, slot: 'extra', name: '测试追加武器', type: '武器', normalizedType: '武器', 格斗: stats.attack, 射击: stats.attack, defense: 0 },
-    armor: { ...common, slot: 'armor', name: '测试装甲', type: '防具', normalizedType: '防具', defense: stats.defense, 防御: stats.defense },
-    backpack: { ...common, slot: 'backpack', name: '测试推进背包', type: '背包', normalizedType: '背包', 机动: mobility },
-    royroy: { ...common, slot: 'royroy', name: '测试浮游辅机', type: '跟随', normalizedType: '跟随', 格斗: stats.attack, 射击: stats.attack },
+    格斗: testRangeNum(raw?.格斗, fallback.格斗, 0, 999),
+    射击: testRangeNum(raw?.射击, fallback.射击, 0, 999),
+    结构: testRangeNum(raw?.结构, fallback.结构, 0, 999),
+    机动: testRangeNum(raw?.机动, fallback.机动, 0, 999),
+  };
+}
+
+// 四维 → 战斗层 UnitStats（宪法红线公式，与单位编辑器 normalizeForm / excel-schema-normalizer 同口径）
+// 攻击=总格斗*2+5；HP=结构*5+20；护甲=floor(结构*0.25)；射程=1+floor(总射击/25)；
+// 移动力/机动基准=机体机动；防御与护盾按现行规则恒为 0。
+function testRangeStatsFromCore(core: any): any {
+  const hp = core.结构 * 5 + 20;
+  return {
+    hp, maxHp: hp,
+    armor: Math.floor(core.结构 * 0.25),
+    shield: 0,
+    attack: core.格斗 * 2 + 5,
+    defense: 0,
+    speed: core.机动,
+    mobility: core.机动,
+    range: 1 + Math.floor(core.射击 / 25),
+  };
+}
+
+// 完整 7 部件装备：主机体承载四维，其余部件四维置 0，
+// 保证「总格斗/总射击」恰为用户填写值；部件结构值保留以支撑装备耐久与抗性链路。
+function testRangeEquipment(core: any, stats: any): Record<string, any> {
+  const common = { hp: 100, maxHp: 100, durability: 100, maxDurability: 100, destroyed: false };
+  const zero = { 格斗: 0, 射击: 0, 结构: 0, 机动: 0 };
+  return {
+    body: { ...common, ...zero, slot: 'main', name: '测试机体', type: '机体', normalizedType: '机体',
+      格斗: core.格斗, 射击: core.射击, 结构: core.结构, 机动: core.机动, hp: stats.hp, maxHp: stats.hp },
+    left: { ...common, ...zero, slot: 'left', name: '测试近战武器', type: '武器', normalizedType: '武器', defense: 0 },
+    right: { ...common, ...zero, slot: 'right', name: '测试远程武器', type: '武器', normalizedType: '武器', defense: 0 },
+    extra: { ...common, ...zero, slot: 'extra', name: '测试追加武器', type: '武器', normalizedType: '武器', defense: 0 },
+    armor: { ...common, ...zero, slot: 'armor', name: '测试装甲', type: '防具', normalizedType: '防具',
+      结构: core.结构, defense: 0, 防御: 0, isShield: true },
+    backpack: { ...common, ...zero, slot: 'backpack', name: '测试推进背包', type: '背包', normalizedType: '背包',
+      结构: core.结构, isShield: true },
+    royroy: { ...common, ...zero, slot: 'royroy', name: '测试浮游辅机', type: '跟随', normalizedType: '跟随',
+      结构: core.结构 },
   };
 }
 
@@ -1278,18 +1320,9 @@ function buildTestRangeBattle(battleId: string, ownerId: string, config: any): a
     generation_status: GenerationStatus.COMPLETED,
   };
   const tester = config?.tester || {};
-  const testerStats = {
-    hp: testRangeNum(tester.hp, 100, 1, 9999),
-    maxHp: testRangeNum(tester.hp, 100, 1, 9999),
-    armor: testRangeNum(tester.armor, 0, 0, 999),
-    shield: 0,
-    speed: testRangeNum(tester.mobility, 8, 0, 99),
-    attack: testRangeNum(tester.attack, 30, 0, 999),
-    defense: testRangeNum(tester.defense, 20, 0, 999),
-    mobility: testRangeNum(tester.mobility, 8, 0, 99),
-    range: testRangeNum(tester.range, 6, 1, 20),
-  };
-  const parts = testRangeEquipment(testerStats);
+  const testerCore = testRangeCore(tester, { 格斗: 12, 射击: 60, 结构: 16, 机动: 8 });
+  const testerStats = testRangeStatsFromCore(testerCore);
+  const parts = testRangeEquipment(testerCore, testerStats);
   const testerUnit = createBattleUnit({
     unitId: 'test-mecha',
     matrixId: 'test-mecha',
@@ -1311,32 +1344,24 @@ function buildTestRangeBattle(battleId: string, ownerId: string, config: any): a
     parts,
     equipped_tags: Array.isArray(tester.equipped_tags) ? tester.equipped_tags : [],
     range: testerStats.range,
-    main_射击: testerStats.attack,
-    main_格斗: testerStats.attack,
-    main_机动: testerStats.mobility,
+    main_射击: testerCore.射击,
+    main_格斗: testerCore.格斗,
+    main_机动: testerCore.机动,
   });
-  // 靶场允许直接校准数值；装备仍完整保留，供词条条件与装备耐久链路消费。
+  // 靶场移动力按机体机动直接校准；装备仍完整保留，供词条条件与装备耐久链路消费。
   testerUnit.mobility = testerStats.mobility;
   testerUnit.moveRange = testerStats.mobility;
   testerUnit.currentStats.mobility = testerStats.mobility;
-  (testerUnit as any).armor = testRangeNum(tester.armor, 0, 0, 999);
-  (testerUnit as any).energy = testRangeNum(tester.energy, 10, 0, 999);
+  (testerUnit as any).main_结构 = testerCore.结构;
+  (testerUnit as any).armor = testerStats.armor;
+  (testerUnit as any).energy = 10;
 
   const targetConfigs = Array.isArray(config?.targets) ? config.targets.slice(0, 12) : [];
   const targets = targetConfigs.map((raw: any, index: number) => {
     const friendly = raw?.faction === 'friend' || raw?.faction === 'earth';
-    const stats = {
-      hp: testRangeNum(raw?.hp, 100, 1, 9999),
-      maxHp: testRangeNum(raw?.hp, 100, 1, 9999),
-      armor: testRangeNum(raw?.armor, 0, 0, 999),
-      shield: 0,
-      speed: testRangeNum(raw?.mobility, 5, 0, 99),
-      attack: testRangeNum(raw?.attack, 20, 0, 999),
-      defense: testRangeNum(raw?.defense, 10, 0, 999),
-      mobility: testRangeNum(raw?.mobility, 5, 0, 99),
-      range: testRangeNum(raw?.range, 3, 1, 20),
-    };
-    const targetParts = testRangeEquipment(stats);
+    const core = testRangeCore(raw, { 格斗: 8, 射击: 25, 结构: 16, 机动: 5 });
+    const stats = testRangeStatsFromCore(core);
+    const targetParts = testRangeEquipment(core, stats);
     const unit = createBattleUnit({
       unitId: `target-${index + 1}`,
       matrixId: `target-${index + 1}`,
@@ -1358,15 +1383,16 @@ function buildTestRangeBattle(battleId: string, ownerId: string, config: any): a
       parts: targetParts,
       equipped_tags: [],
       range: stats.range,
-      main_射击: stats.attack,
-      main_格斗: stats.attack,
-      main_机动: stats.mobility,
+      main_射击: core.射击,
+      main_格斗: core.格斗,
+      main_机动: core.机动,
     });
     unit.mobility = stats.mobility;
     unit.moveRange = stats.mobility;
     unit.currentStats.mobility = stats.mobility;
-    (unit as any).armor = testRangeNum(raw?.armor, 0, 0, 999);
-    (unit as any).energy = testRangeNum(raw?.energy, 5, 0, 999);
+    (unit as any).main_结构 = core.结构;
+    (unit as any).armor = stats.armor;
+    (unit as any).energy = 10;
     return unit;
   });
 

@@ -45,17 +45,26 @@
         </div>
 
         <div v-if="testTab==='tester'" class="trp-body">
-          <p class="trp-tip">测试机固定位于地图中央附近，装备与词条只存在于当前测试战局。</p>
+          <p class="trp-tip">测试机固定位于地图中央附近，装备与词条只存在于当前测试战局。下方按正式机体属性四维填写。</p>
           <div class="trp-grid">
             <label>坐标列<input type="number" min="0" max="19" v-model.number="testerDraft.q"></label>
             <label>坐标行<input type="number" min="0" max="19" v-model.number="testerDraft.r"></label>
-            <label>生命值<input type="number" min="1" v-model.number="testerDraft.hp"></label>
-            <label>护甲<input type="number" min="0" v-model.number="testerDraft.armor"></label>
-            <label>攻击<input type="number" min="0" v-model.number="testerDraft.attack"></label>
-            <label>防御<input type="number" min="0" v-model.number="testerDraft.defense"></label>
-            <label>机动<input type="number" min="0" v-model.number="testerDraft.mobility"></label>
-            <label>能量<input type="number" min="0" v-model.number="testerDraft.energy"></label>
-            <label>基础射程<input type="number" min="1" max="20" v-model.number="testerDraft.range"></label>
+            <label>格斗<input type="number" min="0" max="999" v-model.number="testerDraft.格斗"></label>
+            <label>射击<input type="number" min="0" max="999" v-model.number="testerDraft.射击"></label>
+            <label>结构<input type="number" min="0" max="999" v-model.number="testerDraft.结构"></label>
+            <label>机动<input type="number" min="0" max="999" v-model.number="testerDraft.机动"></label>
+          </div>
+          <div class="trp-derived">
+            <div class="trp-derived-title">换算后的战斗属性（自动计算，不可直接填写）</div>
+            <div class="trp-derived-grid">
+              <span>生命值 <b>{{ derivedTester.hp }}</b></span>
+              <span>攻击 <b>{{ derivedTester.attack }}</b></span>
+              <span>护甲 <b>{{ derivedTester.armor }}</b></span>
+              <span>射程 <b>{{ derivedTester.range }}</b></span>
+              <span>移动力 <b>{{ derivedTester.speed }}</b></span>
+              <span>机动基准 <b>{{ derivedTester.mobility }}</b></span>
+            </div>
+            <p class="trp-derived-tip">生命值=结构×5+20 ｜ 攻击=格斗×2+5 ｜ 护甲=⌊结构×0.25⌋ ｜ 射程=1+⌊射击/25⌋ ｜ 移动力=机动。防御与护盾按现行规则恒为 0。</p>
           </div>
           <div class="trp-equipment">完整装备：机体 / 近战武器 / 远程武器 / 追加武器 / 装甲 / 推进背包 / 浮游辅机</div>
           <div class="trp-list-head">
@@ -89,13 +98,17 @@
               <label>阵营<select v-model="target.faction"><option value="enemy">敌军</option><option value="friend">友军</option></select></label>
               <label>坐标列<input type="number" min="0" max="19" v-model.number="target.q"></label>
               <label>坐标行<input type="number" min="0" max="19" v-model.number="target.r"></label>
-              <label>生命值<input type="number" min="1" v-model.number="target.hp"></label>
-              <label>护甲<input type="number" min="0" v-model.number="target.armor"></label>
-              <label>攻击<input type="number" min="0" v-model.number="target.attack"></label>
-              <label>防御<input type="number" min="0" v-model.number="target.defense"></label>
-              <label>机动<input type="number" min="0" v-model.number="target.mobility"></label>
-              <label>能量<input type="number" min="0" v-model.number="target.energy"></label>
-              <label>射程<input type="number" min="1" max="20" v-model.number="target.range"></label>
+              <label>格斗<input type="number" min="0" max="999" v-model.number="target.格斗"></label>
+              <label>射击<input type="number" min="0" max="999" v-model.number="target.射击"></label>
+              <label>结构<input type="number" min="0" max="999" v-model.number="target.结构"></label>
+              <label>机动<input type="number" min="0" max="999" v-model.number="target.机动"></label>
+            </div>
+            <div class="trp-derived compact">
+              <span>HP {{ derivedFor(target).hp }}</span>
+              <span>攻击 {{ derivedFor(target).attack }}</span>
+              <span>护甲 {{ derivedFor(target).armor }}</span>
+              <span>射程 {{ derivedFor(target).range }}</span>
+              <span>移动力 {{ derivedFor(target).speed }}</span>
             </div>
             <details>
               <summary>承接技能参数（{{ (target.skillKeys || []).length }}）</summary>
@@ -597,9 +610,9 @@ const testConfigBusy = ref(false)
 const testConfigStatus = ref('')
 const skillCatalog = ref([])
 const selectedSkillKeys = ref([])
-const testerDraft = reactive({ q: 10, r: 10, hp: 100, armor: 0, attack: 30, defense: 20, mobility: 8, energy: 10, range: 6 })
+const testerDraft = reactive({ q: 10, r: 10, 格斗: 12, 射击: 60, 结构: 16, 机动: 8 })
 let targetLocalSeq = 0
-const targetDrafts = ref([{ localId: ++targetLocalSeq, name: '敌军靶机-1', faction: 'enemy', q: 13, r: 10, hp: 100, armor: 0, attack: 20, defense: 10, mobility: 5, energy: 5, range: 3, skillKeys: [] }])
+const targetDrafts = ref([{ localId: ++targetLocalSeq, name: '敌军靶机-1', faction: 'enemy', q: 13, r: 10, 格斗: 8, 射击: 25, 结构: 16, 机动: 5, skillKeys: [] }])
 const terrainBrush = ref('plain')
 const terrainEditMode = ref(false)
 const terrainPalette = computed(() => Object.entries(UNIVERSAL_TERRAIN_MAP)
@@ -620,6 +633,28 @@ const programRawOpen = reactive({})       // 每条指令是否展开原始 JSON
 const programPaused = ref(false)          // 暂停记录
 let programSeq = 0
 
+// 机体四维 → 战斗层属性换算（口径同单位编辑器 normalizeForm / excel-schema-normalizer）
+// 格斗/射击为「机体+武器」合计值，结构/机动为机体值；防御与护盾按现行规则恒为 0。
+function deriveBattleStats(core) {
+  const 格斗 = Number(core?.格斗) || 0
+  const 射击 = Number(core?.射击) || 0
+  const 结构 = Number(core?.结构) || 0
+  const 机动 = Number(core?.机动) || 0
+  const hp = 结构 * 5 + 20
+  return {
+    hp, maxHp: hp,
+    armor: Math.floor(结构 * 0.25),
+    shield: 0,
+    attack: 格斗 * 2 + 5,
+    defense: 0,
+    speed: 机动,
+    mobility: 机动,
+    range: 1 + Math.floor(射击 / 25),
+  }
+}
+const derivedTester = computed(() => deriveBattleStats(testerDraft))
+function derivedFor(target) { return deriveBattleStats(target) }
+
 function addTarget() {
   if (targetDrafts.value.length >= 12) return
   const index = targetDrafts.value.length
@@ -627,7 +662,7 @@ function addTarget() {
     localId: ++targetLocalSeq,
     name: `敌军靶机-${index + 1}`,
     faction: 'enemy', q: 13 + (index % 4), r: 10 + Math.floor(index / 4),
-    hp: 100, armor: 0, attack: 20, defense: 10, mobility: 5, energy: 5, range: 3, skillKeys: [],
+    格斗: 8, 射击: 25, 结构: 16, 机动: 5, skillKeys: [],
   })
 }
 function removeTarget(index) { targetDrafts.value.splice(index, 1) }
@@ -837,11 +872,15 @@ const programSkillSections = computed(() => {
 
 function testRangePayload() {
   return {
-    tester: { ...testerDraft, skills: skillsForKeys(selectedSkillKeys.value), equipped_tags: selectedSkillKeys.value },
+    tester: {
+      q: testerDraft.q, r: testerDraft.r,
+      格斗: testerDraft.格斗, 射击: testerDraft.射击, 结构: testerDraft.结构, 机动: testerDraft.机动,
+      skills: skillsForKeys(selectedSkillKeys.value),
+      equipped_tags: selectedSkillKeys.value
+    },
     targets: targetDrafts.value.map(t => ({
       name: t.name, faction: t.faction, q: t.q, r: t.r,
-      hp: t.hp, armor: t.armor, attack: t.attack, defense: t.defense,
-      mobility: t.mobility, energy: t.energy, range: t.range,
+      格斗: t.格斗, 射击: t.射击, 结构: t.结构, 机动: t.机动,
       skills: skillsForKeys(t.skillKeys),
     })),
   }
@@ -6654,6 +6693,13 @@ function onDiceKeyDown(e) {
 .trp-grid input, .trp-grid select { width: 100%; box-sizing: border-box; padding: 6px 8px; color: #e9f6ff; background: #091c2b; border: 1px solid rgba(120,190,230,.28); border-radius: 3px; outline: none; }
 .trp-grid input:focus, .trp-grid select:focus { border-color: #ffb000; }
 .trp-equipment { margin: 12px 0; padding: 8px 10px; color: #b8d4e5; font-size: 11px; line-height: 1.6; background: rgba(54,197,240,.07); border-left: 2px solid #36c5f0; }
+.trp-derived { margin: 12px 0 0; padding: 9px 10px; background: rgba(255,176,0,.06); border: 1px solid rgba(255,176,0,.22); border-radius: 3px; }
+.trp-derived-title { color: #ffd479; font-size: 11px; font-weight: 700; margin-bottom: 7px; }
+.trp-derived-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px 8px; color: #a9c6d8; font-size: 11px; }
+.trp-derived-grid b { color: #e9f6ff; font-weight: 700; }
+.trp-derived-tip { margin: 8px 0 0; color: #7e9db1; font-size: 10px; line-height: 1.6; }
+.trp-derived.compact { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0 0; padding: 7px 9px; color: #a9c6d8; font-size: 11px; }
+.trp-derived.compact span { white-space: nowrap; }
 .trp-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 8px; color: #ffd479; font-size: 12px; }
 .trp-list-head button, .trp-target-head button { padding: 4px 8px; color: #bde9ff; background: rgba(54,197,240,.12); border: 1px solid rgba(54,197,240,.35); cursor: pointer; }
 .trp-skill-list { display: flex; flex-direction: column; gap: 2px; }
