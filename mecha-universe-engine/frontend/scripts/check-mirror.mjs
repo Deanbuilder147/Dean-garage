@@ -13,12 +13,18 @@
  *     （DEFAULT_RANGE_BY_CATEGORY / DEFAULT_MIN_RANGE_BY_CATEGORY）
  *  3. 等距基准：shared-kernel 无副本，但 hexUtils.ISO_DEFAULTS 属前端唯一真相，
  *     这里仅做结构性 sanity（字段齐全，不跨端比对）。
+ *  4. ★ 2026-12-03 新增「散落射程表数值正确性」扫描：
+ *     历史上射程基准表在 8 处出现（1 权威 + 1 镜像 + 6 处组件/路由内的硬编码副本），
+ *     而本脚本原先只校验前 2 处，导致 NewBattleView / NewTestRangeView 里的
+ *     `ranged: 6` 长期无人发现（缺陷 B9：远程权威值一直是 3）。
+ *     该段不要求消灭副本，只强制**任何本地射程表不得与权威值冲突**，
+ *     并拒绝非法分类键（support / special 不是合法类型）。
  *
  * 解析策略：用轻量正则从 TS/JS 源里抽取具名 const 对象，做 JSON 深比较。
  * 不依赖任何第三方包，纯 Node 内置。
  */
 
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 
@@ -161,6 +167,90 @@ try {
   }
 } catch (e) {
   log(`  ✗ [等距] 校验异常: ${e.message}`)
+  failures++
+}
+
+// 4. ★ 散落射程表：数值必须与权威一致（防 B9 复发）
+try {
+  const skSrc = read('shared-kernel/src/hexMath.ts')
+  const AUTHORITY = extractObject(skSrc, 'DEFAULT_RANGE_BY_CATEGORY') || { melee: 1, ranged: 3, auto: 0 }
+  const LEGAL_KEYS = new Set(['melee', 'ranged', 'auto', 'automation'])
+  // 权威与已受 §2 约束的镜像无需重复扫描
+  const SKIP = new Set([
+    'shared-kernel/src/hexMath.ts',
+    'frontend/src/utils/hexUtils.js',
+  ])
+  const SCAN_DIRS = ['frontend/src', 'backend-gateway/src', 'services']
+  const SCAN_EXT = /\.(js|mjs|cjs|ts|vue)$/
+  // 只认「具名变量声明」形态的射程表：`const NAME[: Type] = { melee: N, ranged: N, ... }`。
+  // 内联对象字面量（如测试里的 `{ attacker: { melee: 8, ranged: 5 } }` 单位属性）不算射程表，
+  // 否则会把「单位攻击力属性」误判为射程基准（已实测出现的误报）。
+  const NEEDLE = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+?)?=\s*\{\s*melee\s*:\s*(-?\d+)\s*,\s*ranged\s*:\s*(-?\d+)([^}]*)\}/g
+
+  const walk = (relDir, out) => {
+    const abs = resolve(ROOT, relDir)
+    if (!existsSync(abs)) return
+    for (const ent of readdirSync(abs, { withFileTypes: true })) {
+      if (ent.name === 'node_modules' || ent.name === 'dist' || ent.name.startsWith('.')) continue
+      const rel = relDir + '/' + ent.name
+      if (ent.isDirectory()) walk(rel, out)
+      else if (SCAN_EXT.test(ent.name)) out.push(rel)
+    }
+  }
+  const files = []
+  for (const d of SCAN_DIRS) walk(d, files)
+
+  let scanned = 0
+  const drift = []
+  const warns = []
+  for (const rel of files) {
+    if (SKIP.has(rel)) continue
+    const src = read(rel)
+    NEEDLE.lastIndex = 0
+    let m
+    while ((m = NEEDLE.exec(src))) {
+      scanned++
+      const name = m[1]
+      const melee = Number(m[2])
+      const ranged = Number(m[3])
+      const tail = m[4] || ''
+      const line = src.slice(0, m.index).split('\n').length
+      if (melee !== AUTHORITY.melee || ranged !== AUTHORITY.ranged) {
+        drift.push(
+          `  ✗ [射程散落表] ${rel}:${line} ${name} 与权威冲突 ` +
+          `melee=${melee}/ranged=${ranged}，权威 melee=${AUTHORITY.melee}/ranged=${AUTHORITY.ranged}`,
+        )
+        continue
+      }
+      // 非法分类键：support / special 不是合法射程类型（见 hexMath.ts 注释）。
+      // 这两处现存于 backend-gateway/src/routes/glossary.ts 的**旧数据兼容表**（均带 `?? 3` 兜底），
+      // 直接删键会改变历史 cast_range 迁移数值，故此处仅告警不阻断；属已登记数据层待清理项。
+      const extra = [...tail.matchAll(/\b([a-z_]+)\s*:/g)]
+        .map((x) => x[1])
+        .filter((k) => !LEGAL_KEYS.has(k))
+      if (extra.length) {
+        warns.push(
+          `  ⚠ [射程散落表] ${rel}:${line} ${name} 含非法分类键 ${[...new Set(extra)].join('/')}` +
+          `（合法仅 melee / ranged / auto；兼容兜底中，待数据层清理）`,
+        )
+      }
+    }
+  }
+  if (drift.length) {
+    drift.forEach(log)
+    warns.forEach(log)
+    log(`     共扫描 ${scanned} 处本地射程表，${drift.length} 处数值与权威冲突，${warns.length} 处告警`)
+    failures += drift.length
+  } else {
+    warns.forEach(log)
+    log(
+      `  ✓ [射程散落表] ${scanned} 处本地射程表数值均与权威一致` +
+      `（melee=${AUTHORITY.melee}/ranged=${AUTHORITY.ranged}）` +
+      (warns.length ? `，${warns.length} 处非阻断告警` : ''),
+    )
+  }
+} catch (e) {
+  log(`  ✗ [射程散落表] 校验异常: ${e.message}`)
   failures++
 }
 

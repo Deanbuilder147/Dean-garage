@@ -401,7 +401,7 @@
 import { ref, inject, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { drawHexPath, drawGroundItemToken } from '../utils/hexDraw.js'
 import { useBattleDeploy } from '@/battle/useBattleDeploy.js'
-import { HEX_WIDTH, HEX_HEIGHT, HEX_APOTHEM, HEX_RADIUS, DEFAULT_SPACING_H, DEFAULT_SPACING_V, DEFAULT_OFFSET_FACTOR, getHexNeighbors, hexDistance, getHexesInRange, TERRAIN_COLORS, UNIVERSAL_TERRAIN_MAP, convertMapFormat, ISO_DEFAULTS, pointyTopCenter, pointyTopToHex, computeDirection, syncTerrainFromGlossary } from '../utils/hexUtils.js'
+import { HEX_WIDTH, HEX_HEIGHT, HEX_APOTHEM, HEX_RADIUS, DEFAULT_SPACING_H, DEFAULT_SPACING_V, DEFAULT_OFFSET_FACTOR, getHexNeighbors, hexDistance, getHexesInRange, TERRAIN_COLORS, UNIVERSAL_TERRAIN_MAP, convertMapFormat, ISO_DEFAULTS, pointyTopCenter, pointyTopToHex, computeDirection, syncTerrainFromGlossary, DEFAULT_RANGE_BY_CATEGORY, getSkillRangeFields } from '../utils/hexUtils.js'
 import HexGridCanvasEngine from '../components/HexGridCanvasEngine.vue'
 import ShapedCanvas from '../components/ShapedCanvas.vue'
 import { HEX_FRAME_VIEWBOX, buildFramePoints, DEFAULT_FRAME_LENGTHS } from '../utils/shapeFrames.js'
@@ -808,10 +808,10 @@ function getPassiveSkillDesc(skill) {
       baseDesc = `放弃移动，获得固定伤害加成+${gs.bonus}`
       break
     case 'throw':
-      baseDesc = `主动：射程1~${gs.max_range}格，目标周围辐射范围${gs.aoe_range}格所有目标下次伤害+${gs.value}`
+      baseDesc = `主动：射程1~${getSkillRangeFields(gs).maxRange}格，目标周围辐射范围${gs.aoe_range}格所有目标下次伤害+${gs.value}`
       break
     case 'sweep':
-      baseDesc = `主动：扇形射程${gs.max_range}格攻击，不进行机动值判定。精准命中单体造成伤害${gs.damage_modifier_precise}，射程内所有目标伤害由所有目标均摊`
+      baseDesc = `主动：扇形射程${getSkillRangeFields(gs).maxRange}格攻击，不进行机动值判定。精准命中单体造成伤害${gs.damage_modifier_precise}，射程内所有目标伤害由所有目标均摊`
       break
     case 'duel':
       baseDesc = `双方在攻击范围内且HP<对方${gs.stat_comparison}时触发，攻击力高者胜`
@@ -907,14 +907,14 @@ function getActiveSkillTooltip(skill) {
       base = `${skill.name}: 放弃移动，固定伤害加成 +${gs.bonus}`
       break
     case 'sweep':
-      base = `${skill.name}: 扇形${gs.max_range}格范围，精准伤害${gs.damage_modifier_precise}`
+      base = `${skill.name}: 扇形${getSkillRangeFields(gs).maxRange}格范围，精准伤害${gs.damage_modifier_precise}`
       break
     case 'throw':
-      base = `${skill.name}: 1~${gs.max_range}格，AOE伤害+${gs.value}`
+      base = `${skill.name}: 1~${getSkillRangeFields(gs).maxRange}格，AOE伤害+${gs.value}`
       break
     // Phase 30: directional_beam 地图炮
     case 'directional_beam':
-      base = `${skill.name}: 前方${gs.cast_range || gs.max_range}格直线范围(宽${gs.beam_width || 1}格)`
+      base = `${skill.name}: 前方${getSkillRangeFields(gs).maxRange}格直线范围(宽${gs.beam_width || 1}格)`
       break
     default:
       base = skill.description || skill.name || ''
@@ -2964,9 +2964,11 @@ const weaponAttrLabel = computed(() => {
 
 // 基础攻击射程：以基础攻击技能自身属性(cast_range)为准，不再使用单位"范围" stat。
 // 范围(range)仅保留作近战/远程分类信号（range>1 视为远程单位）。
-// 数值与 skillExecutor.DEFAULT_RANGE_BY_CATEGORY 对齐（melee=1 / ranged=6）。
-const BASIC_MELEE_RANGE = 1
-const BASIC_RANGED_RANGE = 6
+// 数值唯一真相源 = hexUtils.DEFAULT_RANGE_BY_CATEGORY（镜像自 shared-kernel/src/hexMath.ts：
+// melee=1 / ranged=3 / auto=0）。★ 2026-12-03 修正：本处曾硬编码 ranged=6 并注释自称
+// "与后端对齐"，实际后端权威值一直是 3，属长期错误口径（B9）。禁止在此再写数字字面量。
+const BASIC_MELEE_RANGE = DEFAULT_RANGE_BY_CATEGORY.melee
+const BASIC_RANGED_RANGE = DEFAULT_RANGE_BY_CATEGORY.ranged
 function isBasicRanged(unit) {
   return (unit?.range || 1) > 1
 }
@@ -3026,59 +3028,20 @@ function getSkillRange(skill) {
     // 普通攻击：射程以基础攻击技能属性(cast_range)为准，不再使用单位"范围" stat
     return basicAttackRange(selectedUnit.value)
   }
-  // 优先读取技能自身施加范围字段（与后端 resolveSkillRange 对齐）：
-  // cast_range 为权威攻击距离，缺省时回退 max_range / range_max / range。
-  // 支持数字、"1-3" 字符串、{min,max} 对象。
-  const maxFields = ['cast_range', 'max_range', 'range_max', 'range']
-  for (const f of maxFields) {
-    const v = skill[f]
-    if (v === undefined || v === null) continue
-    if (typeof v === 'number') return v
-    if (typeof v === 'string') {
-      const nums = String(v).split(/[-~]/).map(Number).filter(n => !isNaN(n))
-      if (nums.length) return Math.max(...nums)
-    }
-    if (typeof v === 'object') {
-      if (typeof v.max === 'number') return v.max
-      if (typeof v.min === 'number') return v.min
-    }
-  }
-  if (skill.range_min !== undefined) {
-    return Math.max(skill.range_min, skill.range_max || skill.range_min)
-  }
-  // 默认：近战=1, 远程=技能分类默认射程（不再使用单位"范围" stat）
-  // auto/automation(自动化) 默认 0（仅自身），与后端 DEFAULT_RANGE_BY_CATEGORY 对齐
-  if (skill.category === 'melee') return 1
-  if (skill.category === 'ranged') return BASIC_RANGED_RANGE
-  if (skill.category === 'auto' || skill.category === 'automation') return 0
-  return 1
+  // ★ 2026-12-03 射程口径统一（N05/N06 + 裁定 6.1）：
+  //   唯一真相源 = hexUtils.getSkillRangeFields（镜像 shared-kernel）。
+  //   加法模型 maxRange = 分类基准(melee=1 / ranged=3 / auto=0) + bonus_range。
+  //   ★ 严禁再读 cast_range / max_range / range_max / range —— 这些绝对字段已被裁定制废止，
+  //   引擎侧完全不读；本处若继续读，就会出现"界面调了射程、实战不生效"的假预览。
+  return getSkillRangeFields(skill).maxRange
 }
 
 // 获取技能的最小施放距离（hex距离）— 审计报告 #4 修复：范围预览需排除 min_range 内格
 function getSkillRangeMin(skill) {
   if (!skill) return 0 // 普通攻击无最小距离
-  // 优先读取技能自身最小距离字段（与后端 resolveSkillRange 对齐：
-  // min_cast_range / min_range / range_min，支持数字或 "1-3" 字符串）
-  const minFields = ['min_cast_range', 'min_range', 'range_min']
-  for (const f of minFields) {
-    const v = skill[f]
-    if (v === undefined || v === null) continue
-    if (typeof v === 'number') return v
-    if (typeof v === 'string') {
-      const nums = String(v).split(/[-~]/).map(Number).filter(n => !isNaN(n))
-      if (nums.length) return Math.min(...nums)
-    }
-  }
-  // 范围字符串 "1-3" / {min,max} 对象 → 取 min
-  if (skill.range) {
-    const parts = String(skill.range).split(/[-~]/)
-    const nums = parts.map(Number).filter(n => !isNaN(n))
-    return nums.length ? (nums[0] || 0) : 0
-  }
-  if (skill.cast_range && typeof skill.cast_range === 'object' && typeof skill.cast_range.min === 'number') {
-    return skill.cast_range.min
-  }
-  return 0
+  // ★ 2026-12-03 同源化：minRange = 配置 min_range 优先，否则分类基准（近战/远程=1, auto=0）。
+  //   与后端 getSkillRangeFields 完全一致，不再读 range_min / min_cast_range / range 等旧字段。
+  return getSkillRangeFields(skill).minRange
 }
 
 // 进入 RoyRoy 部署模式（点击六角格选择位置）

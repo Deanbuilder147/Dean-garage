@@ -375,8 +375,11 @@ export function isTargetInRange(sq, sr, tq, tr, fields) {
 // ============================================================
 // ★ Phase 31-RangeNormalize 治本（前端侧真相源镜像）
 // ⚠️ 以下三段与 @mecha/shared-kernel/src/hexMath.ts 逐字一致，是前端唯一射程真相源。
-// shared-kernel 才是权威，本处仅因 frontend 未纳入 monorepo workspace（无法 import）
-// 而做镜像；改 shared-kernel 后须同步本处。禁止在 NewBattleView 等组件再写本地默认表（陷阱2）。
+// shared-kernel 才是权威；本处镜像的理由**不是**"无法 import"（frontend 实际已能
+// 经根 node_modules/@mecha/shared-kernel 符号链接 import，如 GlossaryForgeCrystalView），
+// 而是保持前端构建不依赖 shared-kernel 的构建产物——纯浏览器数学层不引运行时依赖。
+// 改 shared-kernel 后须同步本处。禁止在 NewBattleView / NewTestRangeView 等组件再写
+// 本地默认表或硬编码数字（陷阱2；2026-12-03 曾因硬编码 ranged=6 产生 B9 缺陷）。
 // 远程唯一真相值 = 3（2026-08-02 裁定）。
 // ============================================================
 // 类型仅三种：melee（近战，1）/ ranged（远程，3）/ auto（自动化/辅助，0=自身格）。

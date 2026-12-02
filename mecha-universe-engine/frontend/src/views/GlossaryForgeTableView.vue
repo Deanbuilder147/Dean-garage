@@ -166,8 +166,9 @@
                   </label>
                   <label class="gt-edit-row gt-edit-nr">
                     <span>射程</span>
-                    <input class="gt-in gt-num" type="number" min="0" max="9" :value="row.raw.min_range ?? 1" @change="setField(row, 'min_range', $event)" /> ~
-                    <input class="gt-in gt-num" type="number" min="0" max="9" :value="row.raw.max_range ?? (row.raw.min_range ?? 1)" @change="setField(row, 'max_range', $event)" /> 格
+                    <input class="gt-in gt-num" type="number" min="0" max="9" :value="row.raw.min_range ?? getSkillRangeFields(row.raw).minRange" @change="setField(row, 'min_range', $event)" /> ~
+                    <input class="gt-in gt-num" type="number" min="0" max="12" :value="rangeMaxOf(row.raw)" @change="setBonusRange(row, $event)" /> 格
+                    <span class="dim" style="margin-left:8px">基准 {{ rangeBaseOf(row.raw) }}（{{ resolveSkillCategory(row.raw) }}）</span>
                     <span class="dim" style="margin-left:8px">原文：{{ row.raw.range_text || '—' }}</span>
                   </label>
                   <div v-if="row.raw.mechanic_notes" class="gt-notes">机理备注：{{ row.raw.mechanic_notes }}</div>
@@ -231,6 +232,9 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { glossaryAPI } from '../api/client.js'
+// ★ 2026-12-03（N05/N06）：射程一律走唯一真相源（分类基准 + bonus_range），
+//   本视图此前读写已废止的 max_range，导致"界面可调但运行时无效"。
+import { getSkillRangeFields, resolveSkillCategory, DEFAULT_RANGE_BY_CATEGORY } from '../utils/hexUtils.js'
 
 const router = useRouter()
 const PAGE = 15
@@ -305,8 +309,8 @@ function triggerCN(t) {
 function apOf(raw) { return raw.ap_cost ?? (raw.cost || {}).ap ?? 1 }
 function rangeOf(raw) {
   if (raw.range_text) return raw.range_text
-  const a = raw.min_range ?? 1, b = raw.max_range ?? a
-  return b === a ? a + '格' : a + '~' + b + '格'
+  const f = getSkillRangeFields(raw)
+  return f.maxRange === f.minRange ? f.maxRange + '格' : f.minRange + '~' + f.maxRange + '格'
 }
 function diceOf(raw) {
   const r = raw.roll || {}
@@ -364,9 +368,9 @@ function summaryOf(raw) {
 }
 function condOf(raw) {
   const bits = []
-  const a = raw.min_range ?? 1, b = raw.max_range ?? a
+  const rf = getSkillRangeFields(raw)
   if (raw.range_text) bits.push(raw.range_text)
-  else bits.push('射程' + a + '~' + b)
+  else bits.push('射程' + rf.minRange + '~' + rf.maxRange)
   if (raw.aoe && (raw.aoe.spread > 0 || raw.aoe.radius > 0)) bits.push('范围半径' + (raw.aoe.spread || raw.aoe.radius))
   if (raw.map_cannon && Object.keys(raw.map_cannon.directions || {}).length) bits.push('定向扇射')
   const meta = raw.engine_meta || {}
@@ -521,6 +525,26 @@ function setAp(row, ev) {
   editOf(row.key).dirty = true
 }
 function setField(row, field, ev) { markDirty(row, field, ev.target.value) }
+// ★ 2026-12-03（N06）：射程最大值的唯一可编辑落点是 bonus_range（加法模型），绝不写 max_range。
+//   加法模型：maxRange = 分类基准(melee=1 / ranged=3 / auto=0) + bonus_range。
+//   历史缺陷：本列写 max_range，而引擎运行时只读"基准+bonus_range"，完全不读 max_range
+//   → 表现为"界面改了射程、实战不生效"。写入时顺带清掉废止的绝对字段，避免二者并存再漂移。
+const ABOLISHED_RANGE_FIELDS = ['max_range', 'range_max', 'cast_range', 'range']
+function rangeBaseOf(raw) {
+  const cat = resolveSkillCategory(raw)
+  return Number(DEFAULT_RANGE_BY_CATEGORY[cat] ?? 1)
+}
+function rangeMaxOf(raw) {
+  return getSkillRangeFields(raw).maxRange
+}
+function setBonusRange(row, ev) {
+  const base = rangeBaseOf(row.raw)
+  const want = Math.max(0, Math.min(12, Number(ev.target.value) || 0))
+  row.raw.bonus_range = want - base
+  for (const f of ABOLISHED_RANGE_FIELDS) { if (f in row.raw) delete row.raw[f] }
+  ev.target.value = want
+  editOf(row.key).dirty = true
+}
 function setSegVal(row, si, ei, ev) {
   const seg = segListOf(row.raw)[si], e = (seg.effects || [])[ei]
   if (!e) return
