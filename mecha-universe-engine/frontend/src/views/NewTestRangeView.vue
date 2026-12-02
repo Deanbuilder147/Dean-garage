@@ -246,6 +246,67 @@
         </span>
       </div>
 
+      <!-- 程序指令显示区（靶场专属）：锚定地图右下留白，与左下图例对称 -->
+      <div class="program-panel" :class="{ collapsed: !programPanelOpen }">
+        <div class="pp-head">
+          <span class="pp-title">⌘ 程序指令</span>
+          <span class="pp-count">{{ programInstructions.length }} 条</span>
+          <button class="pp-btn" :title="programPaused ? '恢复记录' : '暂停记录'" @click="programPaused = !programPaused">{{ programPaused ? '▶' : '⏸' }}</button>
+          <button class="pp-btn" title="清空" @click="clearProgramInstructions">清空</button>
+          <button class="pp-btn" :title="programPanelOpen ? '收起' : '展开'" @click="programPanelOpen = !programPanelOpen">{{ programPanelOpen ? '▾' : '▴' }}</button>
+        </div>
+        <template v-if="programPanelOpen">
+          <div class="pp-tabs">
+            <button :class="{active: programPanelTab==='runtime'}" @click="programPanelTab='runtime'">执行指令</button>
+            <button :class="{active: programPanelTab==='glossary'}" @click="programPanelTab='glossary'">词条指令</button>
+          </div>
+
+          <!-- 执行指令：本页发给程序的请求 + 引擎回执 -->
+          <div v-if="programPanelTab==='runtime'" ref="programPanelBody" class="pp-body">
+            <div v-for="ins in programInstructions" :key="ins.id" class="pp-entry" :class="'pp-' + ins.kind">
+              <div class="pp-entry-head" @click="programRawOpen[ins.id] = !programRawOpen[ins.id]">
+                <span class="pp-arrow">{{ ins.kind === 'request' ? '▶' : ins.kind === 'response' ? '◀' : '✕' }}</span>
+                <span class="pp-time">{{ ins.time }}</span>
+                <span class="pp-label">{{ ins.label }}</span>
+                <span class="pp-raw-toggle">{{ programRawOpen[ins.id] ? '收起原文' : '原文' }}</span>
+              </div>
+              <div class="pp-path">{{ ins.path }}</div>
+              <div v-if="ins.rows && ins.rows.length" class="pp-rows">
+                <div v-for="(row, ri) in ins.rows" :key="ri" class="pp-row">
+                  <span class="pp-k">{{ row.k }}</span><span class="pp-v">{{ row.v }}</span>
+                </div>
+              </div>
+              <pre v-if="programRawOpen[ins.id] && ins.raw !== undefined" class="pp-raw">{{ JSON.stringify(ins.raw, null, 2) }}</pre>
+            </div>
+            <div v-if="!programInstructions.length" class="pp-empty">等待指令…
+              <small>在靶场里移动、攻击或施放技能后，这里会逐条显示发给程序的指令与引擎回执。</small>
+            </div>
+          </div>
+
+          <!-- 词条指令：该词条在配置里的六段式结构 -->
+          <div v-else class="pp-body">
+            <div class="pp-skill-picker">
+              <span>查看词条</span>
+              <select v-model="programSkillKey">
+                <option value="">— 请选择 —</option>
+                <option v-for="opt in programSkillOptions" :key="opt.key" :value="opt.key">{{ opt.name }}（{{ opt.key }}）</option>
+              </select>
+            </div>
+            <template v-if="programSkill">
+              <div v-for="(sec, si) in programSkillSections" :key="si" class="pp-section">
+                <div class="pp-section-title">{{ sec.title }}</div>
+                <div v-for="(line, li) in sec.lines" :key="li" class="pp-row">
+                  <span class="pp-k">{{ line.k }}</span><span class="pp-v">{{ line.v }}</span>
+                </div>
+              </div>
+            </template>
+            <div v-else class="pp-empty">先在上方选择一个词条，
+              <small>这里会展开它在配置里的六段式指令、骰子分支与效果。（执行任意技能后会自动跟随该词条）</small>
+            </div>
+          </div>
+        </template>
+      </div>
+
       <!-- Phase8: Manual Dice Roll Overlay -->
       <div v-if="diceRollState.active" class="dice-overlay" @click.self="cancelDiceRoll">
         <div class="dice-panel">
@@ -545,6 +606,20 @@ const terrainPalette = computed(() => Object.entries(UNIVERSAL_TERRAIN_MAP)
   .filter(([id]) => id !== 'void')
   .map(([id, def]) => ({ id, name: def.name || id, color: def.color || '#666' })))
 
+// ================================================================
+//  程序指令显示区（靶场专属）
+//  把「点了什么 → 发给程序什么 → 引擎算了什么」原样摊开，
+//  供词条调试时逐条核对；另可展开词条自身的六段式指令结构。
+// ================================================================
+const programPanelOpen = ref(true)        // 面板展开/收起
+const programPanelTab = ref('runtime')    // runtime=执行指令 | glossary=词条指令
+const programInstructions = ref([])       // 指令时间线（最新在上）
+const programSkillKey = ref('')           // 「词条指令」当前查看的词条键
+const programPanelBody = ref(null)        // 指令流滚动容器
+const programRawOpen = reactive({})       // 每条指令是否展开原始 JSON
+const programPaused = ref(false)          // 暂停记录
+let programSeq = 0
+
 function addTarget() {
   if (targetDrafts.value.length >= 12) return
   const index = targetDrafts.value.length
@@ -562,6 +637,204 @@ function skillsForKeys(keys) {
   const set = new Set(keys || [])
   return skillCatalog.value.filter(s => set.has(s.key)).map(s => ({ ...s }))
 }
+
+// ===== 程序指令：接口语义表（中文操作名 + 真实请求路径） =====
+// 只有列在这里的「指令类」接口会进入指令流；getBattleState / get 等查询类直接透传，
+// 避免每次刷新状态都刷屏。路径与 frontend/src/api/client.js 保持一致。
+const PROGRAM_API_META = {
+  createTestRange:     { label: '创建测试战局', path: () => '/api/combat/test-range', idArg: false },
+  configureTestRange:  { label: '重建测试战局', path: (id) => `/api/combat/test-range/${id}/configure` },
+  setTestRangeTerrain: { label: '修改地形',     path: (id) => `/api/combat/test-range/${id}/terrain-cell` },
+  deployUnit:          { label: '部署单位',     path: (id) => `/api/combat/${id}/deploy-unit` },
+  endDeployment:       { label: '结束部署',     path: (id) => `/api/combat/${id}/end-deployment` },
+  move:                { label: '移动单位',     path: (id) => `/api/combat/${id}/move` },
+  attack:              { label: '攻击结算',     path: (id) => `/api/combat/${id}/attack` },
+  action:              { label: '执行行动',     path: (id) => `/api/combat/${id}/action` },
+  skill:               { label: '施放技能',     path: (id) => `/api/combat/${id}/skill` },
+  endTurn:             { label: '结束回合',     path: (id) => `/api/combat/${id}/end-turn` },
+  fogSystem:           { label: '迷雾系统',     path: (id) => `/api/combat/${id}/fog-system` },
+  jumpTo:              { label: '跳跃移动',     path: (id) => `/api/combat/${id}/jump-to` },
+  duelCheck:           { label: '决斗预检',     path: (id) => `/api/combat/${id}/duel-check` },
+  resolveDuel:         { label: '决斗结算',     path: (id) => `/api/combat/${id}/resolve-duel` },
+  resolveSnatch:       { label: '抢夺结算',     path: (id) => `/api/combat/${id}/resolve-snatch` },
+  resolveCover:        { label: '火力覆盖结算', path: (id) => `/api/combat/${id}/resolve-cover` },
+  surpriseChoice:      { label: '奇袭选择',     path: (id) => `/api/combat/${id}/surprise-choice` },
+}
+
+function programShort(v) {
+  if (v === null || v === undefined) return '—'
+  if (Array.isArray(v)) return `[数组 ${v.length} 项]`
+  if (typeof v === 'object') return `[对象 ${Object.keys(v).length} 键]`
+  const s = String(v)
+  return s.length > 60 ? s.slice(0, 57) + '…' : s
+}
+function programFlatPayload(payload) {
+  if (!payload || typeof payload !== 'object') return payload == null ? [] : [{ k: '参数', v: programShort(payload) }]
+  const rows = []
+  for (const [k, v] of Object.entries(payload)) {
+    if (['skills', 'equipped_tags', 'targets'].includes(k) && Array.isArray(v)) { rows.push({ k, v: `${v.length} 项` }); continue }
+    if (k === 'params' && v && typeof v === 'object') {
+      for (const [pk, pv] of Object.entries(v)) rows.push({ k: `params.${pk}`, v: programShort(pv) })
+      continue
+    }
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [ck, cv] of Object.entries(v).slice(0, 6)) rows.push({ k: `${k}.${ck}`, v: programShort(cv) })
+      continue
+    }
+    rows.push({ k, v: programShort(v) })
+  }
+  return rows
+}
+function programFlatResponse(data) {
+  const rows = []
+  if (!data || typeof data !== 'object') return rows
+  const cr = data.combat_result || null
+  if ('success' in data) rows.push({ k: 'success', v: programShort(data.success) })
+  if (data.message) rows.push({ k: 'message', v: programShort(data.message) })
+  if (data.error) rows.push({ k: 'error', v: programShort(data.error) })
+  if (data.battleId) rows.push({ k: 'battleId', v: programShort(data.battleId) })
+  if (cr) {
+    if ('triggered' in cr) rows.push({ k: '词条触发', v: cr.triggered ? '是' : '否' })
+    const dmg = cr.final_damage ?? cr.damage
+    if (dmg !== undefined) rows.push({ k: '最终伤害', v: programShort(dmg) })
+    if (cr.formula) rows.push({ k: '计算公式', v: typeof cr.formula === 'object' ? JSON.stringify(cr.formula) : String(cr.formula) })
+    if ('hit_count' in cr) rows.push({ k: '命中数', v: programShort(cr.hit_count) })
+    if (cr.aoe_mode) rows.push({ k: '范围模式', v: programShort(cr.aoe_mode) })
+    if ('dodged' in cr) rows.push({ k: '闪避', v: cr.dodged ? '是' : '否' })
+    if (cr.skill_id) rows.push({ k: 'skill_id', v: programShort(cr.skill_id) })
+    if (cr.skill_key) rows.push({ k: 'skill_key', v: programShort(cr.skill_key) })
+    if (cr.entry_key) rows.push({ k: '命中分支', v: programShort(cr.entry_key) })
+  }
+  if (data.victory) rows.push({ k: '胜负', v: programShort(data.victory.winner || data.victory.victory) })
+  if (!rows.length) for (const [k, v] of Object.entries(data).slice(0, 6)) rows.push({ k, v: programShort(v) })
+  return rows
+}
+function programSkillKeyOf(payload) {
+  if (!payload || typeof payload !== 'object') return ''
+  const raw = payload.skill_key || payload.skill_id || payload.params?.skill_id || payload.skill?.key || payload.skill?.skill_key || payload.skillId || ''
+  if (!raw) return ''
+  const s = String(raw)
+  const hit = skillCatalog.value.find(x => x.key === s || x.id === s || x.name === s)
+  return hit ? hit.key : s
+}
+function pushProgramInstruction(entry) {
+  if (programPaused.value) return
+  entry.id = ++programSeq
+  entry.time = new Date().toTimeString().slice(0, 8)
+  programInstructions.value.unshift(entry)
+  if (programInstructions.value.length > 120) programInstructions.value.pop()
+  nextTick(() => { if (programPanelBody.value) programPanelBody.value.scrollTop = 0 })
+}
+function clearProgramInstructions() {
+  programInstructions.value = []
+  Object.keys(programRawOpen).forEach(k => delete programRawOpen[k])
+}
+
+// 局部代理：本页所有战斗指令调用统一经过它记录，业务函数一行都不用改
+const rangeCombat = new Proxy(combatAPI, {
+  get(target, prop) {
+    const value = target[prop]
+    const meta = PROGRAM_API_META[prop]
+    if (typeof value !== 'function' || !meta) return value
+    return async function (...args) {
+      const id = meta.idArg === false ? '' : args[0]
+      const payload = meta.idArg === false ? args[0] : args[1]
+      const path = meta.path(id)
+      const skillKey = programSkillKeyOf(payload)
+      if (skillKey) programSkillKey.value = skillKey
+      pushProgramInstruction({ kind: 'request', label: meta.label, method: String(prop), path, rows: programFlatPayload(payload), raw: payload, skillKey })
+      try {
+        const resp = await value.apply(target, args)
+        pushProgramInstruction({ kind: 'response', label: meta.label, method: String(prop), path, rows: programFlatResponse(resp?.data), raw: resp?.data })
+        return resp
+      } catch (err) {
+        pushProgramInstruction({
+          kind: 'error', label: meta.label, method: String(prop), path,
+          rows: [{ k: '失败原因', v: programShort(err?.response?.data?.message || err?.response?.data?.error || err?.message) }],
+        })
+        throw err
+      }
+    }
+  }
+})
+
+// ===== 程序指令：词条六段式结构解析 =====
+const PROGRAM_PHASE_LABELS = {
+  WHEN: '触发时机', IF: '条件判断', ROLL: '骰子判定',
+  DO: '执行效果', AFTER: '后置处理', COST: '付出代价',
+}
+const programSkillOptions = computed(() => skillCatalog.value.map(s => ({ key: s.key, name: s.name || s.key })))
+const programSkill = computed(() => skillCatalog.value.find(s => s.key === programSkillKey.value) || null)
+const programSkillSections = computed(() => {
+  const skill = programSkill.value
+  if (!skill) return []
+  const sections = []
+  sections.push({
+    title: '基本信息',
+    lines: [
+      { k: '词条名称', v: skill.name || skill.key },
+      { k: '程序键名', v: skill.key },
+      { k: '类型', v: skill.type || skill.category || '—' },
+      { k: '射程', v: String(skill.range ?? skill.max_range ?? skill.cast_range ?? '—') },
+      { k: '说明', v: skill.description || '—' },
+    ],
+  })
+  const tree = Array.isArray(skill.tree) ? skill.tree : []
+  if (tree.length) {
+    sections.push({
+      title: '六段式指令树',
+      lines: tree.map(seg => {
+        const phase = String(seg.phase || '').toUpperCase()
+        const atoms = (seg.atoms || []).map(a => {
+          const key = a.atom_key || a.type || 'atom'
+          const extra = Object.entries(a).filter(([k]) => !['atom_key', 'type', 'phase'].includes(k))
+            .map(([k, v]) => `${k}=${programShort(v)}`).join(' ')
+          return `${key}${extra ? ' (' + extra + ')' : ''}`
+        }).join('  ·  ')
+        return { k: `${phase} · ${PROGRAM_PHASE_LABELS[phase] || '未命名段'}`, v: atoms || '（此段无原子）' }
+      }),
+    })
+  }
+  const segments = Array.isArray(skill.roll?.segments) ? skill.roll.segments : []
+  if (segments.length) {
+    sections.push({
+      title: `骰子分支（${skill.roll?.mode || skill.roll?.dice_type || '骰子'}）`,
+      lines: segments.map((s, i) => ({
+        k: `第${i + 1}段 ${s.lower}~${s.upper}`,
+        v: `${s.label || '未命名效果'} → ${(s.effects || []).map(e => e.entry_key ? `转 ${e.entry_key}` : (e.type || 'effect')).join('、') || '无效果'}`,
+      })),
+    })
+  }
+  const effects = Array.isArray(skill.effects) ? skill.effects : []
+  if (effects.length) {
+    sections.push({
+      title: '效果清单',
+      lines: effects.map((e, i) => ({
+        k: `效果 ${i + 1} · ${e.type || '未知类型'}`,
+        v: Object.entries(e).filter(([k]) => k !== 'type').map(([k, v]) => `${k}=${programShort(v)}`).join('  ') || '无参数',
+      })),
+    })
+  }
+  if (skill.timing) sections.push({ title: '触发时机', lines: Object.entries(skill.timing).map(([k, v]) => ({ k, v: programShort(v) })) })
+  if (skill.cost) sections.push({
+    title: '代价',
+    lines: Array.isArray(skill.cost)
+      ? skill.cost.map((c, i) => ({ k: `代价 ${i + 1}`, v: programShort(c) }))
+      : Object.entries(skill.cost).map(([k, v]) => ({ k, v: programShort(v) })),
+  })
+  if (skill.needs_engine_feature) sections.push({
+    title: '待接线（设计稿）',
+    lines: Array.isArray(skill.needs_engine_feature)
+      ? skill.needs_engine_feature.map((p, i) => ({ k: `待办 ${i + 1}`, v: programShort(p) }))
+      : [{ k: '说明', v: programShort(skill.needs_engine_feature) }],
+  })
+  if (skill.engine_meta) sections.push({ title: '引擎元数据', lines: Object.entries(skill.engine_meta).map(([k, v]) => ({ k, v: programShort(v) })) })
+  if (!tree.length && !segments.length && !effects.length) {
+    sections.push({ title: '提示', lines: [{ k: '结构', v: '该词条暂无六段式指令（可能是 xlsx 设计稿或旧标签模型）' }] })
+  }
+  return sections
+})
+
 function testRangePayload() {
   return {
     tester: { ...testerDraft, skills: skillsForKeys(selectedSkillKeys.value), equipped_tags: selectedSkillKeys.value },
@@ -591,6 +864,13 @@ async function loadTestRangeCatalog() {
     description: raw?.description || '',
   }))
   selectedSkillKeys.value = skillCatalog.value.map(s => s.key)
+  // 词条指令页默认展示一条带六段式结构的词条（优先「扫射」），打开即可看到解析内容
+  if (!programSkillKey.value && skillCatalog.value.length) {
+    const preferred = skillCatalog.value.find(s => s.key === 'sweep')
+      || skillCatalog.value.find(s => Array.isArray(s.tree) && s.tree.length)
+      || skillCatalog.value[0]
+    programSkillKey.value = preferred.key
+  }
   const gc = data?.glossary || data
   syncTerrainFromGlossary(gc?.terrains || {})
 }
@@ -600,13 +880,13 @@ async function ensureTestRangeSession() {
     if (!skillCatalog.value.length) await loadTestRangeCatalog()
     if (route.params.id) {
       try {
-        await combatAPI.getBattleState(route.params.id)
+        await rangeCombat.getBattleState(route.params.id)
         return
       } catch (_) {
         // 网关重启后内存测试战局会消失，自动重建，绝不回退到玩家正式战局。
       }
     }
-    const { data } = await combatAPI.createTestRange(testRangePayload())
+    const { data } = await rangeCombat.createTestRange(testRangePayload())
     if (!data?.battleId) throw new Error('测试战局创建失败')
     await router.replace(`/test-range/${data.battleId}`)
     testConfigStatus.value = '测试战局已就绪'
@@ -622,7 +902,7 @@ async function applyTestConfig() {
   testConfigBusy.value = true
   testConfigStatus.value = ''
   try {
-    const { data } = await combatAPI.configureTestRange(route.params.id, testRangePayload())
+    const { data } = await rangeCombat.configureTestRange(route.params.id, testRangePayload())
     if (!data?.success) throw new Error(data?.message || '配置失败')
     await refreshState()
     selectedUnit.value = null
@@ -650,7 +930,7 @@ async function paintTestTerrain(q, r) {
     destroyed_transform_to: 'plain',
   }
   try {
-    await combatAPI.setTestRangeTerrain(route.params.id, { q, r, terrain: terrainBrush.value, ...terrain })
+    await rangeCombat.setTestRangeTerrain(route.params.id, { q, r, terrain: terrainBrush.value, ...terrain })
     const cell = battleState.value?.map?.cells?.find(c => Number(c.q) === q && Number(c.r) === r)
     if (cell) cell.terrain = terrain
     hexGrid.value?.invalidateTerrain()
@@ -1959,7 +2239,7 @@ async function useFactionSkill(factionKey, skillKey) {
 
     if (skillKey === 'fire_cover') {
       if (!confirm('使用火力覆盖？每场战斗只能使用一次。')) return
-      await combatAPI.action(route.params.id, {
+      await rangeCombat.action(route.params.id, {
         actionType: 'artillery',
         params: {
           centerQ: selectedUnit.value.q,
@@ -1970,7 +2250,7 @@ async function useFactionSkill(factionKey, skillKey) {
       addLog('action', `🔥 火力覆盖发动！中心: ${formatCoord(selectedUnit.value.q, selectedUnit.value.r)}`)
     } else if (skillKey === 'fog_system') {
       if (!confirm('使用迷雾系统？每3轮只能使用一次。')) return
-      await combatAPI.fogSystem(route.params.id, {
+      await rangeCombat.fogSystem(route.params.id, {
         unitId: String(selectedUnit.value.id)
       })
       addLog('action', '🌫 迷雾系统发动！')
@@ -1981,7 +2261,7 @@ async function useFactionSkill(factionKey, skillKey) {
       addLog('action', '🗡 奇袭待命！下一次敌方攻击时将提示选择奇袭方式')
     } else if (skillKey === 'conceal') {
       if (!confirm('使用隐匿？该单位将进入隐匿状态（持续3轮）。')) return
-      await combatAPI.action(route.params.id, {
+      await rangeCombat.action(route.params.id, {
         actionType: 'conceal',
         unitId: String(selectedUnit.value.id)
       })
@@ -2154,7 +2434,7 @@ async function loadDeployPool() {
   try {
       // 优先尝试后端部署池 API
   try {
-    const poolRes = await combatAPI.getDeployPool(route.params.id)
+    const poolRes = await rangeCombat.getDeployPool(route.params.id)
     if (poolRes.data.units && poolRes.data.units.length > 0) {
       deployPool.value = poolRes.data.units.map(u => ({ ...u, mobility: u.mobility ?? resolveUnitMobility(u), hp: safeHp(u), maxHp: safeHp(u) }))
       console.log('[loadDeployPool] 后端部署池返回棋子数:', deployPool.value.length)
@@ -3003,18 +3283,18 @@ async function executeAction(type, params = {}) {
       // Phase 2: 防御姿态视觉
       setUnitVisual(unit.unitId || unit.id, null, 'defend')
       // 真实后端调用：清零行动点 + 写入持续减伤 statusEffect（后端无 defend 分支时抛错由外层捕获）
-      await combatAPI.action(route.params.id, { actionType: 'defend', params: { unitId: String(unit.id) } })
+      await rangeCombat.action(route.params.id, { actionType: 'defend', params: { unitId: String(unit.id) } })
     } else if (type === 'wait') {
       addLog('action', `${unit.name} 原地待机`)
       // Phase 2: 待命视觉
       setUnitVisual(unit.unitId || unit.id, null, 'wait')
       try {
-        await combatAPI.action(route.params.id, { actionType: 'wait', params: { unitId: String(unit.id) } })
+        await rangeCombat.action(route.params.id, { actionType: 'wait', params: { unitId: String(unit.id) } })
       } catch (e) { /* offline fallback */ }
     } else if (type === 'skill') {
       addLog('action', `${unit.name} 使用技能: ${params.skill_id}`)
       try {
-        await combatAPI.action(route.params.id, { actionType: 'skill', params: { unitId: String(unit.id), skill_id: String(params.skill_id) } })
+        await rangeCombat.action(route.params.id, { actionType: 'skill', params: { unitId: String(unit.id), skill_id: String(params.skill_id) } })
       } catch (e) { /* offline fallback */ }
     }
     actionMode.value = null
@@ -3250,7 +3530,7 @@ async function castAutomationSkill(skill, target) {
   const payload = { skillType: skill.key || skill.id, casterUnitId: String(unit.id) }
   if (target) payload.targetUnitId = String(target.id)
   try {
-    const res = await combatAPI.skill(route.params.id, payload)
+    const res = await rangeCombat.skill(route.params.id, payload)
     const r = res.data || {}
     addLog('action', `${unit.name} 发动 [${skill.name}]${target ? ` → ${target.name}` : ''}`)
     actionMode.value = null
@@ -3335,7 +3615,7 @@ function startRoyroyDeploy() {
 function deployRoyroyAt(q, r) {
   if (!selectedUnit.value?.royroy) return
   const unit = selectedUnit.value
-  combatAPI.action(route.params.id, {
+  rangeCombat.action(route.params.id, {
     actionType: 'deploy_royroy',
     params: { unitId: String(unit.id), q, r, unit_data: unit }
   }).then(() => {
@@ -3352,7 +3632,7 @@ async function retrieveRoyroy() {
   if (!selectedUnit.value?.royroy) return
   const unit = selectedUnit.value
   try {
-    const resp = await combatAPI.action(route.params.id, {
+    const resp = await rangeCombat.action(route.params.id, {
       actionType: 'retrieve_royroy',
       params: { unitId: String(unit.id) }
     })
@@ -3393,7 +3673,7 @@ async function executeMove(tq, tr) {
 
   // Phase 3: 平滑位移 — 先发起 API，成功后沿 path 逐段行走 + 动态朝向
   try {
-    const resp = await combatAPI.move(route.params.id, { unitId: String(unit.id), target_q: tq, target_r: tr })
+    const resp = await rangeCombat.move(route.params.id, { unitId: String(unit.id), target_q: tq, target_r: tr })
     if (resp?.success === false || resp?.error) {
       throw new Error(resp.error || '移动失败')
     }
@@ -3445,7 +3725,7 @@ function lerpSegment(unitId, from, to, duration) {
 async function executeSkipTactical() {
   if (!selectedUnit.value) return
   try {
-    await combatAPI.action(route.params.id, {
+    await rangeCombat.action(route.params.id, {
       actionType: 'skip_tactical',
       params: { unitId: String(selectedUnit.value.id) }
     })
@@ -3462,7 +3742,7 @@ async function executeSkipTactical() {
 async function executeSkipMove() {
   if (!selectedUnit.value) return
   try {
-    await combatAPI.action(route.params.id, {
+    await rangeCombat.action(route.params.id, {
       actionType: 'skip_move',
       params: { unitId: String(selectedUnit.value.id) }
     })
@@ -3496,7 +3776,7 @@ async function doJump(factionKey) {
     return
   }
   try {
-    await combatAPI.jumpTo(route.params.id, {
+    await rangeCombat.jumpTo(route.params.id, {
       unitId: String(selectedUnit.value.id),
       target_q: tq,
       target_r: tr
@@ -3533,7 +3813,7 @@ async function executeAttack(target) {
   }
   // H1 决斗预检：前端驱动（后端 /attack 不做预检），可决斗则弹窗让用户抉择
   try {
-    const duelRes = await combatAPI.duelCheck(route.params.id, {
+    const duelRes = await rangeCombat.duelCheck(route.params.id, {
       casterUnitId: String(attacker.id),
       targetUnitId: String(target.id),
     })
@@ -3556,7 +3836,7 @@ async function executeAttack(target) {
 async function performPlainAttack(attacker, target) {
   try {
     const attackType = isBasicRanged(attacker) ? 'ranged' : 'melee'
-    const result = await combatAPI.attack(route.params.id, {
+    const result = await rangeCombat.attack(route.params.id, {
       attacker_id: String(attacker.id),
       target_id: String(target.id),
       attack_type: attackType,
@@ -3668,7 +3948,7 @@ async function confirmDuel() {
   const d = reactionUI.duel
   reactionUI.duel = null
   try {
-    const res = await combatAPI.resolveDuel(route.params.id, {
+    const res = await rangeCombat.resolveDuel(route.params.id, {
       casterUnitId: d.attackerId,
       targetUnitId: d.defenderId,
     })
@@ -3689,7 +3969,7 @@ async function resolveSnatch(accept) {
   const s = reactionUI.snatch
   reactionUI.snatch = null
   try {
-    await combatAPI.resolveSnatch(route.params.id, {
+    await rangeCombat.resolveSnatch(route.params.id, {
       casterUnitId: s.attackerId,
       targetUnitId: s.targetId,
       accept,
@@ -3703,7 +3983,7 @@ async function resolveCover(choice) {
   const c = reactionUI.cover
   reactionUI.cover = null
   try {
-    await combatAPI.resolveCover(route.params.id, { choice })
+    await rangeCombat.resolveCover(route.params.id, { choice })
   } catch (e) {
     addLog('error', `援助结算失败: ${e.response?.data?.error || e.message}`)
   }
@@ -3788,7 +4068,7 @@ async function resolveDiceRoll() {
   payload.skill_key = pendingAttackPayload.skill.key ?? pendingAttackPayload.skill.skill_key ?? null
   payload.skill_name = pendingAttackPayload.skill.name ?? null
   try {
-    const result = await combatAPI.attack(route.params.id, payload)
+    const result = await rangeCombat.attack(route.params.id, payload)
     handleAttackResponse(result, selectedUnit.value, pendingAttackPayload.target) // 掷骰技能攻击也弹结算画面（含未命中/伤害0），便于核对数值
     const dmg = result.data?.combat_result?.final_damage ?? result.data?.combat_result?.damage ?? result.data?.damage ?? '?'
     if (isSuccess) {
@@ -3839,7 +4119,7 @@ async function executeSkillAttack(target, skill) {
     attackPayload.skill_name = skill.name ?? null
     // ★ 地图炮方向选择：显式方向（1-6）随攻击下发；不选则后端按主目标方向自动量化
     if (isMapCannon.value && selectedAoeDir.value != null) attackPayload.aoe_dir = selectedAoeDir.value
-    const result = await combatAPI.attack(route.params.id, attackPayload)
+    const result = await rangeCombat.attack(route.params.id, attackPayload)
     handleAttackResponse(result, attacker, target) // 技能攻击也弹结算画面（含未命中/伤害0），便于核对数值
     const dmg = result.data?.combat_result?.final_damage ?? result.data?.combat_result?.damage ?? result.data?.damage ?? '?'
     addLog('attack', `${attacker.name} 使用 [${skill.name}] 攻击 ${target.name} → 伤害 ${dmg}`)
@@ -3855,7 +4135,7 @@ async function executeSkillAttack(target, skill) {
 
 async function endTurn() {
   try {
-    const res = await combatAPI.endTurn(route.params.id)
+    const res = await rangeCombat.endTurn(route.params.id)
     if (res && res.data && res.data.victory && res.data.victory.victory) {
       battleResult.value = res.data.victory
       addLog('action', `🏆 战斗结束：${res.data.victory.winner} 获胜（${res.data.victory.condition}）`)
@@ -3868,7 +4148,7 @@ async function endTurn() {
 }
 
 async function refreshState() {
-  const { data } = await combatAPI.getBattleState(route.params.id)
+  const { data } = await rangeCombat.getBattleState(route.params.id)
   const rawState = data.battle || data
   const newState = normalizeBattleState(rawState)
   // 模块4：比对旧/新战局，受击推送特效；特效播放期间延迟提交硬数值(HP/AP)。
@@ -3950,7 +4230,7 @@ async function submitSurprise(choice, skillId) {
   if (!s) return
   closeSurprise()
   try {
-    await combatAPI.surpriseChoice(route.params.id, { unitId: s.lockedReactorId, choice, skill_id: skillId || null })
+    await rangeCombat.surpriseChoice(route.params.id, { unitId: s.lockedReactorId, choice, skill_id: skillId || null })
   } catch (e) {
     console.warn('[surprise] 提交失败', e?.message || e)
   }
@@ -3970,14 +4250,14 @@ watch(() => battleState.value?.surprise || battleState.value?.pendingSurprise, (
 
 async function loadFactionCooldowns() {
   try {
-    const { data } = await combatAPI.get(route.params.id + '/faction-cooldowns')
+    const { data } = await rangeCombat.get(route.params.id + '/faction-cooldowns')
     factionCooldowns.value = data || {}
   } catch (e) { /* offline */ }
 }
 
 async function loadVictoryInfo() {
   try {
-    const { data } = await combatAPI.get(route.params.id + '/victory-conditions')
+    const { data } = await rangeCombat.get(route.params.id + '/victory-conditions')
     victoryInfo.value = data || null
   } catch (e) { /* offline */ }
 }
@@ -4013,7 +4293,7 @@ async function deployToHex(q, r) {
   try {
     // Phase 14: 部署前清洗装备数据
     sanitizeUnitEquipment(unit)
-    await combatAPI.deployUnit(route.params.id, { unitId: String(unit.id), q, r, unit_data: unit })
+    await rangeCombat.deployUnit(route.params.id, { unitId: String(unit.id), q, r, unit_data: unit })
     addLog('deploy', `${unit.name} 部署到 ${formatCoord(q, r)}`)
     selectedDeployUnit.value = null
     deployFsmState.value = DEPLOY_FSM.IDLE
@@ -4032,7 +4312,7 @@ async function deployToHex(q, r) {
 
 async function finishDeployment() {
   try {
-    await combatAPI.endDeployment(route.params.id)
+    await rangeCombat.endDeployment(route.params.id)
     isDeployPhase.value = false
     addLog('turn', '===== 部署完成，战斗开始 =====')
     await refreshState()
@@ -4178,7 +4458,7 @@ onMounted(async () => {
     let lastErr
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        res = await combatAPI.getBattleState(route.params.id)
+        res = await rangeCombat.getBattleState(route.params.id)
         lastErr = null
         break
       } catch (e2) {
@@ -4415,6 +4695,57 @@ function onDiceKeyDown(e) {
   justify-content: center;
   overflow: hidden;
 }
+
+/* ===== 程序指令显示区（靶场专属，地图右下留白） ===== */
+.program-panel {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 12;
+  width: 340px;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 22, 44, 0.9);
+  border: 1px solid rgba(90, 160, 230, 0.45);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+  font-family: 'Fira Code', 'Space Grotesk', monospace;
+  overflow: hidden;
+}
+.program-panel.collapsed { width: 168px; }
+.pp-head { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: 1px solid rgba(90,160,230,.28); background: rgba(13,34,64,.85); }
+.pp-title { color: #ffb000; font-size: 12px; font-weight: 700; letter-spacing: .06em; }
+.pp-count { flex: 1; color: rgba(180,215,255,.5); font-size: 10px; }
+.pp-btn { padding: 2px 6px; color: #bde9ff; background: rgba(54,197,240,.12); border: 1px solid rgba(54,197,240,.35); border-radius: 3px; font-size: 11px; cursor: pointer; }
+.pp-btn:hover { background: rgba(54,197,240,.28); }
+.pp-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid rgba(255,255,255,.1); }
+.pp-tabs button { padding: 6px; background: transparent; color: #9fb9c9; border: 0; border-right: 1px solid rgba(255,255,255,.06); font-size: 11px; cursor: pointer; }
+.pp-tabs button.active { color: #18202a; background: #ffb000; font-weight: 700; }
+.pp-body { max-height: 260px; min-height: 90px; overflow-y: auto; padding: 6px 8px; }
+.pp-entry { margin-bottom: 7px; padding: 5px 6px; border-left: 2px solid rgba(54,197,240,.5); background: rgba(255,255,255,.035); border-radius: 0 3px 3px 0; }
+.pp-entry.pp-response { border-left-color: #2ec27e; }
+.pp-entry.pp-error { border-left-color: #ff5a5a; }
+.pp-entry-head { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.pp-arrow { color: #36c5f0; font-size: 10px; }
+.pp-response .pp-arrow { color: #2ec27e; }
+.pp-error .pp-arrow { color: #ff5a5a; }
+.pp-time { color: rgba(180,215,255,.4); font-size: 10px; }
+.pp-label { color: #e6f0ff; font-size: 11px; font-weight: 600; }
+.pp-raw-toggle { margin-left: auto; color: rgba(180,215,255,.45); font-size: 10px; }
+.pp-path { color: rgba(120,200,240,.7); font-size: 10px; margin: 2px 0 3px; word-break: break-all; }
+.pp-rows { display: flex; flex-direction: column; gap: 1px; }
+.pp-row { display: flex; gap: 6px; font-size: 10.5px; line-height: 1.45; }
+.pp-k { flex: 0 0 92px; color: rgba(180,215,255,.55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-v { flex: 1; color: rgba(220,235,255,.88); word-break: break-all; }
+.pp-raw { margin: 5px 0 0; padding: 6px; max-height: 150px; overflow: auto; color: #a8d8c0; background: rgba(0,0,0,.35); border-radius: 3px; font-size: 10px; line-height: 1.4; white-space: pre-wrap; word-break: break-all; }
+.pp-empty { padding: 14px 6px; text-align: center; color: rgba(180,215,255,.45); font-size: 11px; line-height: 1.7; }
+.pp-empty small { display: block; margin-top: 4px; font-size: 10px; color: rgba(180,215,255,.32); }
+.pp-skill-picker { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: #9fb9c9; font-size: 11px; }
+.pp-skill-picker select { flex: 1; min-width: 0; padding: 4px 6px; color: #e9f6ff; background: #091c2b; border: 1px solid rgba(120,190,230,.28); border-radius: 3px; font-size: 11px; }
+.pp-section { margin-bottom: 9px; }
+.pp-section-title { color: #ffd479; font-size: 11px; font-weight: 700; border-bottom: 1px solid rgba(255,176,0,.18); padding-bottom: 3px; margin-bottom: 4px; }
 /* ===== LOWER ZONE: 四栏式下半区（固定 230px，40% 透明） ===== */
 .lower-zone {
   flex: 0 0 230px;
@@ -6347,5 +6678,8 @@ function onDiceKeyDown(e) {
 .trp-apply:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 720px) {
   .test-range-panel { top: 112px; left: 8px; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 128px); }
+  .program-panel { right: 8px; bottom: 8px; width: min(320px, calc(100vw - 16px)); }
+  .program-panel.collapsed { width: 168px; }
+  .pp-body { max-height: 170px; }
 }
 </style>
