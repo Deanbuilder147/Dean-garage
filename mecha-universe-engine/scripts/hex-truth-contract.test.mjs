@@ -56,6 +56,63 @@ if (!rangeOk) {
   console.error(`getHexesInRange(0,0,1).length MISMATCH: esm=${r1} fe=${r2} combat=${r3} (expect 7)`);
 }
 
+// ─────────────────────────────────────────────────────────────────────
+// ★ 2026-12-02 改造计划 Phase 0（织网）：范围枚举真值断言。
+// 旧断言只查 .length === 7 —— 数量对但位置错（axial 偏移未回转 Even-R
+// offset）时完全漏检（R=1 误入 1 漏 1，总数仍 7）。新断言三不变量：
+//   1) 数量守恒 3R(R+1)+1 且无重复；
+//   2) 防误入：圈内每格 hexDistance(center, cell) <= R；
+//   3) 防漏格：外扩矩形内所有 hexDistance <= R 的格都必须在圈里。
+// 覆盖：4 中心（含负坐标/非原点）× 5 半径 × 四端实现
+// （esm dist / cjs dist / frontend 镜像 / combat-core re-export）。
+// 距离真值统一取 esmDist（shared-kernel ESM 真相源产物）。
+// ─────────────────────────────────────────────────────────────────────
+const keyOf = (q, r) => q + ',' + r;
+function assertRangeTruth(tag, fn, centerQ, centerR, R) {
+  const issues = [];
+  const cells = fn(centerQ, centerR, R);
+  const set = new Set(cells.map((c) => keyOf(c.q, c.r)));
+  const expectedCount = 3 * R * (R + 1) + 1;
+  if (cells.length !== expectedCount) issues.push(`数量=${cells.length} 期望=${expectedCount}`);
+  if (set.size !== cells.length) issues.push(`重复格 ${cells.length - set.size} 个`);
+  for (const c of cells) {
+    const d = esmDist(centerQ, centerR, c.q, c.r);
+    if (d > R) issues.push(`误入 (${c.q},${c.r}) 距离=${d}`);
+  }
+  for (let q = centerQ - R - 1; q <= centerQ + R + 1; q++) {
+    for (let r = centerR - R - 1; r <= centerR + R + 1; r++) {
+      const d = esmDist(centerQ, centerR, q, r);
+      if (d <= R && !set.has(keyOf(q, r))) issues.push(`漏格 (${q},${r}) 距离=${d}`);
+    }
+  }
+  if (issues.length) {
+    failures++;
+    console.error(
+      `RANGE-TRUTH [${tag}] getHexesInRange(${centerQ},${centerR},R=${R}): ` +
+        issues.slice(0, 4).join('；') +
+        (issues.length > 4 ? ` …共 ${issues.length} 条` : ''),
+    );
+  }
+}
+const rangeImpls = [
+  ['esm', esmRange],
+  ['cjs', cjs.getHexesInRange],
+  ['fe', frontend.getHexesInRange],
+  ['combat', combat.getHexesInRange],
+];
+let rangeTruthCases = 0;
+for (const [tag, fn] of rangeImpls) {
+  for (const [cq, cr] of [[0, 0], [3, 4], [-2, 5], [8, 8]]) {
+    for (const R of [0, 1, 2, 3, 5]) {
+      assertRangeTruth(tag, fn, cq, cr, R);
+      rangeTruthCases++;
+    }
+  }
+}
+if (failures === 0) {
+  console.log(`✅ RANGE TRUTH (${rangeTruthCases} 组) — 位置级断言全绿`);
+}
+
 if (failures === 0) {
   console.log('✅ ALL FOUR ENDS CONSISTENT — hex math truth locked');
   process.exit(0);
