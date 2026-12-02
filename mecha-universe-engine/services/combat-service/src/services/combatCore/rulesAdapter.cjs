@@ -42,6 +42,18 @@
  *   setOverrideProvider(() => rules);           // 同步闭包，禁止返回 Promise
  * 本文件依旧**不 import shared-kernel**，保持 combat-service 独立。
  *
+ * ★ 补充裁决（2026-12-03，与 10 条规格并行，冲突处以补充裁决为准）：
+ *   - coverage_excluded_skills → fire_cover_exclusions：kernel 与 adapter **值完全一致**
+ *     （都是中文名数组 ['守护','全覆式装甲','抗性涂层']），只做键名映射 + 数组形状校验，
+ *     **删除此前的中英名别名转换**（COVERAGE_EN_ALIASES），避免多做转换反而引入 bug。
+ *   - 结构性「真转换」仅两处：armor_apply_by_damage_kind（对象→类别数组）、
+ *     coverage_shape（{width,height} 对象→[w,h] 数组）；两者各带正向 + 形状错误反向断言。
+ *   - ai_difficulty：顶层三档对象形状兼容，不做结构性形状转换，仅「键名 + 字段名改名/投影」
+ *     （damage_multiplier→damage、taken_damage_multiplier→received，其余 3 维丢弃）；
+ *     否则 adapter 消费端读 damage/received 会拿到 undefined（kernel 权威契约）。
+ *   - DEFAULTS 30 键默认值由 test/rules-adapter-key-map.test.cjs 的全量快照临时冻结保护，
+ *     第二波由主代理把冻结门禁正式扩展到 rulesAdapter.DEFAULTS（本波不改生产代码）。
+ *
  * ★ 仅 combat 侧存在的 5 键（RULES_KEYS 中 kernel 28 键无对应，不删不改名，
  *   **须纳入第二波数值调整面板的并集清单**，否则这 5 项不可调）：
  *     crit_threshold(5) / weapon_counter_penalty(-2) /
@@ -194,7 +206,14 @@ const KERNEL_MERGED_GROUPS = Object.freeze([
 /** P0 必映射：漏了它「载具/背包每过自己回合 −1」在线上永远扣 1（改了配置不生效） */
 const KERNEL_P0_KEYS = Object.freeze(['durability_turn_decay']);
 
-/** 需做值形状归一化的 kernel 键（不是只改字符串名） */
+/**
+ * 需值级处理的 kernel 键（对应 KERNEL_SHAPE_ADAPTERS 条目）：
+ *   - 结构性「真转换」两处（对象↔数组，补充裁决点名必须真做）：
+ *     armor_apply_by_damage_kind、coverage_shape；
+ *   - 顶层形状兼容、仅字段名投影（非结构转换）：ai_difficulty（五维→{damage,received}）；
+ *   - 形状校验 + 键名映射直通（无值转换）：coverage_excluded_skills。
+ * 形状不匹配一律抛错，绝不静默丢弃。
+ */
 const KERNEL_SHAPE_KEYS = Object.freeze([
     'armor_apply_by_damage_kind', 'coverage_shape',
     'coverage_excluded_skills', 'ai_difficulty',
@@ -213,15 +232,6 @@ const KERNEL_EXPECTED_COVERAGE = Object.freeze({
     exempt: 1,      // range_base_by_category（故意不落地）
     consumed: 27,   // 被归一化函数实际消费的 kernel 键
     applied: 25,    // 落地到 adapter 的键（4 个合并源键收敛成 2 个 → 少 2）
-});
-
-/** 火力覆盖排除清单的英文别名（kernel 实际已是中文名，此表为防御性兼容） */
-const COVERAGE_EN_ALIASES = Object.freeze({
-    guard: '守护',
-    full_armor: '全覆式装甲',
-    full_armor_plating: '全覆式装甲',
-    coating: '抗性涂层',
-    resistance_coating: '抗性涂层',
 });
 
 /* ── 内部状态 ─────────────────────────────────────────────── */
@@ -332,7 +342,10 @@ const KERNEL_SHAPE_ADAPTERS = Object.freeze({
         }
         return [width, height];
     },
-    /** kernel / adapter 实际都是中文名数组；英文别名在此归一为中文名，非数组/非字符串元素抛错 */
+    /**
+     * 补充裁决：kernel / adapter 值完全一致（都是中文名数组），**只做键名映射 + 形状校验**，
+     * 不做中英名转换（避免多做转换反而引入 bug）。非数组 / 非字符串元素属形状不匹配，一律抛错。
+     */
     coverage_excluded_skills(raw) {
         if (!Array.isArray(raw)) {
             throw new TypeError('[rulesAdapter] coverage_excluded_skills 必须是字符串数组');
@@ -341,11 +354,15 @@ const KERNEL_SHAPE_ADAPTERS = Object.freeze({
             if (typeof v !== 'string' || !v.trim()) {
                 throw new TypeError('[rulesAdapter] coverage_excluded_skills 元素必须是非空字符串');
             }
-            const s = v.trim();
-            return COVERAGE_EN_ALIASES[s.toLowerCase()] || s;
+            return v.trim();
         });
     },
-    /** kernel 三档 × 五维 → adapter 三档 × { damage, received }（二维投影） */
+    /**
+     * kernel 三档 × 五维 → adapter 三档 × { damage, received }（字段级投影，非结构性形状转换）。
+     * 顶层形状兼容（都是三档对象），但内层字段名不同：只改键名会把五维对象原样灌给
+     * ai_difficulty_multipliers，消费端读 damage / received 拿到 undefined，故必须投影。
+     * 其余 3 维（think_delay_ms / randomness / accuracy）丢弃；形状不符一律抛错。
+     */
     ai_difficulty(raw) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
             throw new TypeError('[rulesAdapter] ai_difficulty 必须是三档对象');
@@ -602,7 +619,6 @@ module.exports = {
     KERNEL_SHAPE_KEYS,
     COMBAT_ONLY_KEYS,
     KERNEL_EXPECTED_COVERAGE,
-    COVERAGE_EN_ALIASES,
     normalizeKernelRules,
     assertKernelCoverage,
 };

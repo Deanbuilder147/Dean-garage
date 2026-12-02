@@ -8,7 +8,10 @@
  * 覆盖 10 条规格：
  *   1. 方向 kernel→adapter、RULES_KEYS 与已上线消费点零变化（D14）
  *   2. 接线完整性：全量 28 键 + 显式豁免白名单 + 未登记键抛错（正/反向）
- *   3. 值形状归一化（对象↔数组 / 五维→二维投影 / 中英名），正/反向
+ *   3. 值形状归一化，正/反向：
+ *      · 结构性真转换两处：armor_apply_by_damage_kind（对象→数组）、coverage_shape（对象→数组）
+ *      · ai_difficulty 顶层形状兼容，仅字段级改名/投影（damage_multiplier→damage 等），无结构转换
+ *      · coverage_excluded_skills 中文名数组只做键名映射直通（补充裁决：删除中英名转换）
  *   4. 两处多对一不拆键、源值不等抛错
  *   5. durability_turn_decay → round_durability_cost（P0）
  *   6. combat 侧独有 5 键保留
@@ -16,6 +19,9 @@
  *   8. 注入后生效键数断言（不足直接失败，不 console.warn）
  *   9. 只归一化 + 测试，不接线、不启用注入
  *  10. 验收命令见文件末注释
+ *
+ * ★ 补充裁决②：新增 DEFAULTS 30 键默认值全量快照断言（纯测试侧，不 import shared-kernel、
+ *   不改生产代码），作为第一波临时冻结保护——接线后这些值会被真实消费，缺口须在接线前堵上。
  *
  * 运行：node --test services/combat-service/test/rules-adapter-key-map.test.cjs
  */
@@ -133,6 +139,73 @@ test('规格1/9：未接线时 getRules() 与 DEFAULTS 逐键严格相等（D14 
     }
 });
 
+/**
+ * ★ 补充裁决②：DEFAULTS 30 键默认值全量快照（第一波临时冻结保护）。
+ * 背景：实测 freezeCheck(EXPECTED_DEFAULTS, ra.DEFAULTS) = 9 frozen / 22 unwired / 0 MISMATCH，
+ * 默认值与任务书零冲突，但当时完全没有「防偷偷改值」的保护；第二波接线后这些值会被真实消费，
+ * 缺口必须在接线前堵上。这里纯测试侧硬编码一份基线（不 import shared-kernel、不改生产代码），
+ * 第二波由主代理把 E 侧冻结门禁正式扩展到 rulesAdapter.DEFAULTS。
+ * 与规格 8「注入后生效键数断言」互补：一个守「注入有没有落地」，一个守「基线有没有被偷偷改」。
+ */
+const EXPECTED_DEFAULTS_SNAPSHOT = Object.freeze({
+    mobility_diff_cap: 5,
+    crit_enabled: false,
+    crit_probability: 1 / 3,
+    crit_threshold: 5,
+    crit_multiplier_min: 0.8,
+    crit_multiplier_max: 1.5,
+    roll_multiplier_enabled: true,
+    roll_multiplier_tiers: [0.6, 0.7, 0.8, 0.9, 1.0, 1.1],
+    guaranteed_damage: 1,
+    armor_damage_kinds: ['kinetic', 'beam'],
+    weapon_counter_penalty: -2,
+    resistance_fixed_reduction: 2,
+    full_armor_reduction: 3,
+    coating_reduction: 3,
+    armor_absorb_per_hit: 3,
+    special_armor_reduction: 3,
+    unit_hp_mult: 5,
+    unit_hp_flat: 20,
+    royroy_hp_mult: 3,
+    weapon_durability_mult: 1,
+    thruster_durability_mult: 1,
+    fixed_durability: 5,
+    equipment_hp_mult: 2,
+    round_durability_cost: 1,
+    usage_durability_cost: 1,
+    thruster_mobility_defense_bonus: 4,
+    thruster_broken_mobility_factor: 0.5,
+    fire_cover_shape: [5, 5],
+    fire_cover_exclusions: ['守护', '全覆式装甲', '抗性涂层'],
+    ai_difficulty_multipliers: {
+        easy: { damage: 0.8, received: 1.2 },
+        normal: { damage: 1.0, received: 1.0 },
+        hard: { damage: 1.1, received: 0.9 },
+    },
+});
+
+test('补充裁决②：DEFAULTS 30 键默认值全量快照冻结（防偷偷改值，第一波临时保护）', () => {
+    assert.equal(Object.keys(EXPECTED_DEFAULTS_SNAPSHOT).length, 30);
+    assert.equal(ra.RULES_KEYS.length, 30);
+    assert.deepStrictEqual(Object.keys(ra.DEFAULTS), Object.keys(EXPECTED_DEFAULTS_SNAPSHOT),
+        '键集合与顺序必须与快照一致（增删键同样要拦）');
+    assert.deepStrictEqual(ra.DEFAULTS, EXPECTED_DEFAULTS_SNAPSHOT,
+        'D14：默认值 = 现行行为值；任何改动须走独立裁决并同步本快照');
+    // DEFAULTS 必须深冻结（生产侧防误改），含嵌套数组 / 对象
+    assert.equal(Object.isFrozen(ra.DEFAULTS), true);
+    assert.equal(Object.isFrozen(ra.DEFAULTS.roll_multiplier_tiers), true);
+    assert.equal(Object.isFrozen(ra.DEFAULTS.ai_difficulty_multipliers.easy), true);
+    assert.equal(Object.isFrozen(ra.DEFAULTS.fire_cover_exclusions), true);
+    // 6 个耐久实际消费键 + D15 两个开关在快照里逐键点名复核
+    for (const [k, v] of Object.entries({
+        armor_absorb_per_hit: 3, fixed_durability: 5, special_armor_reduction: 3,
+        thruster_broken_mobility_factor: 0.5, round_durability_cost: 1, usage_durability_cost: 1,
+        crit_enabled: false, roll_multiplier_enabled: true,
+    })) {
+        assert.equal(ra.DEFAULTS[k], v, `${k} 快照值`);
+    }
+});
+
 test('规格2 反向：未登记 kernel 键必须抛错，禁止静默忽略', () => {
     const bad = clone(KERNEL_SAMPLE);
     bad.some_new_kernel_key = 42;
@@ -214,27 +287,39 @@ test('规格3 反向②：coverage_shape 形状错误必须抛错', () => {
     }
 });
 
-test('规格3 正向③：coverage_excluded_skills 中文名直通 + 英文别名归一为中文名', () => {
+test('规格3 正向③/补充裁决：coverage_excluded_skills 中文名数组只做键名映射直通，删除中英名转换', () => {
     const cn = ra.normalizeKernelRules(clone(KERNEL_SAMPLE));
-    // kernel 实际已是中文名数组：完全一致，无需转换（kernel-agent 校正）
+    // kernel 与 adapter 值完全一致：原样落地到 fire_cover_exclusions，逐值不变
     assert.deepStrictEqual(cn.rules.fire_cover_exclusions, ra.DEFAULTS.fire_cover_exclusions);
-    const en = clone(KERNEL_SAMPLE);
-    en.coverage_excluded_skills = ['guard', 'coating', 'full_armor'];
-    const r = ra.normalizeKernelRules(en);
-    assert.deepStrictEqual(r.rules.fire_cover_exclusions, ['守护', '抗性涂层', '全覆式装甲']);
+    assert.deepStrictEqual(cn.rules.fire_cover_exclusions, KERNEL_SAMPLE.coverage_excluded_skills);
+    // 补充裁决：删除中英名别名转换——任何字符串数组都原样透传，绝不改写值
+    const arbitrary = clone(KERNEL_SAMPLE);
+    arbitrary.coverage_excluded_skills = ['守护', '新技能A', 'guard'];
+    const r = ra.normalizeKernelRules(arbitrary);
+    assert.deepStrictEqual(r.rules.fire_cover_exclusions, ['守护', '新技能A', 'guard']);
+    // 英文别名表已从生产代码删除、不再导出（避免多做转换反而引入 bug）
+    assert.equal(Object.prototype.hasOwnProperty.call(ra, 'COVERAGE_EN_ALIASES'), false);
+    assert.equal(ra.COVERAGE_EN_ALIASES, undefined);
 });
-test('规格3 反向③：coverage_excluded_skills 形状错误必须抛错', () => {
-    for (const bad of [{ guard: true }, ['守护', 42], 'guard']) {
+test('规格3 反向③：coverage_excluded_skills 形状错误（非数组/非字符串元素）必须抛错', () => {
+    for (const bad of [{ guard: true }, ['守护', 42], 'guard', ['', '守护']]) {
         const s = clone(KERNEL_SAMPLE);
         s.coverage_excluded_skills = bad;
         assert.throws(() => ra.normalizeKernelRules(s), TypeError);
     }
 });
 
-test('规格3 正向④：ai_difficulty 五维 → ai_difficulty_multipliers 二维投影', () => {
+// 顶层形状兼容（都是三档对象，无对象↔数组结构转换）；仅「字段级改名/投影」
+// damage_multiplier→damage、taken_damage_multiplier→received，其余 3 维丢弃。
+// 若只改外层键名而不投影，消费端读 damage/received 会拿到 undefined（kernel 权威契约）。
+test('规格3 正向④/补充裁决：ai_difficulty 顶层形状兼容，仅字段级改名投影（非结构转换）', () => {
     const r = ra.normalizeKernelRules(clone(KERNEL_SAMPLE));
     assert.deepStrictEqual(r.rules.ai_difficulty_multipliers, ra.DEFAULTS.ai_difficulty_multipliers);
     assert.deepStrictEqual(Object.keys(r.rules.ai_difficulty_multipliers), ['easy', 'normal', 'hard']);
+    // 投影后内层只剩 damage / received 两维（不是原样灌入五维对象）
+    assert.deepStrictEqual(Object.keys(r.rules.ai_difficulty_multipliers.easy).sort(), ['damage', 'received']);
+    assert.equal(r.rules.ai_difficulty_multipliers.easy.damage, 0.8);
+    assert.equal(r.rules.ai_difficulty_multipliers.easy.received, 1.2);
     const s = clone(KERNEL_SAMPLE);
     s.ai_difficulty.hard.damage_multiplier = 2.5;
     assert.equal(ra.normalizeKernelRules(s).rules.ai_difficulty_multipliers.hard.damage, 2.5);
@@ -280,7 +365,7 @@ test('规格8/9：全量哨兵注入后 25 键全部生效、5 独有键保持�
     s.dice_multiplier_tiers = [1.1, 1.2, 1.3, 1.4, 1.5, 1.6];
     s.armor_apply_by_damage_kind = { plasma: 1, kinetic: 1, beam: 1 };
     s.coverage_shape = { width: 7, height: 9 };
-    s.coverage_excluded_skills = ['guard', 'coating'];
+    s.coverage_excluded_skills = ['守护', '抗性涂层']; // kernel 契约本就是中文名，只做键名映射直通
     s.ai_difficulty = {
         easy: { think_delay_ms: 1, randomness: 0, accuracy: 0.1, damage_multiplier: 2.1, taken_damage_multiplier: 2.2 },
         normal: { think_delay_ms: 2, randomness: 0, accuracy: 0.2, damage_multiplier: 2.3, taken_damage_multiplier: 2.4 },
