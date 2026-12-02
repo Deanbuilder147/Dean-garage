@@ -200,6 +200,11 @@ export const combatAPI = {
 
   // Batch D-4.3: 反应奇袭 QTE 提交（锁定反应者做出 replace/counter/giveup）
   surpriseChoice: (id, data) => apiClient.post(`/combat/${id}/surprise-choice`, data),
+
+  // 测试靶场：独立内存战局，行动/移动/技能仍复用上方正式战斗接口。
+  createTestRange: (data) => apiClient.post('/combat/test-range', data),
+  configureTestRange: (id, data) => apiClient.post(`/combat/test-range/${id}/configure`, data),
+  setTestRangeTerrain: (id, data) => apiClient.post(`/combat/test-range/${id}/terrain-cell`, data),
 };
 
 // Phase 30-DiceUnify: 骰子工坊参数读写（路径 /api/combat/dice-config）

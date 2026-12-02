@@ -35,6 +35,19 @@
         <button class="card-btn">启动</button>
       </div>
 
+      <div class="card" @click="router.push('/test-range')">
+        <div class="card-text">
+          <div class="card-icon">
+            <svg class="icon icon-xl" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 5a5 5 0 1 1-5 5 5 5 0 0 1 5-5zm0 2a3 3 0 1 0 3 3 3 3 0 0 0-3-3z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </div>
+          <div class="card-title-group">
+            <h3>测试靶场</h3>
+            <p>使用与正式战场一致的地图和操作，自由配置测试机、靶机、词条与地形。</p>
+          </div>
+        </div>
+        <button class="card-btn">进入</button>
+      </div>
+
       <div class="card" @click="router.push('/units')">
         <div class="card-text">
           <div class="card-icon">

@@ -31,7 +31,7 @@ import {
   TURN_ROLES,
   LEGACY_FACTION_TO_ROLE,
 } from '../battleStateFactory.js';
-import { BattlePhase } from '@mecha/shared-kernel';
+import { BattlePhase, ReviewStatus, GenerationStatus } from '@mecha/shared-kernel';
 import {
   saveBattleSnapshot,
   loadBattleSnapshot,
@@ -1198,6 +1198,254 @@ router.post('/api/combat', authenticate, validateBody(z.object({ battlefield_id:
     success: true,
     battle: { id: battleId, battlefield_id, mapName: bfRow.name },
   });
+});
+
+// ============================================================
+// 测试靶场：独立内存战局，复用正式战斗渲染与全部行动接口
+// 边界：不读取/写入 maps、units、rooms，不修改词条生产配置。
+// ============================================================
+const TEST_RANGE_SIZE = 20;
+const testRangeOwners = new Map<string, string>();
+
+function testRangeNum(value: any, fallback: number, min = 0, max = 9999): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
+
+function testRangeSkills(raw: any): any[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const key = String(item.key || item.skill_key || item.skillKey || item.id || '').trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const maxRange = testRangeNum(item.cast_range ?? item.max_range ?? item.range_max ?? item.range, 1, 0, 20);
+    const minRange = testRangeNum(item.range_min ?? item.min_range, Math.min(1, maxRange), 0, maxRange);
+    out.push({
+      ...item,
+      id: key,
+      key,
+      skill_key: key,
+      name: String(item.name || key),
+      type: String(item.type || item.category || 'ranged'),
+      category: String(item.category || item.type || 'ranged'),
+      slot: String(item.slot || 'main'),
+      cast_range: maxRange,
+      max_range: maxRange,
+      range_min: minRange,
+      range_max: maxRange,
+      range: maxRange,
+      description: String(item.description || ''),
+    });
+  }
+  return out;
+}
+
+function testRangeEquipment(stats: any): Record<string, any> {
+  const mobility = testRangeNum(stats.mobility, 8, 0, 99);
+  const common = { hp: 100, maxHp: 100, durability: 100, maxDurability: 100, destroyed: false };
+  return {
+    body: { ...common, slot: 'main', name: '测试机体', type: '机体', normalizedType: '机体', 机动: mobility, hp: stats.hp, maxHp: stats.hp },
+    left: { ...common, slot: 'left', name: '测试近战武器', type: '武器', normalizedType: '武器', 格斗: stats.attack, 射击: 0, defense: 0 },
+    right: { ...common, slot: 'right', name: '测试远程武器', type: '武器', normalizedType: '武器', 格斗: 0, 射击: stats.attack, defense: 0 },
+    extra: { ...common, slot: 'extra', name: '测试追加武器', type: '武器', normalizedType: '武器', 格斗: stats.attack, 射击: stats.attack, defense: 0 },
+    armor: { ...common, slot: 'armor', name: '测试装甲', type: '防具', normalizedType: '防具', defense: stats.defense, 防御: stats.defense },
+    backpack: { ...common, slot: 'backpack', name: '测试推进背包', type: '背包', normalizedType: '背包', 机动: mobility },
+    royroy: { ...common, slot: 'royroy', name: '测试浮游辅机', type: '跟随', normalizedType: '跟随', 格斗: stats.attack, 射击: stats.attack },
+  };
+}
+
+function buildTestRangeBattle(battleId: string, ownerId: string, config: any): any {
+  const size = TEST_RANGE_SIZE;
+  const cells = Array.from({ length: size * size }, (_, i) => {
+    const q = i % size;
+    const r = Math.floor(i / size);
+    return { q, r, terrain: 'plain', elevation: 0, passable: true, terrain_hp: 0, is_destructible: false, max_hp: 0, destroyed_transform_to: 'plain' };
+  });
+  const map = {
+    id: `test-range-map-${battleId}`,
+    name: '测试靶场',
+    width: size,
+    height: size,
+    cells,
+    spawn_points: [{ q: 10, r: 10 }],
+    attributes: new Map(),
+    is_public_copy: false,
+    is_public: false,
+    review_status: ReviewStatus.APPROVED,
+    generation_status: GenerationStatus.COMPLETED,
+  };
+  const tester = config?.tester || {};
+  const testerStats = {
+    hp: testRangeNum(tester.hp, 100, 1, 9999),
+    maxHp: testRangeNum(tester.hp, 100, 1, 9999),
+    armor: testRangeNum(tester.armor, 0, 0, 999),
+    shield: 0,
+    speed: testRangeNum(tester.mobility, 8, 0, 99),
+    attack: testRangeNum(tester.attack, 30, 0, 999),
+    defense: testRangeNum(tester.defense, 20, 0, 999),
+    mobility: testRangeNum(tester.mobility, 8, 0, 99),
+    range: testRangeNum(tester.range, 6, 1, 20),
+  };
+  const parts = testRangeEquipment(testerStats);
+  const testerUnit = createBattleUnit({
+    unitId: 'test-mecha',
+    matrixId: 'test-mecha',
+    ownerId,
+    position: { q: testRangeNum(tester.q, 10, 0, 19), r: testRangeNum(tester.r, 10, 0, 19) },
+    currentStats: testerStats,
+    skills: testRangeSkills(tester.skills),
+    statusEffects: [],
+    actionPoints: { MOVE: 99, ATTACK: 99, DEFEND: 99 },
+    faction: 'earth',
+    role: 'attack',
+    factionRoles: { earth: 'attack', maxion: 'defense' },
+    name: '测试机',
+    codename: 'TEST_MECHA',
+    unitCode: 'DEFAULT',
+    type: 'melee',
+    size: 'm',
+    viewUrls: {},
+    parts,
+    equipped_tags: Array.isArray(tester.equipped_tags) ? tester.equipped_tags : [],
+    range: testerStats.range,
+    main_射击: testerStats.attack,
+    main_格斗: testerStats.attack,
+    main_机动: testerStats.mobility,
+  });
+  // 靶场允许直接校准数值；装备仍完整保留，供词条条件与装备耐久链路消费。
+  testerUnit.mobility = testerStats.mobility;
+  testerUnit.moveRange = testerStats.mobility;
+  testerUnit.currentStats.mobility = testerStats.mobility;
+  (testerUnit as any).armor = testRangeNum(tester.armor, 0, 0, 999);
+  (testerUnit as any).energy = testRangeNum(tester.energy, 10, 0, 999);
+
+  const targetConfigs = Array.isArray(config?.targets) ? config.targets.slice(0, 12) : [];
+  const targets = targetConfigs.map((raw: any, index: number) => {
+    const friendly = raw?.faction === 'friend' || raw?.faction === 'earth';
+    const stats = {
+      hp: testRangeNum(raw?.hp, 100, 1, 9999),
+      maxHp: testRangeNum(raw?.hp, 100, 1, 9999),
+      armor: testRangeNum(raw?.armor, 0, 0, 999),
+      shield: 0,
+      speed: testRangeNum(raw?.mobility, 5, 0, 99),
+      attack: testRangeNum(raw?.attack, 20, 0, 999),
+      defense: testRangeNum(raw?.defense, 10, 0, 999),
+      mobility: testRangeNum(raw?.mobility, 5, 0, 99),
+      range: testRangeNum(raw?.range, 3, 1, 20),
+    };
+    const targetParts = testRangeEquipment(stats);
+    const unit = createBattleUnit({
+      unitId: `target-${index + 1}`,
+      matrixId: `target-${index + 1}`,
+      ownerId,
+      position: { q: testRangeNum(raw?.q, 13 + (index % 4), 0, 19), r: testRangeNum(raw?.r, 10 + Math.floor(index / 4), 0, 19) },
+      currentStats: stats,
+      skills: testRangeSkills(raw?.skills),
+      statusEffects: [],
+      actionPoints: { MOVE: 99, ATTACK: 99, DEFEND: 99 },
+      faction: friendly ? 'earth' : 'maxion',
+      role: friendly ? 'attack' : 'defense',
+      factionRoles: { earth: 'attack', maxion: 'defense' },
+      name: String(raw?.name || `${friendly ? '友军' : '敌军'}靶机-${index + 1}`),
+      codename: `TARGET_${index + 1}`,
+      unitCode: 'DEFAULT',
+      type: 'melee',
+      size: 'm',
+      viewUrls: {},
+      parts: targetParts,
+      equipped_tags: [],
+      range: stats.range,
+      main_射击: stats.attack,
+      main_格斗: stats.attack,
+      main_机动: stats.mobility,
+    });
+    unit.mobility = stats.mobility;
+    unit.moveRange = stats.mobility;
+    unit.currentStats.mobility = stats.mobility;
+    (unit as any).armor = testRangeNum(raw?.armor, 0, 0, 999);
+    (unit as any).energy = testRangeNum(raw?.energy, 5, 0, 999);
+    return unit;
+  });
+
+  const battle = createBattleState({
+    id: battleId,
+    map,
+    units: [testerUnit, ...targets],
+    factionTurnOrder: ['attack'],
+    factionRoles: { earth: 'attack', maxion: 'defense' },
+    aiRoles: [],
+  });
+  battle.phase = BattlePhase.COMBAT;
+  battle.turn = 1;
+  battle.round = 1;
+  battle.activeFaction = 'attack';
+  battle.activeFactionIndex = 0;
+  battle.aiRoles = [];
+  (battle as any).hostId = ownerId;
+  (battle as any).testRange = true;
+  ensureTurnModel(battle);
+  igniteBattleStart(battle);
+  return battle;
+}
+
+router.post('/api/combat/test-range', authenticate, (req: Request, res: Response) => {
+  const battleId = `range-${uuidv4()}`;
+  const ownerId = req.auth!.userId;
+  const battle = buildTestRangeBattle(battleId, ownerId, req.body || {});
+  testRangeOwners.set(battleId, ownerId);
+  battleStore.set(battleId, battle);
+  res.status(201).json({ success: true, battleId });
+});
+
+router.post('/api/combat/test-range/:battleId/configure', authenticate, (req: Request, res: Response) => {
+  const { battleId } = req.params;
+  if (!testRangeOwners.has(battleId)) {
+    res.status(404).json({ success: false, error: 'TEST_RANGE_NOT_FOUND', message: '测试靶场不存在，请重新进入' });
+    return;
+  }
+  if (testRangeOwners.get(battleId) !== req.auth!.userId) {
+    res.status(403).json({ success: false, error: 'FORBIDDEN', message: '只能修改自己的测试靶场' });
+    return;
+  }
+  const battle = buildTestRangeBattle(battleId, testRangeOwners.get(battleId)!, req.body || {});
+  battleStore.set(battleId, battle);
+  res.json({ success: true, battleId });
+});
+
+router.post('/api/combat/test-range/:battleId/terrain-cell', authenticate, (req: Request, res: Response) => {
+  const { battleId } = req.params;
+  const battle = requireBattle(battleId);
+  if (!battle || !(battle as any).testRange || !testRangeOwners.has(battleId)) {
+    res.status(404).json({ success: false, error: 'TEST_RANGE_NOT_FOUND' });
+    return;
+  }
+  if (testRangeOwners.get(battleId) !== req.auth!.userId) {
+    res.status(403).json({ success: false, error: 'FORBIDDEN', message: '只能修改自己的测试靶场' });
+    return;
+  }
+  const q = testRangeNum(req.body?.q, -1, -1, 19);
+  const r = testRangeNum(req.body?.r, -1, -1, 19);
+  const terrain = String(req.body?.terrain || 'plain');
+  if (q < 0 || r < 0) {
+    res.status(400).json({ success: false, error: 'INVALID_COORD' });
+    return;
+  }
+  const cell = (battle.map.cells || []).find((c: any) => Number(c.q) === q && Number(c.r) === r);
+  if (!cell) {
+    res.status(404).json({ success: false, error: 'CELL_NOT_FOUND' });
+    return;
+  }
+  cell.terrain = terrain;
+  cell.terrain_id = terrain;
+  cell.terrain_hp = testRangeNum(req.body?.terrain_hp, 0);
+  cell.is_destructible = Boolean(req.body?.is_destructible);
+  cell.max_hp = testRangeNum(req.body?.max_hp, cell.terrain_hp);
+  cell.destroyed_transform_to = String(req.body?.destroyed_transform_to || 'plain');
+  battleStore.set(battleId, battle);
+  res.json({ success: true, cell: { ...cell } });
 });
 
 /**

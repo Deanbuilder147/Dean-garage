@@ -70,6 +70,7 @@ const routes = [
   { path: '/map-review', component: () => import('./views/MapReviewView.vue'), meta: { requiresAuth: true, requiresRole: ['admin', 'dominator'], title: '地图审核台' } },
 
   // Phase 13-A: 设备专属分流路由
+  { path: '/test-range/:id?', component: () => import('./views/NewTestRangeView.vue'), meta: { requiresAuth: true, title: '测试靶场' } },
   { path: '/battle-pc/:id', component: NewBattleView, meta: { requiresAuth: true, device: 'pc' } },
   { path: '/battle-mobile/:id', component: MobileBattleView, meta: { requiresAuth: true, device: 'mobile' } },
 
