@@ -551,6 +551,103 @@ test('敏感度自证：篡改一个方向偏移后等价性断言必须失败',
 });
 
 // ==================================================================
+// 7. S1 火力覆盖 B 通用化追加的兼容断言（仅新增，旧断言零改动）
+//    显式 aoe_mode:'rect' 为纯增量分支；旧 radius / handDrawn / none
+//    的解析与命中格必须逐格不变。矩形全量自测见 rect-shape.test.mjs。
+// ==================================================================
+
+test('[追加] 显式 rect 5×5：25 格 / source=rect / originOffset={0,0} / 方向原值', () => {
+  const cfg = {
+    aoe_mode: 'rect',
+    aoe_rect: { width: 5, height: 5 },
+    aoe: { center: null, spread: 2, radius: 2 },
+    aoe_radius: 2,
+    aoe_origin: 'target',
+    map_cannon: { directions: { right: [[1, 0], [2, 0]] } },
+  };
+  const s = resolveSkillShape(cfg, 4);
+  assert.deepEqual(s.shape, { kind: 'rect', width: 5, height: 5 });
+  assert.equal(s.source, 'rect');
+  assert.deepEqual(s.originOffset, { q: 0, r: 0 });
+  assert.equal(s.direction, 4, '方向 1–6 原值，绝不 -1');
+  const r = enumerateSkillHitCells({ q: 9, r: 9 }, cfg, null, 0, { width: 20, height: 20 });
+  assert.equal(r.cells.length, 25);
+  assert.equal(r.shape.kind, 'rect');
+  assert.equal(r.source, 'rect');
+  assert.ok(r.cells.every((c) => c.q >= 7 && c.q <= 11 && c.r >= 7 && c.r <= 11));
+  assert.equal(new Set(r.keys).size, 25);
+});
+
+test('[追加] 显式 rect 优先于残留 radius / map_cannon，绝不静默变圆形', () => {
+  const cfg = {
+    aoe_mode: 'rect',
+    aoe_rect: { width: 5, height: 5 },
+    aoe: { center: null, spread: 2, radius: 2 },
+    aoe_radius: 2,
+    map_cannon: { directions: { right: [[1, 0], [2, 0]] } },
+  };
+  const r = enumerateSkillHitCells({ q: 9, r: 9 }, cfg, 1, 0, { width: 20, height: 20 });
+  assert.equal(r.source, 'rect');
+  assert.equal(r.cells.length, 25);
+  const radius = enumerateSkillHitCells(
+    { q: 9, r: 9 },
+    { aoe: { center: null, spread: 2 }, aoe_radius: 2 },
+    1, 0, { width: 20, height: 20 },
+  );
+  assert.equal(radius.shape.kind, 'radius');
+  assert.equal(radius.cells.length, 19);
+  assert.throws(() => assertSameCells(r.cells, radius.cells, 'rect vs 圆形'));
+});
+
+test('[追加] mapBounds 对 rect 与 radius 裁剪、handDrawn 仍零裁剪', () => {
+  const bounds = { width: 3, height: 3 };
+  const rectCfg = { aoe_mode: 'rect', aoe_rect: { width: 5, height: 5 } };
+  const rectHit = enumerateSkillHitCells({ q: 0, r: 0 }, rectCfg, null, 0, bounds);
+  assert.equal(rectHit.cells.length, 9, '5×5 边界裁剪为 3×3');
+  assert.ok(rectHit.cells.every((c) => c.q >= 0 && c.q < 3 && c.r >= 0 && c.r < 3));
+  assert.equal(
+    enumerateSkillHitCells({ q: 0, r: 0 }, rectCfg, null, 0, null).cells.length,
+    25,
+    '未提供 mapBounds 时 rect 不裁剪',
+  );
+  const radiusHit = enumerateSkillHitCells(
+    { q: 0, r: 0 },
+    { aoe: { center: null, spread: 2 }, aoe_radius: 2 },
+    1, 0, bounds,
+  );
+  assert.ok(radiusHit.cells.every((c) => c.q >= 0 && c.q < 3 && c.r >= 0 && c.r < 3));
+  const hCfg = { map_cannon: { directions: { right: [[-1, 0], [5, 0]] } } };
+  assert.deepEqual(
+    enumerateSkillHitCells({ q: 0, r: 0 }, hCfg, 1, 0, bounds).cells,
+    enumerateSkillHitCells({ q: 0, r: 0 }, hCfg, 1, 0, null).cells,
+    'handDrawn 零裁剪',
+  );
+});
+
+test('[追加] 非法 rect 宽高明确抛错；旧配置行为完全不变', () => {
+  for (const rect of [
+    { width: 0, height: 5 }, { width: 5, height: -1 }, { width: 5, height: 1.5 },
+  ]) {
+    const cfg = { aoe_mode: 'rect', aoe_rect: rect, aoe: { spread: 2 }, aoe_radius: 2 };
+    assert.throws(() => resolveSkillShape(cfg, 1), undefined, JSON.stringify(rect));
+    assert.throws(
+      () => enumerateSkillHitCells({ q: 9, r: 9 }, cfg, 1, 0, { width: 20, height: 20 }),
+      undefined, JSON.stringify(rect),
+    );
+  }
+  // 携带 aoe_rect 但未显式 aoe_mode:'rect'：仍按旧 radius / handDrawn / none 解析
+  assert.equal(
+    resolveSkillShape({ aoe: { spread: 2 }, aoe_rect: { width: 7, height: 7 } }, 1).shape.kind,
+    'radius',
+  );
+  assert.equal(resolveSkillShape(SIX_DIRS, 1).source, 'map_cannon');
+  assert.equal(resolveSkillShape({}, 1).source, 'none');
+  assert.equal(resolveSkillShape(PROD_SWEEP, 1).shape.kind, 'handDrawn');
+  assert.equal(resolveSkillShape(PROD_COVERAGE, 1).shape.kind, 'radius');
+  assert.equal(resolveSkillShape(PROD_THROW, 1).shape.kind, 'radius');
+});
+
+// ==================================================================
 console.log(`  通过 ${pass} 项，失败 ${failures.length} 项`);
 if (failures.length > 0) {
   console.log('\n失败明细：');

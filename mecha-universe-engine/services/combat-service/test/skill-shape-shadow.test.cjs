@@ -140,9 +140,13 @@ function expectedHitUnits(uf, unit, target, allUnits, shapeCells) {
     const tFilter = uf.aoe_target_filter || 'enemy';
     const hits = [];
     for (const u of allUnits) {
-        if (!u || u.id === unit.id) continue;
-        if (tFilter === 'enemy' && u.faction === unit.faction) continue;
-        if (tFilter === 'ally' && u.faction !== unit.faction) continue;
+        if (!u) continue;
+        if (u.id === unit.id) {
+            if (!uf.include_caster) continue;
+        } else {
+            if (tFilter === 'enemy' && u.faction === unit.faction) continue;
+            if (tFilter === 'ally' && u.faction !== unit.faction) continue;
+        }
         if (u.q === undefined) continue;
         if (hitSet.has(`${u.q},${u.r}`)) hits.push(u);
     }
@@ -201,7 +205,9 @@ function makeScenario(key, dir = 1, map = { width: 20, height: 20 }, coords = nu
     const ally = { id: 'ally', q: target.q, r: target.r + 1, faction: 'A', hp: 20 };
 
     const allUnits = [unit, target, ...inside, ...outsideUnits, ...shadowOnlyUnits, ally];
-    const context = { allUnits, map, aoe_dir: dir };
+    // 火力覆盖等词条带 once_per_match：范围层现在要求真实战局状态，
+    // 测试场景必须提供独立 battleState（每个场景一次，避免跨用例串状态）。
+    const context = { allUnits, map, aoe_dir: dir, battleState: {} };
     const expectedHitIds = expectedHitUnits(uf, unit, target, allUnits, expected);
 
     return {
@@ -495,8 +501,8 @@ test('T7 内核正式接管：hitSet 必须消费内核结果、方向不 -1、c
     // ★ 反转核心：hitSet 的数据源必须是 settlementCells，不得退回 shapeCells
     assert.match(src, /const hitSet = new Set\(settlementCells\.map/, 'hitSet 必须消费内核接管后的 settlementCells');
     assert.doesNotMatch(src, /const hitSet = new Set\(shapeCells\.map/, 'hitSet 不得再直接消费现行 shapeCells');
-    // L1189-1190 保底仍在源码中
-    assert.match(src, /if \(hitUnits\.length === 0 && target\) hitUnits\.push\(target\);/, '主目标保底未被删改');
+    // 旧非固定范围路径保底仍在；固定范围空格不得制造假命中（火力覆盖 B 新语义）。
+    assert.match(src, /if \(!fixedDamage && hitUnits\.length === 0 && target\) hitUnits\.push\(target\);/, '主目标保底仅限旧非固定范围路径');
 
     // 动态：接管块不修改 cfg / uf，且 context 除 __hitParity 外无任何变化
     const sc = makeScenario('throw', 5);

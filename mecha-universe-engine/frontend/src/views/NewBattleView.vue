@@ -50,6 +50,12 @@
           <button class="toolbar-btn" @click="clearSelection">取消选择</button>
         </template>
 
+        <template v-if="coverageActive">
+          <span class="dm-badge selected">火力覆盖：悬停预览，点击落点，再次点击确认</span>
+          <button class="toolbar-btn" :disabled="!coverageTarget || coverageSubmitting" @click="confirmCoverageTarget">确认落点</button>
+          <button class="toolbar-btn" :disabled="coverageSubmitting" @click="cancelCoverage">取消（Esc）</button>
+        </template>
+
         <!-- S1 第一波 / D9：规则数值配置「只读」入口（不显眼，第二波接后端写入） -->
         <RulesConfigPanel />
         <button class="toolbar-btn" @click="endTurn" :disabled="isDeployPhase" style="margin-left:auto;">结束回合</button>
@@ -1249,6 +1255,12 @@ const diceRollState = reactive({
 })
 
 const glossarySkills = ref({})  // Phase8: 词条库技能配置缓存  // skill selected for tactical action (null = normal attack)
+// 火力覆盖：真实技能配置 + 落点状态机（不复制范围数值）。
+const coverageActive = ref(false)
+const coverageSubmitting = ref(false)
+const coverageTarget = ref(null)
+const coverageHover = ref(null)
+const coverageSkill = ref(null)
 const royroyDeployMode = ref(false)  // RoyRoy hex-click deployment mode
 const sidebarActionLog = inject('sidebarActionLog')
 
@@ -1634,7 +1646,7 @@ const factionRoles = ref({})  // 从 localStorage 加载的角色设定
 // 按角色定义的阵营技能
 const ROLE_SKILLS = {
   attack: [
-    { key: 'fire_cover', icon: '🔥', label: '火力覆盖', desc: '选目标格，周围2格内所有单位受5点固定伤害，每场1次' },
+    { key: 'fire_cover', icon: '🔥', label: '火力覆盖', desc: '全场选择落点，按技能配置范围结算，每场1次' },
     { key: 'fog_system', icon: '🌫', label: '迷雾系统', desc: '发动迷雾降低敌方命中率（盲目-50%/部分-25%），每3轮1次' },
   ],
   defense: [
@@ -1678,6 +1690,13 @@ function getFactionSkills(factionKey) {
 }
 
 // ===== 技能禁用检查 & 提示 =====
+function isCoverageMatchSkillUsed() {
+  const used = battleState.value?.usedMatchSkills
+  if (Array.isArray(used)) return used.includes('火力覆盖') || used.includes('fire_cover')
+  if (used instanceof Set) return used.has('火力覆盖') || used.has('fire_cover')
+  if (used && typeof used === 'object') return !!used['火力覆盖'] || !!used['fire_cover']
+  return false
+}
 function isSkillDisabled(factionKey, skillKey) {
   const cd = factionCooldowns.value
   if (!cd) return true
@@ -1687,7 +1706,7 @@ function isSkillDisabled(factionKey, skillKey) {
   // 防守阵营被动技能全员可用（无视ACE，无冷却）
   if (role === 'defense' && (skillKey === 'reinforcement' || skillKey === 'supply')) return false
   // 火力覆盖检查
-  if (skillKey === 'fire_cover') return !!cd.fireCoverageUsed
+  if (skillKey === 'fire_cover') return !!cd.fireCoverageUsed || isCoverageMatchSkillUsed()
   // 迷雾系统检查（攻击阵营）
   if (skillKey === 'fog_system') {
     if (cd.fogCooldownRemaining > 0) return true
@@ -1710,7 +1729,7 @@ function skillTooltip(factionKey, skillKey) {
   if (!cd) return base
   if (role === 'ambush' && (skillKey === 'surprise' || skillKey === 'conceal')) return base + ' (全员可用·无视ACE)'
   if (role === 'defense' && (skillKey === 'reinforcement' || skillKey === 'supply')) return base + ' (被动·全员可用)'
-  if (skillKey === 'fire_cover' && cd.fireCoverageUsed) return base + ' [已使用]'
+  if (skillKey === 'fire_cover' && isSkillDisabled(factionKey, skillKey)) return base + ' [本场已使用]'
   if (skillKey === 'fog_system') {
     if (cd.fogCooldownRemaining > 0) return base + ` [冷却${cd.fogCooldownRemaining}轮]`
     if (cd.fogSystemUsed) return base + ' [已使用]'
@@ -1721,6 +1740,107 @@ function skillTooltip(factionKey, skillKey) {
   }
   return base + ' [可用]'
 }
+
+// ===== 火力覆盖落点状态机（真实配置 → 内核预览 → /skill 格子结算）=====
+function resolveCoverageSkill() {
+  return Object.values(glossarySkills.value || {}).find(s =>
+    s && (s.key === '火力覆盖' || s.skill_key === '火力覆盖' || s.name === '火力覆盖')) || null
+}
+async function startCoverageTargeting() {
+  if (!selectedUnit.value || coverageSubmitting.value) return
+  if (isSkillDisabled(selectedUnit.value.faction, 'fire_cover')) {
+    addLog('warn', '火力覆盖本场已使用')
+    return
+  }
+  cancelAction()
+  if (!coverageSkill.value) coverageSkill.value = resolveCoverageSkill()
+  if (!coverageSkill.value) await loadGlossaryConfig()
+  coverageSkill.value = resolveCoverageSkill()
+  if (!coverageSkill.value) {
+    addLog('error', '火力覆盖配置尚未载入，请稍后重试')
+    return
+  }
+  coverageActive.value = true
+  coverageTarget.value = null
+  coverageHover.value = null
+  addLog('info', '火力覆盖：请选择全场落点；再次点击已选落点或点「确认落点」发动，Esc 取消')
+  hexGrid.value?.redraw()
+}
+function cancelCoverage() {
+  if (coverageSubmitting.value) return
+  coverageActive.value = false
+  coverageTarget.value = null
+  coverageHover.value = null
+  hexGrid.value?.redraw()
+}
+function handleCoverageHexClick(q, r) {
+  if (!coverageActive.value || coverageSubmitting.value) return false
+  if (!coverageTarget.value || coverageTarget.value.q !== q || coverageTarget.value.r !== r) {
+    coverageTarget.value = { q, r }
+    coverageHover.value = { q, r }
+    addLog('info', `火力覆盖落点：${formatCoord(q, r)}；再次点击确认`)
+  } else {
+    confirmCoverageTarget()
+  }
+  hexGrid.value?.redraw()
+  return true
+}
+async function confirmCoverageTarget() {
+  const target = coverageTarget.value
+  const unit = selectedUnit.value
+  if (!coverageActive.value || !target || !unit || coverageSubmitting.value) return
+  coverageSubmitting.value = true
+  try {
+    const { data } = await combatAPI.skill(route.params.id, {
+      skillType: '火力覆盖',
+      casterUnitId: String(unit.id),
+      targetCoord: { q: target.q, r: target.r }
+    })
+    const result = data?.result || data || {}
+    if (data?.success === false || result.success === false || result.triggered === false) {
+      throw new Error(result.error || result.message || '')
+    }
+    const targets = result.targets || result.coverage?.targets || []
+    const targetText = Array.isArray(targets) && targets.length
+      ? targets.map(t => {
+          const id = t.unitId ?? t.unit_id ?? t.id
+          const hit = allUnits.value.find(u => String(u.id) === String(id))
+          return hit?.name || t.name || String(id ?? '未知单位')
+        }).join('、')
+      : '无单位命中'
+    factionCooldowns.value = { ...factionCooldowns.value, fireCoverageUsed: true }
+    coverageActive.value = false
+    coverageTarget.value = null
+    coverageHover.value = null
+    addLog('action', `火力覆盖发动！落点：${formatCoord(target.q, target.r)}；命中：${targetText}`)
+    await refreshState()
+  } catch (e) {
+    if (e.response?.data?.error === 'ALREADY_USED_MATCH_SKILL') {
+      factionCooldowns.value = { ...factionCooldowns.value, fireCoverageUsed: true }
+      loadFactionCooldowns().catch(() => {})
+      refreshState().catch(() => {})
+    }
+    addLog('error', `火力覆盖提交失败：${coverageErrorMessage(e)}`)
+  } finally {
+    coverageSubmitting.value = false
+    hexGrid.value?.redraw()
+  }
+}
+function coverageErrorMessage(e) {
+  const code = e.response?.data?.error
+  if (code === 'ALREADY_USED_MATCH_SKILL') return '火力覆盖本场已使用'
+  if (code === 'COVERAGE_CONSUMED_SKILL') return '相关防御技能本场已被火力覆盖失效'
+  if (code === 'INVALID_COORD' || code === 'OUT_OF_BOUNDS') return '落点无效，请重新选择地图内的格子'
+  return e.response?.data?.message || e.message || '网络异常，请重试'
+}
+function onCoverageKeydown(e) {
+  if (e.key === 'Escape' && coverageActive.value) {
+    e.preventDefault()
+    cancelCoverage()
+  }
+}
+onMounted(() => document.addEventListener('keydown', onCoverageKeydown))
+onUnmounted(() => document.removeEventListener('keydown', onCoverageKeydown))
 
 // ===== 统一的阵营技能使用 =====
 async function useFactionSkill(factionKey, skillKey) {
@@ -1735,16 +1855,8 @@ async function useFactionSkill(factionKey, skillKey) {
     if (!skill) { addLog('error', '未知技能'); return }
 
     if (skillKey === 'fire_cover') {
-      if (!confirm('使用火力覆盖？每场战斗只能使用一次。')) return
-      await combatAPI.action(route.params.id, {
-        actionType: 'artillery',
-        params: {
-          centerQ: selectedUnit.value.q,
-          centerR: selectedUnit.value.r,
-          unitId: String(selectedUnit.value.id)
-        }
-      })
-      addLog('action', `🔥 火力覆盖发动！中心: ${formatCoord(selectedUnit.value.q, selectedUnit.value.r)}`)
+      await startCoverageTargeting()
+      return
     } else if (skillKey === 'fog_system') {
       if (!confirm('使用迷雾系统？每3轮只能使用一次。')) return
       await combatAPI.fogSystem(route.params.id, {
@@ -2120,11 +2232,29 @@ function drawBattleScene(ctx, opts) {
     })
   }
 
+  // 火力覆盖：悬停即预览，未悬停时保留已选落点预览；同一真实配置对象提交内核。
+  if (coverageActive.value) {
+    const hover = opts?.hoverHex
+    const nextHover = hover && hover.q >= 0 && hover.q < gridWidth.value && hover.r >= 0 && hover.r < gridHeight.value
+      ? { q: hover.q, r: hover.r } : null
+    if ((coverageHover.value?.q !== nextHover?.q) || (coverageHover.value?.r !== nextHover?.r)) {
+      coverageHover.value = nextHover
+    }
+  }
+
   // Skill/Tactical range preview
   const skillRangeHexes = new Set()
   const validTargets = new Set()
   // ★ S1 第二波（第一类）：预计命中范围（形状命中格）高亮集合，由内核 enumerateSkillHitCells 逐格填充
   const aoeRangeHexes = new Set()
+  const coverageOrigin = coverageHover.value || coverageTarget.value
+  if (coverageActive.value && coverageOrigin && coverageSkill.value) {
+    try {
+      const hit = enumerateSkillHitCells(coverageOrigin, coverageSkill.value, null, 0,
+        { width: gridWidth.value, height: gridHeight.value })
+      ;(hit?.cells || []).forEach(c => aoeRangeHexes.add(`${c.q},${c.r}`))
+    } catch (_) { /* 预览失败不阻断战场绘制 */ }
+  }
   if (actionMode.value === 'tactical' && selectedUnit.value && !royroyDeployMode.value) {
     const su = selectedUnit.value
     const range = getSkillRange(selectedAttackSkill.value)
@@ -2268,6 +2398,7 @@ function drawBattleScene(ctx, opts) {
       // 亮紫系与冷蓝射程圈 / 红色目标格 / 青色移动范围 / 暗紫 RoyRoy 部署格明显区分；
       // 半透明填充 + 深色衬底描边 + 亮色主线双层描边（参考 M10 对比度写法），
       // 保证任意地形底色上可逐格清点，且不遮挡 HP 数字与阶段轨道。
+      // 火力覆盖落点预览复用同一 aoeRangeHexes 绘制层（不写范围数字）。
       // 仅 aoeRangeHexes.size > 0 时生效（由内核 enumerateSkillHitCells 逐格填充）。
       if (aoeRangeHexes.size > 0 && aoeRangeHexes.has(hexKey)) {
         ctx.fillStyle = 'rgba(186,85,255,0.30)'
@@ -2645,6 +2776,9 @@ function onHexClick({ q, r, screen }) {
   // Step 3：任何点击先关闭行动菜单（命中棋子时再按需打开）
   unitActionMenu.visible = false
 
+  // 火力覆盖优先消费地图点击，避免落入移动/攻击/技能点击分发。
+  if (coverageActive.value && handleCoverageHexClick(q, r)) return
+
   // Deploy mode
   if (isDeployPhase.value && selectedDeployUnit.value) { deployToHex(q, r); return }
 
@@ -2721,6 +2855,7 @@ function onHexContextMenu({ q, r }) {
 }
 // ===== Unit Selection =====
 function selectUnit(unit) {
+  cancelCoverage()
   selectedUnit.value = unit
   actionMode.value = null
   addLog('select', `选中 ${unit.name || 'Unit-'+unit.id} (${getFactionLabel(unit.faction)})`)
@@ -2811,6 +2946,7 @@ function onUnitSpriteError(e) {
 // ===== Actions =====
 function startAction(mode) {
   if (!selectedUnit.value) return
+  cancelCoverage()
   actionMode.value = mode
   selectedAttackSkill.value = null
   royroyDeployMode.value = false

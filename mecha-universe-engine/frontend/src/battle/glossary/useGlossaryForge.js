@@ -122,6 +122,11 @@ export function useGlossaryForge() {
   const draft       = ref(null)
   const lanes       = ref(createEmptyLanes())
   const hitArea     = ref(createEmptyHitArea())
+  // 通用范围结算字段；直接读写 draft 的真实配置位置，不另建运行时副本。
+  const coverageFields = reactive({
+    aoe_mode: '', rectWidth: 1, rectHeight: 1, baseDamage: 0, fixedDamage: false,
+    targetingRange: '', targetFilter: 'all', includeCaster: false, excludedSkillsText: '', oncePerMatch: false
+  })
   const loading     = ref(false)
   const saving      = ref(false)
   const dirty       = ref(false)
@@ -142,6 +147,7 @@ export function useGlossaryForge() {
   }))
 
   const hitAreaInfo = computed(() => hitAreaSummary(hitArea.value))
+  let coverageDirty = false
 
   /** ROLL 分支（引擎 branchEvaluator 消费的 roll.segments 真实位置）。
    *  每个 segment = { points:[骰面], effects:[{a,v,target}], color, miss }。
@@ -187,7 +193,64 @@ export function useGlossaryForge() {
     projectToLanes()
     normalizeRollSegments(d)
     hitArea.value = normalizeHitArea(d)
+    projectCoverageFields()
+    coverageDirty = false
     dirty.value = false
+  }
+
+  function projectCoverageFields() {
+    const d = draft.value || {}
+    coverageFields.aoe_mode = d.aoe_mode || ''
+    coverageFields.rectWidth = Number(d.aoe_rect?.width) || 1
+    coverageFields.rectHeight = Number(d.aoe_rect?.height) || 1
+    coverageFields.baseDamage = Number(d.base_damage) || 0
+    coverageFields.fixedDamage = !!d.engine_meta?.fixed_damage
+    coverageFields.targetingRange = d.engine_meta?.targeting_range || ''
+    coverageFields.targetFilter = d.aoe_target_filter || 'all'
+    coverageFields.includeCaster = !!d.engine_meta?.include_caster
+    coverageFields.excludedSkillsText = (d.engine_meta?.excluded_skills || []).join('、')
+    coverageFields.oncePerMatch = !!d.engine_meta?.once_per_match
+  }
+
+  function validateCoverageFields() {
+    if (!Number.isInteger(Number(coverageFields.rectWidth)) || Number(coverageFields.rectWidth) < 1 ||
+        !Number.isInteger(Number(coverageFields.rectHeight)) || Number(coverageFields.rectHeight) < 1) {
+      throw new Error('矩形宽高必须为正整数')
+    }
+    if (!Number.isFinite(Number(coverageFields.baseDamage)) || Number(coverageFields.baseDamage) < 0) {
+      throw new Error('固定伤害必须为不小于零的数值')
+    }
+    if (!['all', 'enemy', 'ally'].includes(coverageFields.targetFilter)) {
+      throw new Error('请选择有效的目标过滤方式')
+    }
+  }
+
+  function collectCoverageFields() {
+    if (!coverageDirty) return
+    validateCoverageFields()
+    const d = draft.value
+    if (!d) return
+    d.aoe_mode = coverageFields.aoe_mode || undefined
+    d.aoe_rect = coverageFields.aoe_mode === 'rect'
+      ? { width: Number(coverageFields.rectWidth), height: Number(coverageFields.rectHeight) }
+      : d.aoe_rect
+    d.base_damage = Number(coverageFields.baseDamage)
+    d.aoe_target_filter = coverageFields.targetFilter
+    d.engine_meta = {
+      ...(d.engine_meta || {}),
+      include_caster: !!coverageFields.includeCaster,
+      excluded_skills: coverageFields.excludedSkillsText.split(/[、,，\n]/).map(s => s.trim()).filter(Boolean),
+      once_per_match: !!coverageFields.oncePerMatch,
+      fixed_damage: !!coverageFields.fixedDamage
+    }
+    if (coverageFields.targetingRange === 'map') d.engine_meta.targeting_range = 'map'
+    else delete d.engine_meta.targeting_range
+  }
+
+  function setCoverageField(field, value) {
+    coverageFields[field] = value
+    coverageDirty = true
+    dirty.value = true
   }
 
   /**
@@ -516,6 +579,8 @@ export function useGlossaryForge() {
     if (who?.values?.target_type) {
       draft.value.target = { ...(draft.value.target || {}), type: who.values.target_type }
     }
+    // 通用矩形 / 固定伤害 / 目标过滤 / 自身与整场状态字段。
+    collectCoverageFields()
     // 命中范围（统一模型反写）
     Object.assign(draft.value, serializeHitArea(hitArea.value))
 
@@ -567,7 +632,7 @@ export function useGlossaryForge() {
 
   return {
     // 数据
-    skills, selectedKey, draft, lanes, hitArea,
+    skills, selectedKey, draft, lanes, hitArea, coverageFields,
     loading, saving, dirty, message,
     skillKeys, category, rangeFields, rangeBase, hitAreaInfo,
     // 常量（供模板使用）
@@ -583,6 +648,7 @@ export function useGlossaryForge() {
     setBonusRange, setMinRange,
     setHitAreaMode, setAoeSpread, setAoeShape, setAoeInner,
     setAoeFriendly, setAoeCenter, toggleMcCell, clearMcDir, fillMcShape,
+    setCoverageField, validateCoverageFields,
     save, revert, collectToDraft
   }
 }

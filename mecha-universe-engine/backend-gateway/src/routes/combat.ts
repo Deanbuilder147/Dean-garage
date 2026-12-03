@@ -2248,6 +2248,23 @@ function applyEquipmentLock(unit: any, slotKey: string): void {
   unit._meta.lockedDurability[slotKey] = true;
 }
 
+function coverageEquipmentSlot(blockedBy: string): string | null {
+  if (blockedBy === '全覆式装甲') return 'special_full_armor';
+  if (blockedBy === '抗性涂层') return 'special_coating';
+  return null;
+}
+
+function serializeUsedMatchSkills(battle: any): string[] {
+  const used = battle && battle.usedMatchSkills;
+  if (Array.isArray(used)) return [...new Set(used.map((v: any) => String(v)))];
+  if (used instanceof Set) return [...used].map((v: any) => String(v));
+  if (used instanceof Map) return [...used.keys()].map((v: any) => String(v));
+  if (used && typeof used === 'object') {
+    return Object.keys(used).filter((k) => used[k] === true || Number(used[k]) > 0);
+  }
+  return [];
+}
+
 function computeWeaponMobilityBonus(exeCaster: any, skillSlot: any): { mobility: number; isWeapon: boolean } {
   const eq = activeEquip(exeCaster);
   // 2.0B.2：已损毁（destroyed）或耐久归零的武器不再提供任何机动加成（由 activeEquip 拦截）
@@ -2312,6 +2329,7 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     skillDefinition,
     casterUnitId,
     targetUnitId,
+    targetCoord,
     // 兼容前端真实攻击载荷字段名（NewBattleView.executeAttack / executeSkillAttack）
     attacker_id,
     target_id,
@@ -2330,6 +2348,32 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
 
   const battle = requireBattle(battleId);
   if (!battle) { res.status(404).json({ success: false, error: 'BATTLE_NOT_FOUND' }); return; }
+
+  let safeTargetCoord: { q: number; r: number } | null = null;
+  if (targetCoord !== undefined && targetCoord !== null) {
+    if (targetUnitId || target_id) {
+      res.status(400).json({ success: false, error: 'VALIDATION_ERROR', message: 'targetCoord 与 targetUnitId/target_id 不能同时提供' });
+      return;
+    }
+    const q = targetCoord?.q;
+    const r = targetCoord?.r;
+    const mapBounds = battle?.map || context?.map || null;
+    const mapWidth = Number(mapBounds?.width);
+    const mapHeight = Number(mapBounds?.height);
+    if (!Number.isInteger(q) || !Number.isInteger(r)) {
+      res.status(400).json({ success: false, error: 'INVALID_COORD', message: 'targetCoord.q/r 必须为整数' });
+      return;
+    }
+    if (!Number.isInteger(mapWidth) || !Number.isInteger(mapHeight) || mapWidth <= 0 || mapHeight <= 0) {
+      res.status(400).json({ success: false, error: 'MAP_BOUNDS_UNAVAILABLE', message: '战局地图缺少有效宽高' });
+      return;
+    }
+    if (q < 0 || r < 0 || q >= mapWidth || r >= mapHeight) {
+      res.status(400).json({ success: false, error: 'OUT_OF_BOUNDS', message: 'targetCoord 超出地图范围' });
+      return;
+    }
+    safeTargetCoord = { q, r };
+  }
 
   let exeCaster: any;
   let exeTarget: any = null;
@@ -2363,7 +2407,10 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     return;
   }
 
-  if (targetId) {
+  if (safeTargetCoord) {
+    // 格子目标只作为范围原点，绝不写回单位 HP。
+    exeTarget = { ...safeTargetCoord };
+  } else if (targetId) {
     if (!battle) { res.status(404).json({ success: false, error: 'BATTLE_NOT_FOUND' }); return; }
     const u = battle.units.get(String(targetId));
     if (!u) { res.status(404).json({ success: false, error: 'TARGET_UNIT_NOT_FOUND' }); return; }
@@ -2425,14 +2472,20 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     // 武器类装备机动值加成：基础攻击(skillSlot 为空)或武器槽技能 → 叠加武器机动
     const ownedSkillForWeapon = (exeCaster?.skills || []).find((s: any) => s && (s.id === skillKey || s.key === skillKey || s.skill_key === skillKey || s.id === skill_id));
     const weaponInfo = computeWeaponMobilityBonus(exeCaster, ownedSkillForWeapon?.slot || null);
+    const executorUnits = battle ? Array.from(battle.units.values()).map(toExecutorUnit) : (context?.allUnits || []);
+    // 施法者必须与 allUnits 中的自身是同一对象，避免 include_caster 命中时防御消耗被后续写回覆盖。
+    const executorCasterIndex = executorUnits.findIndex((u: any) => String(u?.id) === String(exeCaster?.id));
+    if (executorCasterIndex >= 0) executorUnits[executorCasterIndex] = exeCaster;
     const result = executor.executeUniversalSkill(
       skillKey,
       exeCaster,
       exeTarget,
       {
         ...sanitizeSkillContext(context), // 阶段三：DTO 白名单剥离伪造战局字段，仅放行安全元数据
-        allUnits: battle ? Array.from(battle.units.values()).map(toExecutorUnit) : (context?.allUnits || []),
+        allUnits: executorUnits,
         battleState: battle || context?.battleState || null,
+        map: battle?.map || context?.map || null,
+        targetCoord: safeTargetCoord,
         terrainMap: battle ? buildTerrainMap(battle) : (context?.terrainMap || null),
         weaponMobility: weaponInfo.mobility,
         isWeaponAttack: weaponInfo.isWeapon,
@@ -2442,6 +2495,16 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
       },
       skillDefinition || null,
     );
+
+    if (result?.code === 'ALREADY_USED_MATCH_SKILL' || result?.code === 'COVERAGE_CONSUMED_SKILL') {
+      res.status(409).json({
+        success: false,
+        error: result.code,
+        message: result.message,
+        result,
+      });
+      return;
+    }
 
     // Phase C：结算成功后扣减三型寿命（opt-in；entry.cost.enforce===true 才实际扣减）
     if ((req as any).__costEntry) {
@@ -2464,9 +2527,27 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     //   当 result.targets 存在时遍历所有命中单位扣血 + 状态挂接；否则回落单目标写回。
     if (result && result.triggered !== false) {
       if (Array.isArray(result.targets) && result.targets.length > 0) {
+        const executorUnitById = new Map<string, any>((executorUnits as any[]).filter(Boolean).map((u: any) => [String(u.id), u]));
         result.targets.forEach((t: any) => {
           const bu = battle ? battle.units.get(String(t.unitId)) : null;
           if (!bu) return;
+          if (t.blockedBy) {
+            // 排除防御消耗发生在引擎副本；仅对实际挡下的目标回写状态/装备/元信息。
+            const source = executorUnitById.get(String(t.unitId));
+            if (source) {
+              if (Array.isArray(source.statusEffects)) bu.statusEffects = structuredClone(source.statusEffects);
+              if (source._meta) bu._meta = structuredClone(source._meta);
+              if (source.equipment) bu.equipment = structuredClone(source.equipment);
+            }
+            const equipmentSlot = coverageEquipmentSlot(String(t.blockedBy));
+            if (equipmentSlot) {
+              // 特殊装备除关闭开关外，还必须锁耐久管理器，杜绝旧 _state 继续参与后续减免。
+              applyEquipmentLock(bu, equipmentSlot);
+              try { getEquipmentDurabilityManager().lockDurability(bu, equipmentSlot); } catch (_) { /* 锁失败不阻断免伤主流程 */ }
+              // 自身命中时后续 caster 状态写回仍以引擎副本为准，必须把状态锁同步回副本，避免覆盖丢失。
+              if (source) source._meta = structuredClone(bu._meta);
+            }
+          }
           if (typeof t.finalDamage === 'number' && t.finalDamage > 0) {
             // ★ 统一 HP 写回（同步顶层 hp 与 currentStats.hp，使前端棋子真实扣血）
             applyHpDelta(bu, -t.finalDamage);
@@ -2546,6 +2627,12 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
       clearBattleSnapshot(battleId); // 隐患二：终局清快照，避免 SQLite 膨胀
     }
 
+    // 火力覆盖整场一次：usedMatchSkills 为权威状态，同时同步前端既有冷却字典门控。
+    if (result && result.triggered !== false && (skillKey === '火力覆盖' || skillKey === 'fire_cover')) {
+      (battle as any).factionCooldowns = (battle as any).factionCooldowns || {};
+      (battle as any).factionCooldowns.fireCoverageUsed = true;
+    }
+
     battleStore.set(battleId, battle); // 触发实时推送：技能结算（HP/状态/AP/破隐/胜负）
 
     res.json({
@@ -2554,6 +2641,8 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
       skillType: skillKey,
       engine: 'combat-service/.cjs',
       result,
+      usedMatchSkills: serializeUsedMatchSkills(battle),
+      factionCooldowns: (battle as any).factionCooldowns,
       victory: skillVictory,
       passive_triggers: (typeof passiveLogsSkill !== 'undefined' && passiveLogsSkill.length) ? passiveLogsSkill : undefined,
       effect_routes: routingLogs.length ? routingLogs : undefined,
@@ -3739,6 +3828,14 @@ router.post('/api/combat/:battleId/deploy-unit', authenticate, (req: Request, re
   // （覆盖：前端回退池 / pending-units 静默失败 / 重复部署场景）
   const pending: any[] = (battle as any).pendingUnits || [];
   const idx = pending.findIndex((u: any) => String(u.id) === String(unitId));
+  const deployCandidate = idx >= 0 ? pending[idx] : unit_data;
+  const consumedEquipment = Array.isArray(deployCandidate?._meta?.coverage_consumed_skills)
+    ? deployCandidate._meta.coverage_consumed_skills
+    : [];
+  if (consumedEquipment.includes('全覆式装甲') || consumedEquipment.includes('抗性涂层')) {
+    res.status(409).json({ success: false, error: 'COVERAGE_CONSUMED_EQUIPMENT', message: '该单位的排除防御已挡过火力覆盖，本场不可重新部署' });
+    return;
+  }
   let unitData: any;
   if (idx >= 0) {
     [unitData] = pending.splice(idx, 1);
@@ -4011,6 +4108,7 @@ router.post('/api/combat/:battleId/faction-cooldowns/tick', authenticate, (req: 
   
   // 所有阵营所有技能 CD -1（最小归零）
   for (const faction of Object.keys(cds)) {
+    if (!cds[faction] || typeof cds[faction] !== 'object') continue; // 跳过 fireCoverageUsed 等布尔门控
     for (const skill of Object.keys(cds[faction])) {
       if (cds[faction][skill] > 0) {
         cds[faction][skill] -= 1;

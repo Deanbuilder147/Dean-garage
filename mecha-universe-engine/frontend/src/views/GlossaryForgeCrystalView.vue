@@ -53,6 +53,27 @@
         <h3>技能说明书 <em style="font-style:normal;font-size:10px;opacity:.7">实时</em></h3>
         <div class="hb-readout" id="readout"></div>
 
+        <div class="hb-range">
+          <div class="hb-range-hd">通用范围结算</div>
+          <div class="hb-range-ctl">
+            <div class="hb-row"><label>范围形状</label>
+              <select v-model="coverageDraft.mode" @change="syncCoverageDraft"><option value="">沿用圆形 / 旧配置</option><option value="rect">矩形范围</option></select>
+            </div>
+            <template v-if="coverageDraft.mode === 'rect'">
+              <div class="hb-row"><label>矩形宽</label><input type="number" min="1" step="1" v-model.number="coverageDraft.width" @change="syncCoverageDraft" /></div>
+              <div class="hb-row"><label>矩形高</label><input type="number" min="1" step="1" v-model.number="coverageDraft.height" @change="syncCoverageDraft" /></div>
+              <p class="hb-tip">以落点为中心，偶数宽高向负方向多一格。</p>
+            </template>
+            <div class="hb-row"><label>伤害数值</label><input type="number" min="0" step="1" v-model.number="coverageDraft.baseDamage" @change="syncCoverageDraft" /></div>
+            <label class="hb-chk"><input type="checkbox" v-model="coverageDraft.fixedDamage" @change="syncCoverageDraft" /> 固定伤害（按数值结算）</label>
+            <div class="hb-row"><label>落点范围</label><select v-model="coverageDraft.targetingRange" @change="syncCoverageDraft"><option value="">沿用射程</option><option value="map">全场</option></select></div>
+            <div class="hb-row"><label>目标过滤</label><select v-model="coverageDraft.targetFilter" @change="syncCoverageDraft"><option value="all">敌我全部</option><option value="enemy">仅敌方</option><option value="ally">仅友方</option></select></div>
+            <label class="hb-chk"><input type="checkbox" v-model="coverageDraft.includeCaster" @change="syncCoverageDraft" /> 包含施法者</label>
+            <label class="hb-chk"><input type="checkbox" v-model="coverageDraft.oncePerMatch" @change="syncCoverageDraft" /> 整场一次</label>
+            <div class="hb-row"><label>免伤技能</label><input v-model="coverageDraft.excludedSkillsText" @change="syncCoverageDraft" placeholder="逗号或顿号分隔" /></div>
+          </div>
+        </div>
+
         <!-- 射程 / 攻击范围绘制层（右栏，避免遮挡棋盘） -->
         <div class="hb-range" v-show="rangeOpen">
           <div class="hb-range-hd">
@@ -61,8 +82,9 @@
           </div>
           <div class="hb-range-ctl">
             <div class="hb-row">
-              <label>射程上限</label><b>{{ rangeMax }}</b>
-              <input type="range" min="1" max="9" v-model.number="rangeMax" />
+              <label>射程上限</label><b>{{ coverageDraft.targetingRange === 'map' ? '全场' : rangeMax }}</b>
+              <input v-if="coverageDraft.targetingRange !== 'map'" type="range" min="1" max="9" v-model.number="rangeMax" />
+              <span v-else class="hb-tip">落点全场，不受射程限制</span>
             </div>
             <div class="hb-modes">
               <button v-for="m in HIT_AREA_MODES" :key="m.value"
@@ -190,6 +212,8 @@
 .hb-row b{color:#fff;}
 .hb-row input[type=range]{flex:1;min-width:0;}
 .hb-row input[type=number]{width:52px;background:#0a1322;border:1px solid #2b3a4a;border-radius:5px;color:#dfeaf5;font-size:11px;padding:2px 4px;}
+.hb-row select,.hb-row input[type=text],.hb-row input:not([type]){min-width:0;flex:1;background:#0a1322;border:1px solid #2b3a4a;border-radius:5px;color:#dfeaf5;font-size:11px;padding:3px 4px;}
+.hb-chk{display:flex;align-items:center;gap:6px;font-size:11px;color:#9fb0c4;}
 .hb-modes,.hb-dirs{display:flex;gap:4px;flex-wrap:wrap;}
 .hb-modes button,.hb-dirs button{flex:1;min-width:40px;font-size:10.5px;padding:4px 5px;border-radius:7px;cursor:pointer;border:1px solid #2b3a4a;background:#13243b;color:#cfe6ff;}
 .hb-modes button.on,.hb-dirs button.on{border-color:var(--gold);background:rgba(255,176,0,.18);color:#fff;}
@@ -207,7 +231,7 @@
 .hb-entry.hb-del{color:#ffb0b0;border-color:rgba(255,107,74,.4);}
 </style>
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import HexHitGrid from '../components/glossary-forge/HexHitGrid.vue'
 import CascadePopover from '../components/glossary-forge/CascadePopover.vue'
@@ -238,6 +262,29 @@ const aoeInner = ref(0)
 const mcDirections = ref({ right: [] })
 const activeDir = ref('right')
 const rangeOpen = ref(true)
+const coverageDraft = reactive({ mode: '', width: 1, height: 1, baseDamage: 0, fixedDamage: false, targetingRange: '', targetFilter: 'all', includeCaster: false, oncePerMatch: false, excludedSkillsText: '' })
+function coverageFromRaw(skill) {
+  const s = skill || {}
+  Object.assign(coverageDraft, {
+    mode: s.aoe_mode || '', width: Number(s.aoe_rect?.width) || 1, height: Number(s.aoe_rect?.height) || 1,
+    baseDamage: Number(s.base_damage) || 0, fixedDamage: !!s.engine_meta?.fixed_damage,
+    targetingRange: s.engine_meta?.targeting_range || '', targetFilter: s.aoe_target_filter || 'all',
+    includeCaster: !!s.engine_meta?.include_caster, oncePerMatch: !!s.engine_meta?.once_per_match,
+    excludedSkillsText: (s.engine_meta?.excluded_skills || []).join('、')
+  })
+}
+function syncCoverageDraft() {
+  const sk = getSkill()
+  if (!sk) return
+  sk.coverageDirty = true
+  sk.coverage = {
+    mode: coverageDraft.mode, width: coverageDraft.width, height: coverageDraft.height,
+    baseDamage: coverageDraft.baseDamage, fixedDamage: coverageDraft.fixedDamage,
+    targetingRange: coverageDraft.targetingRange, targetFilter: coverageDraft.targetFilter,
+    includeCaster: coverageDraft.includeCaster, oncePerMatch: coverageDraft.oncePerMatch,
+    excludedSkillsText: coverageDraft.excludedSkillsText
+  }
+}
 const MC_DIRS = [
   { key: 'right', label: '正右' }, { key: 'rightdown', label: '右下' },
   { key: 'leftdown', label: '左下' }, { key: 'left', label: '正左' },
@@ -420,6 +467,26 @@ function crystalToReal(key, sk, orig){
   const meta=sk.meta||{hitMode:'none'}
   base.aoe = (meta.hitMode==='aoe') ? { center: meta.aoeCenter||null, spread: meta.aoeSpread||0, radius: meta.aoeSpread||0, inner_radius: meta.aoeInner||0 } : { center:null, spread:0, radius:0 }
   base.map_cannon = (meta.hitMode==='map_cannon') ? { directions: meta.mcDirections||{} } : { directions:{} }
+  // 通用范围结算字段原样回写到真实配置位置；保存不得丢失。
+  const coverage = sk.coverageDirty ? (sk.coverage || null) : null
+  if (coverage) {
+    const width = Number(coverage.width), height = Number(coverage.height), damage = Number(coverage.baseDamage)
+    if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) throw new Error('矩形宽高必须为正整数')
+    if (!Number.isFinite(damage) || damage < 0) throw new Error('固定伤害必须为不小于零的数值')
+    if (!['all','enemy','ally'].includes(coverage.targetFilter || 'all')) throw new Error('请选择有效的目标过滤方式')
+    base.aoe_mode = coverage.mode || undefined
+    base.aoe_rect = { width, height }
+    base.base_damage = damage
+    base.aoe_target_filter = coverage.targetFilter || 'all'
+    base.engine_meta = {
+      ...(base.engine_meta || {}), include_caster: !!coverage.includeCaster,
+      excluded_skills: String(coverage.excludedSkillsText || '').split(/[、,，\n]/).map(s=>s.trim()).filter(Boolean),
+      once_per_match: !!coverage.oncePerMatch,
+      fixed_damage: !!coverage.fixedDamage
+    }
+    if (coverage.targetingRange === 'map') base.engine_meta.targeting_range = 'map'
+    else delete base.engine_meta.targeting_range
+  }
   return base
 }
 function notifyLite(t){ const el=document.getElementById('dbMsg'); if(el){ el.textContent=t; el.style.opacity='1'; clearTimeout(el._t); el._t=setTimeout(()=>el.style.opacity='0',2400) } }
@@ -471,6 +538,9 @@ function applySkillState(){
   const m=(SKILLS[curKey]&&SKILLS[curKey].meta)||{rangeMax:5,hitMode:'none',aoeSpread:0,aoeInner:0,aoeCenter:null,mcDirections:{}}
   rangeMax.value=m.rangeMax||5; hitMode.value=m.hitMode||'none'; aoeSpread.value=m.aoeSpread||0; aoeInner.value=m.aoeInner||0; aoeCenter.value=m.aoeCenter||null
   mcDirections.value=JSON.parse(JSON.stringify(m.mcDirections||{})); activeDir.value=Object.keys(mcDirections.value)[0]||'right'
+  coverageFromRaw(RAW[curKey] || SKILLS[curKey])
+  const sk = SKILLS[curKey]
+  if (sk) sk.coverage = { ...coverageDraft }
 }
 function createSkill(){
   let key='new_entry', n=1; while(SKILLS[key]) key='new_entry_'+(n++);

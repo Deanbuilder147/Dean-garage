@@ -88,83 +88,31 @@ const FactionSkillRegistry = {
           type: 'action_available'  // 可选行动
         },
         
-        // 技能参数
-        params: {
-          damage: 15,           // 基础伤害
-          radius: 2,             // 范围半径
-          cooldown: 3,           // 冷却回合
-          terrain_interaction: true  // 受地形影响
-        },
-        
         /**
-         * 执行技能
+         * 旧调用兼容入口：只委托通用 SkillExecutor，不再维护独立范围/伤害结算。
+         * 新调用优先传 targetCoord；旧 centerQ/centerR 会适配为格子原点。
          */
-        execute({ caster, centerQ, centerR, units, battlefieldState }) {
-          const result = {
-            skill_id: 'artillery',
-            skill_name: '火力覆盖',
-            caster_id: caster.id,
-            caster_name: caster.name,
-            center: { q: centerQ, r: centerR },
-            params: this.params,
-            damage: this.params.damage,
-            radius: this.params.radius,
-            units_affected: [],
-            logs: []
-          };
-
-          // 遍历所有单位，计算范围伤害
-          units.forEach(unit => {
-            const distance = DamagePipe.calculateHexDistance(
-              { q: centerQ, r: centerR },
-              { q: unit.q, r: unit.r }
-            );
-            
-            if (distance <= result.radius) {
-              // 计算地形减伤
-              const terrain = DamagePipe.getTerrainAt(unit.q, unit.r, battlefieldState);
-              const terrainReduction = terrain === 'mountain' ? 5 : 
-                                       terrain === 'crater' ? 3 : 0;
-              
-              const finalDamage = Math.max(0, result.damage - terrainReduction);
-              unit.hp = Math.max(0, unit.hp - finalDamage);
-              
-              result.units_affected.push({
-                unit_id: unit.id,
-                unit_name: unit.name,
-                faction: unit.faction,
-                distance: distance,
-                damage_taken: finalDamage,
-                hp_remaining: unit.hp,
-                terrain_effect: terrainReduction > 0 ? `地形减伤${terrainReduction}` : '无'
-              });
-              
-              result.logs.push({
-                type: 'artillery_hit',
-                unit_name: unit.name,
-                faction: unit.faction,
-                damage: finalDamage,
-                hp_remaining: unit.hp,
-                terrain: terrain
-              });
-              
-              // 检查是否摧毁
-              if (unit.hp <= 0) {
-                result.logs.push({
-                  type: 'artillery_destroyed',
-                  unit_name: unit.name
-                });
-              }
-            }
-          });
-
-          result.logs.push({
-            type: 'artillery_fired',
-            center: { q: centerQ, r: centerR },
-            units_hit: result.units_affected.length
-          });
-
-          return result;
+        execute(args = {}) {
+          const SkillExecutor = require('./skillExecutor.cjs');
+          const executor = new SkillExecutor();
+          const caster = args.caster;
+          const coord = args.targetCoord || (args.centerQ != null && args.centerR != null
+            ? { q: args.centerQ, r: args.centerR }
+            : (args.target || null));
+          const units = args.allUnits || args.units || [];
+          const battleState = args.battleState || args.battlefieldState || {};
+          return executor.executeUniversalSkill(
+            '火力覆盖',
+            caster,
+            coord,
+            {
+              allUnits: units,
+              battleState,
+              map: args.map || { width: 20, height: 20 },
+              targetCoord: args.targetCoord || null,
+            },
+            args.skillDefinition || null,
+          );
         }
       },
 

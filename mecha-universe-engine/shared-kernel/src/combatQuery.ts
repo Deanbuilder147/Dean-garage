@@ -14,9 +14,17 @@
  *   - 「扫射范围分支友军不参与命中」为定稿语义：filterTargets 默认 enemy，
  *     不得改回友军参与命中。
  *
+ * S1 火力覆盖 B 通用化（任务书 §4 裁定 1/2/3）：新增通用矩形 AoeShape
+ * {kind:'rect',width,height}。rect 是纯增量：旧 radius / handDrawn / mapcannon / none
+ * 的解析与命中格逐格不变；只有显式 aoe_mode==='rect' 才进入矩形分支，
+ * 且宽高非法一律抛错、绝不静默回退成圆形。矩形展开复用 hexMath 的
+ * enumerateRectOffsets（不在本模块另写一份中心规则）。
+ *
  * 复用清单（全部有显式调用点）：
  *   getSkillRangeFields / resolveSkillCategory  → deriveRangeFields
  *   computeAOECells / rotateShadowEast          → enumerateShapeCells / rotateShadowForDirection
+ *   assertRectSize                               → resolveSkillShape（矩形宽高校验）
+ *   computeAOECells(rect)                        → enumerateShapeCells（矩形展开由 hexMath.enumerateRectOffsets 承担）
  *   getHexesInRange / getNeighbors / getHexKey  → enumerateShapeCells / computeHitCells（薄封装补齐）
  *   hexDistance                                 → filterTargets / computeHitCells
  *
@@ -46,6 +54,7 @@ import {
   resolveSkillCategory,
   computeAOECells,
   rotateShadowEast,
+  assertRectSize,
   hexDistance,
   getNeighbors,
   getHexesInRange,
@@ -265,8 +274,9 @@ function expandByNeighbors(cells: readonly HexCoord[], rings: number): HexCoord[
 /**
  * 枚举形状覆盖的绝对格（已去重、顺序稳定）。
  * 直接委托 computeAOECells（其内部已复用 getHexesInRange 处理 radius、
- * 复用 rotateShadowEast 处理 mapcannon），并对结果再做一层去重；
- * 另以 expandRings 做 BFS 邻接外扩（复用 getNeighbors）补齐既有实现的不足。
+ * enumerateRectOffsets 处理 rect、rotateShadowEast 处理 mapcannon），并对结果
+ * 再做一层去重；另以 expandRings 做 BFS 邻接外扩（复用 getNeighbors）补齐既有实现的不足。
+ * rect 与其他形状共用同一条枚举链，因此预览 ≡ 结算的口径天然成立。
  */
 export function enumerateShapeCells(
   origin: HexCoord,
@@ -338,7 +348,7 @@ export function filterTargets(
 /**
  * 命中集合统一入口：形状枚举 → 目标过滤，一条链产出预览与结算共用的权威数据。
  * cells 由 enumerateShapeCells 生成（复用 computeAOECells / rotateShadowEast /
- * getHexesInRange / getNeighbors），units 由同一批 cells 经 filterTargets 过滤
+ * enumerateRectOffsets / getHexesInRange / getNeighbors），units 由同一批 cells 经 filterTargets 过滤
  * （复用 hexDistance），因此「预览格集合 ≡ 结算命中集合」逐格相等（D2）。
  * fields.maxRange 存在时附赠 rangeRing（复用 getHexesInRange）供 UI 画射程圈。
  */
@@ -370,6 +380,8 @@ export function computeHitCells(input: HitCellsInput): HitResult {
 // ⑥ 落库技能形状 → 内核形状（S1 第二波第一类：两端共用唯一转换）
 // ============================================================
 // 契约：设计资料/S1第二波施工任务书-2026-12-03.md §4.1 / §4.2。
+// 增补契约：设计资料/S1火力覆盖B通用化施工任务书-2026-12-03.md §4 裁定 1/2/3
+//           （通用 rect 形状 / 显式 aoe_mode:'rect' 优先 / mapBounds 对 rect 与 radius 裁剪）。
 // 等价基准：skillExecutor.cjs L177–217（_getUniversalFields 落库形状翻译层）
 //          + L1153–1175（_executeAreaSkill 的 shapeCells 计算）。
 // 硬约束：
@@ -396,6 +408,8 @@ export interface SkillShapeConfig {
   aoe?: { radius?: number; spread?: number; center?: { q: number; r: number } | [number, number] } | null;
   aoe_radius?: number;
   aoe_mode?: string;
+  /** 通用矩形（S1 火力覆盖 B）：仅 aoe_mode==='rect' 时消费；宽高运行时严格校验为 number 正整数 */
+  aoe_rect?: { width?: unknown; height?: unknown } | null;
   aoe_center?: { q: number; r: number } | null;
   aoe_origin?: string;
   [key: string]: unknown;
@@ -403,10 +417,10 @@ export interface SkillShapeConfig {
 
 /** 形状解析结果：内核形状 + 形状原点相对施法者的偏移 + 方向原值 + 数据来源 */
 export interface ResolvedSkillShape {
-  shape: AoeShape;                    // 仅 handDrawn 或 radius
-  originOffset: HexCoord;             // 形状原点相对施法者的偏移
+  shape: AoeShape;                    // handDrawn / radius / rect（本模块不产出 mapcannon 形状）
+  originOffset: HexCoord;             // 形状原点相对施法者的偏移（rect 恒 {0,0}，落点即中心）
   direction: number | null;           // 1–6 原值，绝不 -1
-  source: 'map_cannon' | 'range.mcShapes' | 'aoe' | 'none';
+  source: 'map_cannon' | 'range.mcShapes' | 'aoe' | 'rect' | 'none';
 }
 
 type StoredOffsetCell = [number, number] | { q: number; r: number };
@@ -501,7 +515,10 @@ function resolveAoeOriginOffset(
 
 /**
  * 把落库形状配置 + 方向解析成内核 AoeShape；两端共用，禁止各自写一份转换。
- * 优先级：① 靶心 radius → ② 地图炮 handDrawn → ③ 无形状（§4.2）。
+ * 优先级（S1 火力覆盖 B 通用化后）：
+ *   ⓪ 显式 rect（aoe_mode==='rect'）→ ① 靶心 radius → ② 地图炮 handDrawn → ③ 无形状（§4.2）。
+ * ⓪ 是纯增量分支：只有 aoe_mode 字面等于 'rect' 才进入；旧配置（无该字段）
+ * 的 radius / handDrawn / none 解析结果逐格不变。
  */
 export function resolveSkillShape(
   skill: SkillShapeConfig | null | undefined,
@@ -519,6 +536,32 @@ export function resolveSkillShape(
   });
   if (!skill || typeof skill !== 'object') return empty();
 
+  // ⓪ 显式矩形（任务书 §4 裁定 2）：最高优先级，压过残留的 aoe.radius / aoe_radius /
+  // map_cannon.directions / range.mcShapes。aoe_rect 缺失、非对象或宽高非法一律显式抛错，
+  // 绝不静默回退成 radius 圆形（红线「不要静默变圆形」）。
+  if (skill.aoe_mode === 'rect') {
+    const rectCfg = skill.aoe_rect;
+    if (!rectCfg || typeof rectCfg !== 'object' || Array.isArray(rectCfg)) {
+      throw new TypeError(
+        `[combatQuery.resolveSkillShape] aoe_mode='rect' 但 aoe_rect 缺失或不是对象：${String(rectCfg)}`,
+      );
+    }
+    // 严格正整数校验（复用 hexMath 唯一真相源）；非法值抛 RangeError，不吞异常
+    const { width, height } = assertRectSize(
+      rectCfg.width,
+      rectCfg.height,
+      'combatQuery.resolveSkillShape',
+    );
+    return {
+      shape: { kind: 'rect', width, height },
+      // rect 以「玩家选中的落点」为中心，不读 aoe.center / aoe_center 画布偏移；
+      // 调用方把落点坐标作为 originCoord 传入（aoe_origin='target' 契约 §4.1）。
+      originOffset: { q: 0, r: 0 },
+      direction: returnedDirection,
+      source: 'rect',
+    };
+  }
+
   const { byDirection, fromDirections, fromNative } = collectDirectionShapes(skill);
   const aoe = skill.aoe && typeof skill.aoe === 'object' ? skill.aoe : null;
   // 与 L203–209 一致：正数 radius/spread 才算靶心；存在地图炮形状时隐式靶心让位
@@ -531,7 +574,8 @@ export function resolveSkillShape(
   const isRadiusMode = skill.aoe_mode === 'aoe'
     || (!skill.aoe_mode && aoePositive && byDirection.size === 0);
 
-  // ① 靶心（radius）：与 L1164 对 shapeCells 的无条件覆盖等价，优先级最高
+  // ① 靶心（radius）：与 L1164 对 shapeCells 的无条件覆盖等价；旧形状中优先级最高
+  //   （显式 aoe_mode==='rect' 已在 ⓪ 提前返回，此处不再有矩形配置）
   if (isRadiusMode) {
     // 半径取 aoe.radius || aoe.spread || aoe_radius；末位 || 1 对齐后端
     // `rad = Number(uf.aoe_radius) || 1`（L1166），保证零半径病态配置也逐格相等
@@ -566,8 +610,9 @@ export function resolveSkillShape(
  * aoe_origin==='target' 时由调用方把主目标坐标作为 originCoord 传入；本函数不读
  *   aoe_origin，originCoord 直接作形状原点（契约 §4.1）。
  * ★ 口径对齐后端：地图炮偏移不裁剪（skillExecutor.cjs L1156–1161 直接叠加 origin），
- *   仅靶心半径在地图内展开（L1164–1175 隐含裁剪）→ mapBounds 过滤只对 radius 生效，
- *   handDrawn 即使传入 mapBounds 也原样返回、零裁剪。
+ *   靶心半径在地图内展开（L1164–1175 隐含裁剪）。S1 火力覆盖 B 裁定 3：
+ *   mapBounds 过滤对 radius 与 rect 生效（都按 0<=q<width && 0<=r<height 裁剪）；
+ *   handDrawn 仍零裁剪、即使传入 mapBounds 也原样返回，保持第二波既定口径。
  */
 export function enumerateSkillHitCells(
   originCoord: HexCoord,               // 施法者坐标；aoe_origin==='target' 时由调用方传主目标坐标（§4.1）
@@ -585,9 +630,9 @@ export function enumerateSkillHitCells(
     casterCoord: originCoord,
     expandRings,
   });
-  // 仅靶心 radius 按 0<=q<width && 0<=r<height 裁剪（对齐后端全地图展开）；
+  // radius 与 rect 按 0<=q<width && 0<=r<height 裁剪（对齐后端全地图展开）；
   // handDrawn 偏移由后端直接叠加、不裁剪，此处保持一致，避免边界原点影子少格。
-  if (mapBounds && resolved.shape.kind === 'radius') {
+  if (mapBounds && (resolved.shape.kind === 'radius' || resolved.shape.kind === 'rect')) {
     const width = Number(mapBounds.width);
     const height = Number(mapBounds.height);
     cells = cells.filter(

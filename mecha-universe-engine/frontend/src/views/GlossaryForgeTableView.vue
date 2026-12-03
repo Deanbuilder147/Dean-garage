@@ -171,6 +171,31 @@
                     <span class="dim" style="margin-left:8px">基准 {{ rangeBaseOf(row.raw) }}（{{ resolveSkillCategory(row.raw) }}）</span>
                     <span class="dim" style="margin-left:8px">原文：{{ row.raw.range_text || '—' }}</span>
                   </label>
+                  <div class="gt-edit-row gt-edit-nr" style="flex-wrap:wrap">
+                    <span>范围形状</span>
+                    <select class="gt-in" :value="row.raw.aoe_mode || ''" @change="setCoverageMode(row, $event)">
+                      <option value="">沿用圆形 / 旧配置</option><option value="rect">矩形范围</option>
+                    </select>
+                    <template v-if="row.raw.aoe_mode === 'rect'">
+                      <span>宽</span><input class="gt-in gt-num" type="number" min="1" step="1" :value="row.raw.aoe_rect?.width ?? 1" @change="setCoverageRect(row, 'width', $event)" />
+                      <span>高</span><input class="gt-in gt-num" type="number" min="1" step="1" :value="row.raw.aoe_rect?.height ?? 1" @change="setCoverageRect(row, 'height', $event)" />
+                      <span class="dim">格（以落点为中心，偶数向负方向多一格）</span>
+                    </template>
+                    <span>固定伤害</span><input class="gt-in gt-num" type="number" min="0" step="1" :value="row.raw.base_damage ?? 0" @change="setBaseDamage(row, $event)" />
+                    <label class="gt-chk"><input type="checkbox" :checked="!!row.raw.engine_meta?.fixed_damage" @change="setCoverageMeta(row, 'fixed_damage', $event)" /> 按固定值结算</label>
+                    <span>落点范围</span>
+                    <select class="gt-in" :value="row.raw.engine_meta?.targeting_range || ''" @change="setCoverageTargeting(row, $event)">
+                      <option value="">沿用射程</option><option value="map">全场</option>
+                    </select>
+                    <span>目标过滤</span>
+                    <select class="gt-in" :value="row.raw.aoe_target_filter || 'all'" @change="setCoverageFilter(row, $event)">
+                      <option value="all">敌我全部</option><option value="enemy">仅敌方</option><option value="ally">仅友方</option>
+                    </select>
+                    <label class="gt-chk"><input type="checkbox" :checked="!!row.raw.engine_meta?.include_caster" @change="setCoverageMeta(row, 'include_caster', $event)" /> 包含施法者</label>
+                    <label class="gt-chk"><input type="checkbox" :checked="!!row.raw.engine_meta?.once_per_match" @change="setCoverageMeta(row, 'once_per_match', $event)" /> 整场一次</label>
+                    <span>免伤技能清单</span>
+                    <input class="gt-in" style="flex:1;min-width:180px" :value="(row.raw.engine_meta?.excluded_skills || []).join('、')" @change="setCoverageExcluded(row, $event)" placeholder="用逗号或顿号分隔" />
+                  </div>
                   <div v-if="row.raw.mechanic_notes" class="gt-notes">机理备注：{{ row.raw.mechanic_notes }}</div>
                   <div v-if="(row.raw.needs_engine_feature || []).length" class="gt-notes warn">待引擎支持：{{ (row.raw.needs_engine_feature || []).join(' · ') }}</div>
                 </div>
@@ -308,6 +333,7 @@ function triggerCN(t) {
 }
 function apOf(raw) { return raw.ap_cost ?? (raw.cost || {}).ap ?? 1 }
 function rangeOf(raw) {
+  if (raw.engine_meta?.targeting_range === 'map') return '全场'
   if (raw.range_text) return raw.range_text
   const f = getSkillRangeFields(raw)
   return f.maxRange === f.minRange ? f.maxRange + '格' : f.minRange + '~' + f.maxRange + '格'
@@ -369,7 +395,8 @@ function summaryOf(raw) {
 function condOf(raw) {
   const bits = []
   const rf = getSkillRangeFields(raw)
-  if (raw.range_text) bits.push(raw.range_text)
+  if (raw.engine_meta?.targeting_range === 'map') bits.push('落点全场')
+  else if (raw.range_text) bits.push(raw.range_text)
   else bits.push('射程' + rf.minRange + '~' + rf.maxRange)
   if (raw.aoe && (raw.aoe.spread > 0 || raw.aoe.radius > 0)) bits.push('范围半径' + (raw.aoe.spread || raw.aoe.radius))
   if (raw.map_cannon && Object.keys(raw.map_cannon.directions || {}).length) bits.push('定向扇射')
@@ -564,8 +591,64 @@ function applyBatch() {
   })
   notify('已对 ' + n + ' 条设置AP=' + batchAp.value + '（保存后生效）')
 }
+function positiveInt(v, label) {
+  const n = Number(v)
+  if (!Number.isInteger(n) || n < 1) throw new Error(label + '必须为正整数')
+  return n
+}
+function setCoverageMode(row, ev) {
+  row.raw.aoe_mode = ev.target.value || undefined
+  if (row.raw.aoe_mode === 'rect') {
+    row.raw.aoe_rect = { width: positiveInt(row.raw.aoe_rect?.width ?? 1, '矩形宽'), height: positiveInt(row.raw.aoe_rect?.height ?? 1, '矩形高') }
+  }
+  editOf(row.key).dirty = true
+}
+function setCoverageRect(row, field, ev) {
+  try {
+    const value = positiveInt(ev.target.value, field === 'width' ? '矩形宽' : '矩形高')
+    row.raw.aoe_rect = { ...(row.raw.aoe_rect || {}), width: row.raw.aoe_rect?.width ?? 1, height: row.raw.aoe_rect?.height ?? 1, [field]: value }
+    editOf(row.key).dirty = true
+  } catch (e) { ev.target.value = row.raw.aoe_rect?.[field] ?? 1; notify(e.message) }
+}
+function setBaseDamage(row, ev) {
+  const value = Number(ev.target.value)
+  if (!Number.isFinite(value) || value < 0) { ev.target.value = row.raw.base_damage ?? 0; notify('固定伤害必须为不小于零的数值'); return }
+  row.raw.base_damage = value; editOf(row.key).dirty = true
+}
+function setCoverageFilter(row, ev) {
+  if (!['all', 'enemy', 'ally'].includes(ev.target.value)) { notify('请选择有效的目标过滤方式'); return }
+  row.raw.aoe_target_filter = ev.target.value; editOf(row.key).dirty = true
+}
+function setCoverageMeta(row, field, ev) {
+  row.raw.engine_meta = { ...(row.raw.engine_meta || {}), [field]: !!ev.target.checked }
+  editOf(row.key).dirty = true
+}
+function setCoverageTargeting(row, ev) {
+  const meta = { ...(row.raw.engine_meta || {}) }
+  if (ev.target.value === 'map') meta.targeting_range = 'map'
+  else delete meta.targeting_range
+  row.raw.engine_meta = meta
+  editOf(row.key).dirty = true
+}
+function setCoverageExcluded(row, ev) {
+  row.raw.engine_meta = { ...(row.raw.engine_meta || {}), excluded_skills: ev.target.value.split(/[、,，\n]/).map(s => s.trim()).filter(Boolean) }
+  editOf(row.key).dirty = true
+}
+function validateCoverageConfigs() {
+  const dirtyKeys = new Set(Object.entries(edits).filter(([, e]) => e.dirty).map(([k]) => k))
+  rows.value.forEach(r => {
+    if (!dirtyKeys.has(r.key)) return
+    if (r.raw.aoe_mode === 'rect') {
+      positiveInt(r.raw.aoe_rect?.width, '矩形宽'); positiveInt(r.raw.aoe_rect?.height, '矩形高')
+    }
+    const dmg = Number(r.raw.base_damage ?? 0)
+    if (!Number.isFinite(dmg) || dmg < 0) throw new Error('固定伤害必须为不小于零的数值')
+    if (!['all', 'enemy', 'ally'].includes(r.raw.aoe_target_filter || 'all')) throw new Error('目标过滤方式无效')
+  })
+}
 async function saveAll() {
   try {
+    validateCoverageConfigs()
     const skills = {}
     rows.value.forEach(r => { skills[r.key] = r.raw })
     const { data } = await glossaryAPI.saveConfig({ skills })

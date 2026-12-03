@@ -127,17 +127,68 @@ export function getHexKey(q: number, r: number): string {
  * - radius    : 以 targetCoord 为原点、半径 radius 的六边形全覆盖（半径独立 maxRange）
  * - mapcannon : 地图炮六向补全，baseShadowEast 为正右基准阴影偏移列表，
  *               dir 为顺时针旋转步数（0=正右，每步 60°，与 DIRECTIONS/computeDirection 对齐）
+ * - rect      : 通用矩形（S1 火力覆盖 B，任务书 §4 裁定 1）。以 targetCoord 为原点，
+ *               width 列 × height 行；奇数宽高以目标格为中心，偶数宽高向负方向多一格。
+ *               5×5 只是配置特例，不是写死分支。宽高必须是正整数（见 assertRectSize）。
  */
 export type AoeShape =
   | { kind: 'handDrawn'; cells: Array<{ dq: number; dr: number }> }
   | { kind: 'radius'; radius: number }
-  | { kind: 'mapcannon'; baseShadowEast: Array<{ dq: number; dr: number }>; dir: number };
+  | { kind: 'mapcannon'; baseShadowEast: Array<{ dq: number; dr: number }>; dir: number }
+  | { kind: 'rect'; width: number; height: number };
+
+/**
+ * S1 火力覆盖 B 通用化：矩形宽高校验（唯一真相源，纯函数）。
+ * width/height 必须是 number 类型的正整数（有限、>=1、无小数）。
+ * 非法值一律显式抛 RangeError，绝不静默回退成 radius 圆形 / 0 格，也不宽松吞掉
+ * 数字字符串、布尔、null、undefined、数组、NaN、Infinity、小数、0、负数。
+ * 返回规范化后的新对象，不 mutate 入参。
+ */
+export function assertRectSize(
+  width: unknown,
+  height: unknown,
+  where = 'hexMath.assertRectSize',
+): { width: number; height: number } {
+  const isPositiveInt = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isInteger(v) && v > 0;
+  if (!isPositiveInt(width) || !isPositiveInt(height)) {
+    throw new RangeError(
+      `[${where}] 非法矩形宽高 width=${String(width)} height=${String(height)}：` +
+      'width/height 必须是正整数（number 类型且 >= 1）',
+    );
+  }
+  return { width, height };
+}
+
+/**
+ * 矩形 AOE 相对偏移列表（唯一真相源，纯函数、零副作用、返回全新数组）。
+ * 中心规则（任务书 §4 裁定 1）：
+ *   奇数宽高：以目标格为中心（5 → dq -2..2；7 → -3..3）。
+ *   偶数宽高：向负方向多一格（4 → dq -2..1；6 → -3..2）。
+ *   统一公式：d ∈ [-floor(n/2), -floor(n/2) + n - 1]（等价 -floor(n/2)..floor((n-1)/2)）。
+ * 顺序稳定：dq 外层、dr 内层。dq/dr 直接作用于 Even-R offset 的 q/r（方块即 offset 矩形）。
+ */
+export function enumerateRectOffsets(
+  width: number,
+  height: number,
+): Array<{ dq: number; dr: number }> {
+  const { width: w, height: h } = assertRectSize(width, height, 'hexMath.enumerateRectOffsets');
+  const minDq = -Math.floor(w / 2);
+  const minDr = -Math.floor(h / 2);
+  const out: Array<{ dq: number; dr: number }> = [];
+  for (let dq = minDq; dq < minDq + w; dq++) {
+    for (let dr = minDr; dr < minDr + h; dr++) {
+      out.push({ dq, dr });
+    }
+  }
+  return out;
+}
 
 /**
  * 计算 AOE 最终命中的六角格集合（绝对坐标）。
  * @param casterCoord 施法者坐标（用于校验目标点是否在射程内，由调用方决定，本函数不强制）
  * @param targetCoord AOE 原点（玩家在射程环带内点的目标格）
- * @param aoeShape    AOE 形状（见 AoeShape）
+ * @param aoeShape    AOE 形状（见 AoeShape；rect 由 enumerateRectOffsets 展开，宽高非法即抛错）
  * @returns 命中格绝对坐标数组（已去重）
  */
 export function computeAOECells(
@@ -152,6 +203,9 @@ export function computeAOECells(
   if (aoeShape.kind === 'radius') {
     // 等价于以 targetCoord 为圆心的六边形范围（半径独立于 maxRange）
     return getHexesInRange(tQ, tR, aoeShape.radius);
+  } else if (aoeShape.kind === 'rect') {
+    // 矩形：以 targetCoord 为原点展开 width×height 方块；宽高非法由 enumerateRectOffsets 显式抛错
+    rel = enumerateRectOffsets(aoeShape.width, aoeShape.height);
   } else if (aoeShape.kind === 'handDrawn') {
     rel = aoeShape.cells || [];
   } else {

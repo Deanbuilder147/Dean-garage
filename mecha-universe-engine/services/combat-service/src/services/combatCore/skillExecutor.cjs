@@ -39,6 +39,7 @@ const atomRegistry = require('./atomRegistry.cjs'); // 语义原子 → 引擎 h
 //   决斗距离等 16 处判定静默失效。统一改用对象签名版 hexDistanceCoord。
 const { getHexKey, hexDistanceCoord, isTargetInRange, getHexesInRange, DEFAULT_RANGE_BY_CATEGORY, resolveSkillCategory, getSkillRangeFields } = require('./hexKey.cjs');
 const BuffManager = require('./buffManager.cjs');
+const { consumeCoverageDefense, findCoverageDefense } = require('./coverageDefense.cjs');
 
 // ───────────────────── 单位体型（体积）换算 ─────────────────────
 // 与 backend-gateway/src/unitSize.ts 内容镜像（s < m < l < xl）
@@ -88,6 +89,52 @@ function _refreshOrAddStatus(unit, statusInstance) {
   return statusInstance;
 }
 
+function asBoolField(value) {
+  return value === true || value === 'true' || value === 1;
+}
+
+/** once_per_match 的权威状态载体是 battleState.usedMatchSkills。 */
+function isMatchSkillUsed(battleState, skillKey) {
+  const used = battleState && battleState.usedMatchSkills;
+  if (!used) return false;
+  if (Array.isArray(used)) return used.includes(skillKey);
+  if (used instanceof Set) return used.has(skillKey);
+  if (used instanceof Map) return used.has(skillKey);
+  if (typeof used === 'object') return used[skillKey] === true || Number(used[skillKey]) > 0;
+  return false;
+}
+
+function markMatchSkillUsed(battleState, skillKey) {
+  if (!battleState || typeof battleState !== 'object') return;
+  const used = battleState.usedMatchSkills;
+  if (Array.isArray(used)) {
+    if (!used.includes(skillKey)) used.push(skillKey);
+  } else if (used instanceof Set) {
+    used.add(skillKey);
+  } else if (used instanceof Map) {
+    used.set(skillKey, true);
+  } else if (used && typeof used === 'object') {
+    used[skillKey] = true;
+  } else {
+    battleState.usedMatchSkills = [skillKey];
+  }
+}
+
+function isCoverageConsumedSkill(unit, skillKey, uf) {
+  const list = unit?._meta?.coverage_consumed_skills;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  const identities = [skillKey, uf?.label, uf?.name].filter((v) => typeof v === 'string' && v);
+  return identities.some((key) => list.includes(key));
+}
+
+function recordBattleCoverageConsumed(battleState, skillName) {
+  if (!battleState || typeof battleState !== 'object' || !skillName) return;
+  battleState._meta = battleState._meta || {};
+  const list = Array.isArray(battleState._meta.coverage_consumed_skills)
+    ? battleState._meta.coverage_consumed_skills
+    : (battleState._meta.coverage_consumed_skills = []);
+  if (!list.includes(skillName)) list.push(skillName);
+}
 
 class SkillExecutor {
     constructor() {
@@ -130,6 +177,15 @@ class SkillExecutor {
             // 若配为空字符串/未配，则视为无条件（{type:'unconditional'}）。
             trigger: (cfg.trigger && typeof cfg.trigger === 'object') ? cfg.trigger : '',
             mode: cfg.mode || '',
+            // S1 火力覆盖 B：engine_meta 原样透传，通用执行器只消费明确字段。
+            engine_meta: cfg.engine_meta && typeof cfg.engine_meta === 'object' ? cfg.engine_meta : null,
+            fixed_damage: asBoolField(cfg.engine_meta?.fixed_damage ?? cfg.fixed_damage),
+            include_caster: asBoolField(cfg.engine_meta?.include_caster ?? cfg.include_caster),
+            excluded_skills: Array.isArray(cfg.engine_meta?.excluded_skills ?? cfg.excluded_skills)
+                ? (cfg.engine_meta?.excluded_skills ?? cfg.excluded_skills).slice()
+                : [],
+            once_per_match: asBoolField(cfg.engine_meta?.once_per_match ?? cfg.once_per_match),
+            targeting_range: cfg.engine_meta?.targeting_range ?? cfg.targeting_range ?? '',
             // 结构化 statusEffects 字段（自动化技能统一模型）
             applies_on: cfg.applies_on || '',
             modifier: cfg.modifier || '',
@@ -209,6 +265,8 @@ class SkillExecutor {
                 }
                 return {
                     aoe_mode,
+                    // 显式矩形配置必须原样保留，不能被旧 aoe.radius/spread 推断覆盖。
+                    aoe_rect: cfg.aoe_rect && typeof cfg.aoe_rect === 'object' ? cfg.aoe_rect : null,
                     range: { mcShapes },
                     aoe_radius: aoeRadius || cfg.aoe_radius || 0,
                     // ★ 编辑器 aoe.center 是画布绝对格（画布中心=施法者 9,9），落库即写死。
@@ -324,6 +382,9 @@ class SkillExecutor {
         return {
             type: 'active', label: 'unknown', category: 'melee', description: '',
             deterministic: true, trigger: '', mode: '',
+            engine_meta: null, fixed_damage: false, include_caster: false,
+            excluded_skills: [], once_per_match: false, targeting_range: '',
+            aoe_mode: '', aoe_rect: null,
             target_filter: 'enemy',
             // 归一化权威字段（与 _getUniversalFields 对齐）
             minRange: 1, maxRange: 1,
@@ -463,6 +524,34 @@ class SkillExecutor {
             return { triggered: false, message: `技能 ${skillType} 未在词条库中定义` };
         }
 
+        // === S1 格子落点校验（路由已校验，执行器再兜一层，禁止非整数/越界坐标进入形状计算） ===
+        if (context && context.targetCoord !== undefined && context.targetCoord !== null) {
+            const q = context.targetCoord?.q;
+            const r = context.targetCoord?.r;
+            const width = Number(context.map?.width);
+            const height = Number(context.map?.height);
+            if (!Number.isInteger(q) || !Number.isInteger(r)) {
+                return { triggered: false, code: 'INVALID_COORD', type: skillType, final_damage: 0, targets: [], hit_count: 0, message: 'targetCoord.q/r 必须为整数' };
+            }
+            if (Number.isInteger(width) && Number.isInteger(height) && (q < 0 || r < 0 || q >= width || r >= height)) {
+                return { triggered: false, code: 'OUT_OF_BOUNDS', type: skillType, final_damage: 0, targets: [], hit_count: 0, message: 'targetCoord 超出地图范围' };
+            }
+        }
+
+        // === S1 排除防御失效词条拦截：挡过火力覆盖后，本场不可再施放 ===
+        if (isCoverageConsumedSkill(unit, skillType, uf)) {
+            return {
+                triggered: false,
+                code: 'COVERAGE_CONSUMED_SKILL',
+                type: skillType,
+                final_damage: 0,
+                targets: [],
+                hit_count: 0,
+                message: `${uf.label} 已挡过火力覆盖，本场不可再使用`,
+            };
+        }
+
+        // once_per_match 仅由 _executeAreaSkill（范围执行层）消费，避免影响“稳定”等专用语义。
         // === 主语检查 (Subject Checks - 直接字段) ===
         if (uf.requires_unmoved && unit.has_moved) {
             return { triggered: false, message: `${uf.label} 需要本回合未移动` };
@@ -571,20 +660,25 @@ class SkillExecutor {
         // ★ Phase 31-RangeNormalize：统一读归一化 minRange/maxRange，经 shared-kernel
         // isTargetInRange 纯函数判定（与前端高亮 / 网关 /skill 共用同一套函数），杜绝三套口径分叉。
         // minRange 默认按 category 决定（support/auto=0 允许自身格，其余=1 排除自身）。
-        if (target && uf.target_filter !== 'self') {
+        const targetCoord = context && context.targetCoord;
+        const rangeTarget = target || targetCoord;
+        const mapTargeting = !!(targetCoord && uf.targeting_range === 'map');
+        if (rangeTarget && uf.target_filter !== 'self' && !mapTargeting) {
             const inRange = isTargetInRange(
-                unit.q, unit.r, target.q, target.r,
+                unit.q, unit.r, rangeTarget.q, rangeTarget.r,
                 { minRange: uf.minRange, maxRange: uf.maxRange }
             );
             if (!inRange) {
-                const dist = hexDistanceCoord(unit, target);
+                const dist = hexDistanceCoord(unit, rangeTarget);
                 return {
                     triggered: false, out_of_range: true,
                     min: uf.minRange, max: uf.maxRange, actual: dist,
+                    targets: [], hit_count: 0, final_damage: 0,
                     message: `${uf.label} 需要 ${uf.minRange}~${uf.maxRange} 格距离（当前 ${dist} 格）`
                 };
             }
         }
+
 
         // === 定语·高地差 (Attribute - Height Bonus) ===
         let heightBonus = 0;
@@ -665,7 +759,7 @@ class SkillExecutor {
                 //   aoe_mode 标记（'sector'/'map_cannon'）存在时转入区域处理器，
                 //   遍历所有符合形状+敌方条件的单位独立积分，汇总 result.targets[]。
                 if (uf.aoe_mode) {
-                    result = this._executeAreaSkill(skillType, unit, target, uf, cfg, dice, heightBonus, heightDiff, context);
+                    result = this._executeAreaSkill(skillType, unit, target, uf, cfg, dice, heightBonus, heightDiff, context, opts);
                     break;
                 }
                 result = this._executeAttackSkill(skillType, unit, target, uf, cfg, dice, heightBonus, heightDiff, context);
@@ -1128,7 +1222,34 @@ class SkillExecutor {
     // ★ Phase 32-AOE：区域/形状驱动多目标结算（地图炮 / 扇形 sweep 通用）
     //   以主目标 target 方向为扇形朝向（anchorDir），读取 range.mcShapes[anchorDir] 六向偏移集合，
     //   遍历所有落在形状绝对格内且为敌方的单位独立积分，汇总 result.targets[]。
-    _executeAreaSkill(skillType, unit, target, uf, cfg, dice, heightBonus, heightDiff, context) {
+    _executeAreaSkill(skillType, unit, target, uf, cfg, dice, heightBonus, heightDiff, context, opts = {}) {
+        const purePreview = !!(opts && opts.pure);
+        let onceBattleState = null;
+        if (uf.once_per_match) {
+            onceBattleState = context && context.battleState;
+            if (!onceBattleState || typeof onceBattleState !== 'object') {
+                return {
+                    triggered: false,
+                    code: 'MATCH_STATE_REQUIRED',
+                    type: skillType,
+                    final_damage: 0,
+                    targets: [],
+                    hit_count: 0,
+                    message: `${uf.label} 需要真实战局状态才能执行整场一次限制`,
+                };
+            }
+            if (isMatchSkillUsed(onceBattleState, skillType)) {
+                return {
+                    triggered: false,
+                    code: 'ALREADY_USED_MATCH_SKILL',
+                    type: skillType,
+                    final_damage: 0,
+                    targets: [],
+                    hit_count: 0,
+                    message: `${uf.label} 本场已使用`,
+                };
+            }
+        }
         const allUnits = (context && context.allUnits) || [];
         const maxRange = Number(uf.maxRange) || Number(uf.cast_range) || 3;
         const mcShapes = uf.range && uf.range.mcShapes;
@@ -1149,7 +1270,9 @@ class SkillExecutor {
         //   uf.aoe_dir 由前端 /attack 的 aoe_dir 字段经 _getUniversalFields 透传，值 1-6。
         // ★ 2026-09-23 缺口修复：形状基准可选 —— 'self'(默认，以施法者为原点) / 'target'(以主目标为原点)。
         //   旧实现恒以施法者为原点，无法表达"以目标为中心的范围"（如炸目标周围一圈）。
-        const originUnit = (uf.aoe_origin === 'target' && target) ? target : unit;
+        const targetCoord = context && context.targetCoord;
+        const originUnit = (uf.aoe_origin === 'target' && (targetCoord || target)) ? (targetCoord || target) : unit;
+        const fixedDamage = asBoolField(uf.fixed_damage);
         let shapeCells = [];
         const explicitDir = (uf && Number(uf.aoe_dir) >= 1 && Number(uf.aoe_dir) <= 6) ? Number(uf.aoe_dir) : null;
         const fireDir = explicitDir != null ? explicitDir : (target ? dirOf(target) : 1);
@@ -1159,9 +1282,26 @@ class SkillExecutor {
                 r: originUnit.r + (Array.isArray(p) ? p[1] : (p.r ?? 0))
             }));
         }
+        // 显式矩形：内核不可用时的异常兜底必须与内核保持相同奇偶中心规则，不能退化成旧圆形。
+        if (uf.aoe_mode === 'rect' && uf.aoe_rect) {
+            const width = Number(uf.aoe_rect.width);
+            const height = Number(uf.aoe_rect.height);
+            const mapW = Number((context && context.map && context.map.width) || 20);
+            const mapH = Number((context && context.map && context.map.height) || 20);
+            shapeCells = [];
+            if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0) {
+                const startQ = Number(originUnit.q || 0) - Math.floor(width / 2);
+                const startR = Number(originUnit.r || 0) - Math.floor(height / 2);
+                for (let q = startQ; q < startQ + width; q++) {
+                    for (let r = startR; r < startR + height; r++) {
+                        if (q < 0 || r < 0 || q >= mapW || r >= mapH) continue;
+                        shapeCells.push({ q, r });
+                    }
+                }
+            }
         // ★ Phase 32-AOE（C 口径补全）：aoe_mode='aoe' 靶心模式 —— 以 aoe_center 相对偏移叠加形状基准得
         //   offset 绝对中心，按战场 odd-r offset 距离（hexDistanceCoord）展开半径格，与单位 offset 坐标对齐。
-        if ((!shapeCells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
+        } else if ((!shapeCells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
             const cq = (originUnit.q || 0) + Number(uf.aoe_center.q), cr = (originUnit.r || 0) + Number(uf.aoe_center.r);
             const rad = Number(uf.aoe_radius) || 1;
             const mapW = (context && context.map && context.map.width) || 20;
@@ -1211,14 +1351,14 @@ class SkillExecutor {
         //   旧实现恒为"仅敌方"，无法表达"范围内友军同样作为目标"（如扫射/自爆类语义）。
         const tFilter = uf.aoe_target_filter || 'enemy';
         allUnits.forEach(u => {
-            if (!u || u.id === unit.id) return;
-            if (tFilter === 'enemy' && u.faction === unit.faction) return;
-            if (tFilter === 'ally' && u.faction !== unit.faction) return;
+            if (!u || (u.id === unit.id && !uf.include_caster)) return;
+            if (u.id !== unit.id && tFilter === 'enemy' && u.faction === unit.faction) return;
+            if (u.id !== unit.id && tFilter === 'ally' && u.faction !== unit.faction) return;
             if (u.q === undefined) return;
             if (hitSet.has(`${u.q},${u.r}`)) hitUnits.push(u);
         });
-        // 保底：形状未命中任何单位时，至少结算主目标（向后兼容旧逻辑）
-        if (hitUnits.length === 0 && target) hitUnits.push(target);
+        // 旧非固定伤害路径保留主目标保底；固定范围技能空格必须正常返回空目标。
+        if (!fixedDamage && hitUnits.length === 0 && target) hitUnits.push(target);
 
         // ★ 2026-09-23 缺口修复：总量均摊（aoe_split）——把总伤害池按命中数均摊/加权分摊到各目标，
         //   旧实现只能"每目标各打一份完整伤害"，无法表达"伤害 6 由全体均摊"。
@@ -1235,7 +1375,21 @@ class SkillExecutor {
         hitUnits.forEach((tu, idx) => {
             let finalDamage = 0;
             let msg = null;
-            if (useSplit) {
+            let coverageDefense = null;
+            if (fixedDamage) {
+                // 固定伤害只读 base_damage，不吃骰点、机动差、武器、地形或其它伤害修正。
+                finalDamage = Math.max(0, Number(uf.base_damage) || 0);
+                coverageDefense = purePreview
+                    ? findCoverageDefense(tu, uf.excluded_skills)
+                    : consumeCoverageDefense(tu, uf.excluded_skills);
+                if (coverageDefense) {
+                    if (!purePreview) recordBattleCoverageConsumed(context && context.battleState, coverageDefense.blockedBy);
+                    finalDamage = 0;
+                    msg = `${uf.label}: ${coverageDefense.blockedBy} 抵挡，本发免伤`;
+                } else {
+                    msg = `${uf.label}: 固定伤害 ${finalDamage}`;
+                }
+            } else if (useSplit) {
                 const minPer = Number(split.min_per_target) || 0;
                 finalDamage = splitWeights
                     ? Math.max(minPer, Math.round(splitTotal * (splitWeights[idx] / splitWeightSum)))
@@ -1252,22 +1406,33 @@ class SkillExecutor {
             const statusEffects = (uf.effects || [])
                 .filter(e => e && e.type === 'status' && this._effectTriggerMet(e, uf, unit, tu))
                 .map(e => ({ status: e.status, value: e.value, stacks: e.stacks || 1, duration: e.duration || 3 }));
-            targets.push({ unitId: tu.id, q: tu.q, r: tu.r, finalDamage, statusEffects, message: msg });
+            const targetResult = { unitId: tu.id, q: tu.q, r: tu.r, finalDamage, statusEffects, message: msg };
+            if (coverageDefense) {
+                targetResult.blockedBy = coverageDefense.blockedBy;
+                targetResult.coverageDefense = coverageDefense;
+            }
+            targets.push(targetResult);
         });
 
-        return {
+        const result = {
             triggered: true,
             type: skillType,
             faction_role: (unit._meta && unit._meta.faction_role) || 'attack',
             meta_ops: (unit._meta && unit._meta.meta_ops) || null,
             action_type: 'attack',
             aoe_mode: uf.aoe_mode,
+            fixed_damage: fixedDamage,
+            once_per_match: !!uf.once_per_match,
             active: true,
             final_damage: primaryFinal, // 兼容旧写回
             targets,                    // 多目标汇总
             hit_count: targets.length,
-            message: `${uf.label}: 命中 ${targets.length} 个目标`
+            blocked_count: targets.filter((t) => t.blockedBy).length,
+            message: `${uf.label}: 命中 ${targets.length} 个目标${targets.some((t) => t.blockedBy) ? `，${targets.filter((t) => t.blockedBy).length} 个被排除防御抵挡` : ''}`
         };
+        // 只有本发确实完成范围结算后才消耗整场一次；失败/越界/主语检查不会进入这里。
+        if (onceBattleState && !purePreview) markMatchSkillUsed(onceBattleState, skillType);
+        return result;
     }
 
     _executeHealSkill(skillType, unit, target, uf, cfg, dice, context) {
