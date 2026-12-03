@@ -18,12 +18,20 @@
       "import": "./dist/contracts/index.js",
       "require": "./dist/contracts/index.cjs"
     },
+    "./combatQuery": {
+      "import": "./dist/combatQuery.js",
+      "require": "./dist/combatQuery.cjs"
+    },
+    "./rulesConfig": {
+      "import": "./dist/rulesConfig.js",
+      "require": "./dist/rulesConfig.cjs"
+    },
     "./tokens": "./src/tokens.ts",
     "./types": "./src/types.ts"
   },
   "scripts": {
     "build": "tsc -b --force && npm run build:cjs",
-    "build:cjs": "tsc --module commonjs --esModuleInterop --outDir dist/cjs --rootDir src src/hexMath.ts src/contracts/index.ts && node -e \"const fs=require('fs');for(const f of ['hexMath','contracts/index']){const p='dist/cjs/'+f+'.js';if(fs.existsSync(p)){const s=fs.readFileSync(p,'utf8');fs.writeFileSync('dist/'+f+'.cjs',s);}}fs.rmSync('dist/cjs',{recursive:true,force:true});\"",
+    "build:cjs": "tsc --module commonjs --esModuleInterop --outDir dist/cjs --rootDir src src/hexMath.ts src/contracts/index.ts src/combatQuery.ts src/rulesConfig.ts && node scripts/build-cjs.cjs",
     "typecheck": "tsc -b --force"
   },
   "dependencies": {

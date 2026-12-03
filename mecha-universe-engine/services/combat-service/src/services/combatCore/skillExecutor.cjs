@@ -1174,6 +1174,34 @@ class SkillExecutor {
             }
         }
 
+        // ★ 第二波第一类：影子比对（纯观测，结算仍走现行 shapeCells，行为零变化 / D14）
+        //   - 内核 enumerateSkillHitCells 由 A 组实现、主代理编译 dist/combatQuery.cjs；
+        //     此处运行期动态 require，require 失败或内核抛错一律吞掉，只记 __hitParity.error，
+        //     绝不中断结算、绝不 throw 到外层。
+        //   - cfg 在本作用域即完整落库词条对象（executeUniversalSkill L431 取得、L668 传入），
+        //     原样透传，不做浅合并、不做任何改写。
+        //   - mapW/mapH 原定义只在上方 aoe 分支的 if 块内（L1167-1168），本处不可见，
+        //     故按同一口径从 context.map 重取（缺省 20），与靶心展开一致。
+        //   - fireDir 为 1-6 原值，严禁 -1；expandRings 固定 0。
+        //   - 本段只写 context.__hitParity；shapeCells / hitSet / hitUnits / targets /
+        //     finalDamage 一律不碰，L1189-1190「形状未命中至少结算主目标」保底不动。
+        try {
+            const kq = require('@mecha/shared-kernel/combatQuery');
+            const parityMapW = (context && context.map && context.map.width) || 20;
+            const parityMapH = (context && context.map && context.map.height) || 20;
+            const shadow = kq.enumerateSkillHitCells(originUnit, cfg, fireDir, 0, { width: parityMapW, height: parityMapH });
+            const cur = new Set(shapeCells.map(c => `${c.q},${c.r}`));
+            const sh  = new Set(shadow.cells.map(c => `${c.q},${c.r}`));
+            const onlyCurrent = [...cur].filter(k => !sh.has(k));
+            const onlyShadow  = [...sh].filter(k => !cur.has(k));
+            if (context) context.__hitParity = {
+                equal: onlyCurrent.length === 0 && onlyShadow.length === 0,
+                current: cur.size, shadow: sh.size, onlyCurrent, onlyShadow, direction: fireDir,
+            };
+        } catch (e) {
+            if (context) context.__hitParity = { error: String((e && e.message) || e) };
+        }
+
         const hitSet = new Set(shapeCells.map(c => `${c.q},${c.r}`));
         const hitUnits = [];
         // ★ 2026-09-23 缺口修复：目标过滤可选 —— 'enemy'(默认) / 'ally' / 'all'。

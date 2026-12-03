@@ -406,6 +406,8 @@ import { ref, inject, reactive, computed, onMounted, onUnmounted, nextTick, watc
 import { drawHexPath, drawGroundItemToken } from '../utils/hexDraw.js'
 import { useBattleDeploy } from '@/battle/useBattleDeploy.js'
 import { HEX_WIDTH, HEX_HEIGHT, HEX_APOTHEM, HEX_RADIUS, DEFAULT_SPACING_H, DEFAULT_SPACING_V, DEFAULT_OFFSET_FACTOR, getHexNeighbors, hexDistance, getHexesInRange, TERRAIN_COLORS, UNIVERSAL_TERRAIN_MAP, convertMapFormat, ISO_DEFAULTS, pointyTopCenter, pointyTopToHex, computeDirection, syncTerrainFromGlossary, DEFAULT_RANGE_BY_CATEGORY, getSkillRangeFields } from '../utils/hexUtils.js'
+// ★ S1 第二波（第一类）：形状命中格唯一算法入口，与后端结算共用内核实现；子路径 ./combatQuery 由主代理接线。
+import { enumerateSkillHitCells } from '@mecha/shared-kernel/combatQuery'
 import HexGridCanvasEngine from '../components/HexGridCanvasEngine.vue'
 import ShapedCanvas from '../components/ShapedCanvas.vue'
 import { HEX_FRAME_VIEWBOX, buildFramePoints, DEFAULT_FRAME_LENGTHS } from '../utils/shapeFrames.js'
@@ -2121,7 +2123,7 @@ function drawBattleScene(ctx, opts) {
   // Skill/Tactical range preview
   const skillRangeHexes = new Set()
   const validTargets = new Set()
-  // ★ Phase 30-HexTruth：辐射范围(aoe_radius)高亮格集合，复用 getHexesInRange 真相源
+  // ★ S1 第二波（第一类）：预计命中范围（形状命中格）高亮集合，由内核 enumerateSkillHitCells 逐格填充
   const aoeRangeHexes = new Set()
   if (actionMode.value === 'tactical' && selectedUnit.value && !royroyDeployMode.value) {
     const su = selectedUnit.value
@@ -2136,10 +2138,49 @@ function drawBattleScene(ctx, opts) {
       return d <= range && d >= rangeMin
     })
     within.forEach(h => skillRangeHexes.add(`${h.q},${h.r}`))
-    // 辐射范围(aoe_radius)：后端结算已通过 getHexesInRange 真相源圈定辐射格。
-    // 前端实时高亮需"已选中的攻击目标点"坐标——本视图在战术模式选技能阶段尚无该点变量，
-    // 故此处预留 aoeRangeHexes 集合（getHexesInRange 已就位），待攻击目标点选中后接入绘制，
-    // 避免引用未定义变量导致运行时崩溃。命中结算真相源已在后端焊死，不受影响。
+    // ★ 第二波（第一类）：预计命中范围（形状命中格）预览 —— 与后端结算共用内核同一套算法，
+    // 前端不重写六角数学、不复制形状偏移表（形状转换统一由内核完成）。
+    // 准入三分：
+    //   ① 以主目标为原点的范围技能，本波不预览（待已选目标点变量接入）；
+    //      绝不用施法者坐标冒充主目标，避免预览与结算错位。
+    //   ② 以施法者为原点的圆形范围：与方向无关，未选方向也预览（方向按空值传给内核）。
+    //   ③ 方向型：仅已选显式方向（1-6）时调用内核；该方向无落库形状时返回空格集 → 不画，
+    //      不报错、不兜底补位，也不提前跳过调用，保证前端调用路径与验证网一致。
+    // 内核不可用时格集保持为空，绝不白屏、绝不中断渲染。
+    const shapeSkill = selectedAttackSkill.value
+    // ① 以主目标为原点：本波选技能阶段无「已选目标点」坐标，一律不画
+    const needsTargetOrigin = !!(shapeSkill && (shapeSkill.aoe_origin === 'target' || shapeSkill.aoe?.origin === 'target'))
+    // ② 圆形范围：半径 / 扩散大于 0，或以靶心模式声明，且无六向形状数据
+    const isRadiusShape = !!(shapeSkill && (
+      shapeSkill.aoe_mode === 'aoe' ||
+      Number(shapeSkill.aoe?.radius) > 0 ||
+      Number(shapeSkill.aoe?.spread) > 0 ||
+      Number(shapeSkill.aoe_radius) > 0 ||
+      Number(shapeSkill.aoe_spread) > 0
+    ) && !(shapeSkill.map_cannon?.directions && Object.keys(shapeSkill.map_cannon.directions).length)
+      && !(shapeSkill.range?.mcShapes && Object.keys(shapeSkill.range.mcShapes).length))
+    // ③ 方向值一律 1-6 原值或空值，绝不 -1、绝不 0-5
+    const dirForKernel = Number.isInteger(selectedAoeDir.value) && selectedAoeDir.value >= 1 && selectedAoeDir.value <= 6 ? selectedAoeDir.value : null
+    if (shapeSkill && !needsTargetOrigin && (
+      isRadiusShape ||
+      (Number.isInteger(selectedAoeDir.value) && selectedAoeDir.value >= 1 && selectedAoeDir.value <= 6)
+    )) {
+      try {
+        if (typeof enumerateSkillHitCells !== 'function') throw new Error('内核形状查询不可用')
+        // 原点一律取施法者（本波不预览以主目标为原点的技能，故不会错位）
+        const hit = enumerateSkillHitCells(
+          { q: su.q, r: su.r },
+          shapeSkill,
+          dirForKernel,
+          0,
+          { width: gridWidth.value, height: gridHeight.value },
+        )
+        const hitCells = (hit && hit.cells) || []
+        hitCells.forEach(c => aoeRangeHexes.add(`${c.q},${c.r}`))
+      } catch (e) {
+        // 内核不可用 / 形状解析异常：格集保持为空，绝不白屏、绝不中断渲染
+      }
+    }
     // Highlight valid targets (enemy units in range)
     validTargets.clear()
     allUnits.value.forEach(u => {
@@ -2221,6 +2262,27 @@ function drawBattleScene(ctx, opts) {
           drawHexPath(ctx, cx, cy)
           ctx.stroke()
         }
+      }
+
+      // ★ S1 第二波（第一类）：预计命中范围（形状命中格）叠加层，画在射程圈高亮之后、单位之前。
+      // 亮紫系与冷蓝射程圈 / 红色目标格 / 青色移动范围 / 暗紫 RoyRoy 部署格明显区分；
+      // 半透明填充 + 深色衬底描边 + 亮色主线双层描边（参考 M10 对比度写法），
+      // 保证任意地形底色上可逐格清点，且不遮挡 HP 数字与阶段轨道。
+      // 仅 aoeRangeHexes.size > 0 时生效（由内核 enumerateSkillHitCells 逐格填充）。
+      if (aoeRangeHexes.size > 0 && aoeRangeHexes.has(hexKey)) {
+        ctx.fillStyle = 'rgba(186,85,255,0.30)'
+        drawHexPath(ctx, cx, cy)
+        ctx.fill()
+        // 深色衬底：浅色/高亮地形上仍能看清边界
+        ctx.strokeStyle = 'rgba(3,10,26,0.9)'
+        ctx.lineWidth = 4
+        drawHexPath(ctx, cx, cy)
+        ctx.stroke()
+        // 亮色主线：亮紫，与冷蓝 / 红 / 青 / 暗紫均可区分
+        ctx.strokeStyle = 'rgba(226,170,255,0.95)'
+        ctx.lineWidth = 2.5
+        drawHexPath(ctx, cx, cy)
+        ctx.stroke()
       }
 
       // RoyRoy deploy highlight

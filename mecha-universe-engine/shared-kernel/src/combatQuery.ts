@@ -365,3 +365,242 @@ export function computeHitCells(input: HitCellsInput): HitResult {
   }
   return result;
 }
+
+// ============================================================
+// ⑥ 落库技能形状 → 内核形状（S1 第二波第一类：两端共用唯一转换）
+// ============================================================
+// 契约：设计资料/S1第二波施工任务书-2026-12-03.md §4.1 / §4.2。
+// 等价基准：skillExecutor.cjs L177–217（_getUniversalFields 落库形状翻译层）
+//          + L1153–1175（_executeAreaSkill 的 shapeCells 计算）。
+// 硬约束：
+//   - 方向一律 1–6 原值，绝不 dir-1（本波 handDrawn 不进内核旋转）；
+//   - 绝对格必须复用既有 enumerateShapeCells（→ computeAOECells / getHexesInRange），
+//     禁止重写六角数学、禁止复制射程基准表；
+//   - 两个函数均为纯函数：同输入恒同输出、不 mutate 入参、无模块级可变状态。
+// 注：生产配置中 aoe.center 可能为 null、map_cannon.directions 可能为空数组 []，
+//     类型声明按契约保持最小子集，运行时以宽松判空兼容这两种现实形态。
+// ============================================================
+
+/** 方向名 → 1–6，与 skillExecutor.cjs:178–180 逐字一致（只读常量） */
+const SHAPE_DIR_NAME_MAP: Readonly<Record<string, number>> = Object.freeze({
+  right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6,
+});
+
+/** 编辑器画布中心：aoe.center 是绝对格，落库需减此值得相对偏移（L214–216） */
+const AOE_CANVAS_CENTER: Readonly<HexCoord> = Object.freeze({ q: 9, r: 9 });
+
+/** 落库技能配置的最小形状子集（兼容 cfg 落库结构与 uf 翻译后结构） */
+export interface SkillShapeConfig {
+  map_cannon?: { directions?: Record<string, Array<[number, number] | { q: number; r: number }>> } | null;
+  range?: { mcShapes?: Record<string, Array<[number, number] | { q: number; r: number }>> } | null;
+  aoe?: { radius?: number; spread?: number; center?: { q: number; r: number } | [number, number] } | null;
+  aoe_radius?: number;
+  aoe_mode?: string;
+  aoe_center?: { q: number; r: number } | null;
+  aoe_origin?: string;
+  [key: string]: unknown;
+}
+
+/** 形状解析结果：内核形状 + 形状原点相对施法者的偏移 + 方向原值 + 数据来源 */
+export interface ResolvedSkillShape {
+  shape: AoeShape;                    // 仅 handDrawn 或 radius
+  originOffset: HexCoord;             // 形状原点相对施法者的偏移
+  direction: number | null;           // 1–6 原值，绝不 -1
+  source: 'map_cannon' | 'range.mcShapes' | 'aoe' | 'none';
+}
+
+type StoredOffsetCell = [number, number] | { q: number; r: number };
+
+function isNonEmptyCellList(value: unknown): value is StoredOffsetCell[] {
+  return Array.isArray(value) && value.length > 0;
+}
+
+/** 逐格把落库 {q,r} / [q,r] 归一为相对偏移 {dq,dr}（与 L187–189 / L197–199 一致） */
+function storedCellToRelative(cell: StoredOffsetCell): { dq: number; dr: number } {
+  if (Array.isArray(cell)) {
+    return { dq: Number(cell[0]) || 0, dr: Number(cell[1]) || 0 };
+  }
+  const c = cell as { q?: number; r?: number } | null;
+  return { dq: Number(c?.q ?? 0) || 0, dr: Number(c?.r ?? 0) || 0 };
+}
+
+interface CollectedDirectionShapes {
+  byDirection: Map<number, StoredOffsetCell[]>;
+  fromDirections: boolean;
+  fromNative: boolean;
+}
+
+/**
+ * 汇总两种数据源到「方向 1–6 → 偏移组」：
+ *   ① cfg.map_cannon.directions 的字符串方向名经 DIR_MAP 映射（L183–191）；
+ *   ② cfg/uf.range.mcShapes 的数字键直写（L193–202），同键覆盖 ①（与翻译层顺序一致）。
+ * 每次新建 Map，不读写模块级状态、不改动入参。
+ */
+function collectDirectionShapes(
+  skill: SkillShapeConfig | null | undefined,
+): CollectedDirectionShapes {
+  const byDirection = new Map<number, StoredOffsetCell[]>();
+  let fromDirections = false;
+  let fromNative = false;
+
+  const directions = skill?.map_cannon?.directions;
+  if (directions && typeof directions === 'object' && !Array.isArray(directions)) {
+    const src = directions as Record<string, unknown>;
+    for (const name of Object.keys(SHAPE_DIR_NAME_MAP)) {
+      const cells = src[name];
+      if (isNonEmptyCellList(cells)) {
+        byDirection.set(SHAPE_DIR_NAME_MAP[name], cells);
+        fromDirections = true;
+      }
+    }
+  }
+
+  const native = skill?.range?.mcShapes;
+  if (native && typeof native === 'object' && !Array.isArray(native)) {
+    const src = native as Record<string, unknown>;
+    for (const key of Object.keys(src)) {
+      const dir = Number(key);
+      if (!Number.isInteger(dir)) continue;  // 后端只按 String(fireDir) 取数字键
+      const cells = src[key];
+      if (isNonEmptyCellList(cells)) {
+        byDirection.set(dir, cells);         // 与翻译层一致：native 覆盖同键
+        fromNative = true;
+      }
+    }
+  }
+  return { byDirection, fromDirections, fromNative };
+}
+
+/** 靶心形状原点相对施法者的偏移：cfg 绝对格 / uf 相对偏移两种表示 */
+function resolveAoeOriginOffset(
+  skill: SkillShapeConfig,
+  aoe: SkillShapeConfig['aoe'],
+): HexCoord {
+  // uf 翻译后：aoe_center 已是相对偏移（L216 的翻译结果），直接采用
+  const ufCenter = skill.aoe_center;
+  if (ufCenter && typeof ufCenter === 'object') {
+    return { q: Number(ufCenter.q) || 0, r: Number(ufCenter.r) || 0 };
+  }
+  // cfg 落库：aoe.center 是画布绝对格（中心 9,9）→ center − {9,9}
+  const center = aoe?.center;
+  if (center && typeof center === 'object') {
+    const cq = Array.isArray(center)
+      ? Number(center[0])
+      : Number((center as { q?: number }).q);
+    const cr = Array.isArray(center)
+      ? Number(center[1])
+      : Number((center as { r?: number }).r);
+    return {
+      q: (Number.isFinite(cq) ? cq : AOE_CANVAS_CENTER.q) - AOE_CANVAS_CENTER.q,
+      r: (Number.isFinite(cr) ? cr : AOE_CANVAS_CENTER.r) - AOE_CANVAS_CENTER.r,
+    };
+  }
+  // center 缺省（含生产配置的 null）→ 画布中心 → {0,0}
+  return { q: 0, r: 0 };
+}
+
+/**
+ * 把落库形状配置 + 方向解析成内核 AoeShape；两端共用，禁止各自写一份转换。
+ * 优先级：① 靶心 radius → ② 地图炮 handDrawn → ③ 无形状（§4.2）。
+ */
+export function resolveSkillShape(
+  skill: SkillShapeConfig | null | undefined,
+  direction?: number | null,
+): ResolvedSkillShape {
+  // 方向一律 1–6 原值；缺省仅用于「按正右取形状」，返回值仍记 null，绝不 dir-1
+  const shapeDirection: number = direction == null ? 1 : direction;
+  const returnedDirection: number | null = direction == null ? null : direction;
+
+  const empty = (): ResolvedSkillShape => ({
+    shape: { kind: 'handDrawn', cells: [] },
+    originOffset: { q: 0, r: 0 },
+    direction: returnedDirection,
+    source: 'none',
+  });
+  if (!skill || typeof skill !== 'object') return empty();
+
+  const { byDirection, fromDirections, fromNative } = collectDirectionShapes(skill);
+  const aoe = skill.aoe && typeof skill.aoe === 'object' ? skill.aoe : null;
+  // 与 L203–209 一致：正数 radius/spread 才算靶心；存在地图炮形状时隐式靶心让位
+  const aoePositive = aoe
+    ? (Number(aoe.radius) > 0 || Number(aoe.spread) > 0)
+    : false;
+  const aoeRadius = aoePositive
+    ? (Number(aoe?.radius) || Number(aoe?.spread) || 0)
+    : 0;
+  const isRadiusMode = skill.aoe_mode === 'aoe'
+    || (!skill.aoe_mode && aoePositive && byDirection.size === 0);
+
+  // ① 靶心（radius）：与 L1164 对 shapeCells 的无条件覆盖等价，优先级最高
+  if (isRadiusMode) {
+    // 半径取 aoe.radius || aoe.spread || aoe_radius；末位 || 1 对齐后端
+    // `rad = Number(uf.aoe_radius) || 1`（L1166），保证零半径病态配置也逐格相等
+    const radius = aoeRadius || Number(skill.aoe_radius) || 1;
+    return {
+      shape: { kind: 'radius', radius },
+      originOffset: resolveAoeOriginOffset(skill, aoe),
+      direction: returnedDirection,
+      source: 'aoe',
+    };
+  }
+
+  // ② 地图炮（handDrawn）：按方向 1–6 原值取该组偏移，以施法者为原点（{0,0}）
+  if (fromDirections || fromNative) {
+    const cells = (byDirection.get(shapeDirection) ?? []).map(storedCellToRelative);
+    return {
+      shape: { kind: 'handDrawn', cells },
+      originOffset: { q: 0, r: 0 },
+      direction: returnedDirection,
+      source: fromNative ? 'range.mcShapes' : 'map_cannon',
+    };
+  }
+
+  // ③ 无形状
+  return empty();
+}
+
+/**
+ * 由「技能 + 方向」直接算出命中格（预览与结算的同一套算法入口）。
+ * origin = originCoord + originOffset；cells 复用 enumerateShapeCells；
+ * keys = cells.map(getHexKey)。
+ * ★ mapBounds 口径对齐后端（主代理 2026-12-03 裁定）：地图炮 handDrawn 偏移不裁剪
+ *   （skillExecutor.cjs L1156–1161 直接叠加 origin），仅靶心 radius 在 mapW×mapH
+ *   内展开（L1164–1175 隐含裁剪）→ mapBounds 过滤只对 radius 生效，handDrawn
+ *   即使传入 mapBounds 也原样返回、零裁剪。
+ */
+export function enumerateSkillHitCells(
+  originCoord: HexCoord,               // 施法者坐标；aoe_origin==='target' 时由调用方传主目标坐标（§4.1）
+  skill: SkillShapeConfig | null | undefined,
+  direction?: number | null,
+  expandRings?: number,
+  mapBounds?: { width: number; height: number } | null,
+): HitResult & { shape: AoeShape; originOffset: HexCoord; direction: number | null; source: string } {
+  const resolved = resolveSkillShape(skill, direction);
+  const origin: HexCoord = {
+    q: originCoord.q + resolved.originOffset.q,
+    r: originCoord.r + resolved.originOffset.r,
+  };
+  let cells = enumerateShapeCells(origin, resolved.shape, {
+    casterCoord: originCoord,
+    expandRings,
+  });
+  // 仅靶心 radius 按 0<=q<width && 0<=r<height 裁剪（对齐后端全地图展开）；
+  // handDrawn 偏移由后端直接叠加、不裁剪，此处保持一致，避免边界原点影子少格。
+  if (mapBounds && resolved.shape.kind === 'radius') {
+    const width = Number(mapBounds.width);
+    const height = Number(mapBounds.height);
+    cells = cells.filter(
+      (c) => c.q >= 0 && c.q < width && c.r >= 0 && c.r < height,
+    );
+  }
+  const keys = cells.map((c) => getHexKey(c.q, c.r));
+  return {
+    cells,
+    keys,
+    units: [],
+    shape: resolved.shape,
+    originOffset: resolved.originOffset,
+    direction: resolved.direction,
+    source: resolved.source,
+  };
+}
