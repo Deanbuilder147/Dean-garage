@@ -563,10 +563,11 @@ export function resolveSkillShape(
  * 由「技能 + 方向」直接算出命中格（预览与结算的同一套算法入口）。
  * origin = originCoord + originOffset；cells 复用 enumerateShapeCells；
  * keys = cells.map(getHexKey)。
- * ★ mapBounds 口径对齐后端（主代理 2026-12-03 裁定）：地图炮 handDrawn 偏移不裁剪
- *   （skillExecutor.cjs L1156–1161 直接叠加 origin），仅靶心 radius 在 mapW×mapH
- *   内展开（L1164–1175 隐含裁剪）→ mapBounds 过滤只对 radius 生效，handDrawn
- *   即使传入 mapBounds 也原样返回、零裁剪。
+ * aoe_origin==='target' 时由调用方把主目标坐标作为 originCoord 传入；本函数不读
+ *   aoe_origin，originCoord 直接作形状原点（契约 §4.1）。
+ * ★ 口径对齐后端：地图炮偏移不裁剪（skillExecutor.cjs L1156–1161 直接叠加 origin），
+ *   仅靶心半径在地图内展开（L1164–1175 隐含裁剪）→ mapBounds 过滤只对 radius 生效，
+ *   handDrawn 即使传入 mapBounds 也原样返回、零裁剪。
  */
 export function enumerateSkillHitCells(
   originCoord: HexCoord,               // 施法者坐标；aoe_origin==='target' 时由调用方传主目标坐标（§4.1）

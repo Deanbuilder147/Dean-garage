@@ -59,17 +59,20 @@
  * (a) 批准口径「地图炮六向各写死一组偏移 / 选右下扫右下那几格」，但生产落库
  *     `sweep_area.map_cannon.directions` **只有 right 一向**（dir=1）；
  *     dir=2..6 现行结算 mcShapes 查不到 → shapeCells 空集。本网忠实复刻此现实。
- * (b) 后端地图炮分支**不裁剪** mapBounds，仅靶心在 mapW×mapH 内展开（隐含裁剪）；
- *     契约 §4.2 要求内核对 cells 统一做 mapBounds 过滤。两者在靠边界原点会分叉。
- *     本网 3 个原点全部选在安全区（所有形状格自然落在 [0,20)×[0,20) 内），
- *     使裁剪与否结果一致，专测形状/方向/center 等价性；该口径差异登记待统一。
+ * (b) 后端地图炮 handDrawn **不裁剪** mapBounds（L1156–1161 直接叠加 origin），
+ *     仅靶心 radius 在 mapW×mapH 内展开（L1164–1175 隐含裁剪）。契约 §4.2 原写
+ *     「对 cells 统一过滤」，靠边界原点会分叉。**主代理 2026-12-03 裁定本波必修**：
+ *     A 组已把内核 mapBounds 过滤限定为仅 radius 生效、handDrawn 零裁剪
+ *     （combatQuery.ts:589 / dist combatQuery.js:396）。本网 ORIGINS 增至 4 处、
+ *     含边界原点 (19,19)，E 段显式断言 handDrawn 越界 3 格不裁剪、radius 裁剪到
+ *     [0,20)²，主网不再靠安全区规避该差异。
  * (c) `throw`(投掷) 的 aoe.center = {q:8,r:8} 而非画布中心 {9,9}，
  *     故 originOffset = {-1,-1}（非零），半径 spread=2。
  * (d) `火力覆盖` aoe.center=null（缺省 {9,9}→{0,0}）、aoe_origin='target'。
  * (e) `长柄` 的 map_cannon.directions 是字符串 "cross"，后端翻译层判据
  *     `typeof mc === 'object'` 会跳过，不算形状，归入 40 条无形状。
  *
- * 防空洞（主代理补充规格）：54 组里大量是「空集 ≡ 空集」或「同一 radius 重复
+ * 防空洞（主代理补充规格）：主网里大量是「空集 ≡ 空集」或「同一 radius 重复
  *   6 次」，全绿可能只是 0≡0 恒真。故 A2 段显式统计并断言非空组/空集组均存在
  *   且都被完整逐格断言（不跳过、不判失败），打印计数；敏感度负例只在非空组做。
  *   D 段覆盖前端真实调用 direction=null：throw 的 null 与 1–6 共 7 次结果逐格
@@ -199,13 +202,20 @@ function parityInvariants(shadowArr, curArr) {
 
 // ---------------------------------------------------------------
 // 常量：方向 / 原点 / 地图边界
-//   ORIGINS 全选安全区（见文件头不符点 (b)）：保证地图炮 3 格与靶心候选矩形
-//   全部落在 [0,20)×[0,20) 内，使「后端地图炮不裁剪 / 内核可能裁剪」不干扰主网。
-//   含奇数行(r=5,3)与偶数行(r=10)，覆盖 Even-R 奇偶行。
+//   ORIGINS = 3 处安全区（奇数行 r=5,3 / 偶数行 r=10，覆盖 Even-R 奇偶行）
+//           + 1 处边界原点 BOUNDARY_ORIGIN=(19,19)。
+//   ★ 主代理裁定（本波必修）：内核 mapBounds 仅对 radius 生效、handDrawn 零裁剪
+//     （对齐后端 L1156–1161 不裁剪 / L1164–1175 隐含裁剪）。边界原点让 sweep_area
+//     地图炮 3 格整体落在 q>19 越界区，专测「handDrawn 不裁剪」；靶心 radius 裁剪。
+//     主网不再靠安全区规避该口径差异，E 段另补显式断言并打印边界组数。
 // ---------------------------------------------------------------
 const DIR_MAP = { right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6 }
 const DIRS = [1, 2, 3, 4, 5, 6]
-const ORIGINS = [{ q: 5, r: 5 }, { q: 10, r: 10 }, { q: 8, r: 3 }]
+const BOUNDARY_ORIGIN = { q: 19, r: 19 }
+const ORIGINS = [
+  { q: 5, r: 5 }, { q: 10, r: 10 }, { q: 8, r: 3 },
+  BOUNDARY_ORIGIN,
+]
 const BOUNDS = { width: 20, height: 20 }
 
 // ---------------------------------------------------------------
@@ -487,11 +497,15 @@ for (const k of shapedKeys) {
 //     空集组存在且被完整断言，证明逐格比较真的在比格；敏感度负例只在非空组做。
 // ---------------------------------------------------------------
 if (HAS_ENUM) {
-  check('主网 54 组 = 非空组 + 空集组', nonEmptyGroups + emptyGroups, parityGroups)
+  // 随 ORIGINS.length 自动调整：2 条靶心(throw/火力覆盖)全方向全原点 +
+  // sweep dir1 全原点 = 非空；sweep dir2–6 全原点 = 空集。
+  const expNonEmpty = 2 * DIRS.length * ORIGINS.length + ORIGINS.length
+  const expEmpty = (DIRS.length - 1) * ORIGINS.length
+  check('主网总组数 = 非空组 + 空集组', nonEmptyGroups + emptyGroups, parityGroups)
   checkTrue('至少存在非空组（防空洞）', nonEmptyGroups > 0, `非空 ${nonEmptyGroups} / 空集 ${emptyGroups}`)
   checkTrue('确实覆盖空集组（0≡0 未跳过、未判失败）', emptyGroups > 0, `空集 ${emptyGroups} 组`)
-  check('非空组数 = 39（throw 18 + 火力覆盖 18 + sweep dir1 3）', nonEmptyGroups, 39)
-  check('空集组数 = 15（sweep dir2–6 × 3 原点）', emptyGroups, 15)
+  check('非空组数 = 2 靶心×6向×N原点 + sweep dir1×N原点', nonEmptyGroups, expNonEmpty)
+  check('空集组数 = sweep dir2–6(5)×N原点', emptyGroups, expEmpty)
   checkTrue('非空组累计格数 > 0', nonEmptyCells > 0, `累计 ${nonEmptyCells} 格`)
   holeChecks += 6
   console.log(`   主网非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格） / 空集组 ${emptyGroups} 组（0≡0 均逐格断言、未跳过未判失败）`)
@@ -588,6 +602,47 @@ if (!HAS_ENUM) {
   check('throw dir=null 解析为 radius 形状（kind）', results[0].shape && results[0].shape.kind, 'radius'); nullDirChecks++
 }
 
+// ---------------------------------------------------------------
+// E. 边界原点（主代理裁定：mapBounds 口径差本波必修，主网不再靠安全区规避）
+//    ORIGINS 含 BOUNDARY_ORIGIN=(19,19)：主网已含 3 词条 × 6 方向 = 18 组边界组
+//    并逐格断言；此处补显式断言 + 打印边界组数：
+//      · sweep_area(handDrawn)：越界 3 格 q>19 原样保留（不裁剪），内核 ≡ 现行复刻；
+//      · throw / 火力覆盖(radius)：全部格裁剪到 [0,20)²，内核 ≡ 现行复刻。
+//    复刻逻辑保持不变（handDrawn 不裁剪、radius 在 mapW×mapH 内展开）。
+// ---------------------------------------------------------------
+let boundaryChecks = 0
+if (!HAS_ENUM) {
+  console.log('  ⏭ 待接线：边界原点断言 SKIP（依赖 enumerateSkillHitCells）')
+  skipped++
+} else {
+  const bo = BOUNDARY_ORIGIN
+  const boundaryGroups = shapedKeys.length * DIRS.length
+  console.log(`   边界原点 (${bo.q},${bo.r})：主网含 ${boundaryGroups} 组边界组（3 词条 × 6 方向），不再靠安全区规避 mapBounds 差异`)
+  // ① handDrawn 不裁剪：sweep_area dir=1 = origin+{1,0},{2,0},{3,0} = 3 格，含越界格
+  const curMc = currentShapeCells(skills.sweep_area, bo, 1, BOUNDS)
+  const resMc = Q.enumerateSkillHitCells(bo, skills.sweep_area, 1, 0, BOUNDS)
+  check('边界·sweep handDrawn 现行结算 = 3 格（不裁剪）', curMc.length, 3)
+  check('边界·sweep handDrawn 内核 = 3 格（不裁剪）', (resMc.cells || []).length, 3)
+  check('边界·sweep handDrawn 内核 ≡ 现行（3 格不裁剪）', sortedKeys(resMc.cells), sortedKeys(curMc))
+  checkTrue('边界·sweep handDrawn 含 q>=20 越界格（证零裁剪）',
+    (resMc.cells || []).some((c) => c.q >= BOUNDS.width || c.r >= BOUNDS.height),
+    JSON.stringify(sortedKeys(resMc.cells)))
+  boundaryChecks += 4
+  // ② radius 裁剪：throw / 火力覆盖 每方向内核 ≡ 现行复刻，且所有格在 [0,20)²、裁后非空
+  for (const k of ['throw', '火力覆盖']) {
+    for (const d of DIRS) {
+      const cur = currentShapeCells(skills[k], bo, d, BOUNDS)
+      const res = Q.enumerateSkillHitCells(bo, skills[k], d, 0, BOUNDS)
+      check(`边界·${k} radius dir=${d} 内核 ≡ 现行`, sortedKeys(res.cells), sortedKeys(cur))
+      checkTrue(`边界·${k} radius dir=${d} 全部格裁剪到 [0,20)²`,
+        (res.cells || []).every((c) => c.q >= 0 && c.q < BOUNDS.width && c.r >= 0 && c.r < BOUNDS.height),
+        JSON.stringify(sortedKeys(res.cells).slice(0, 4)))
+      checkTrue(`边界·${k} radius dir=${d} 裁后非空`, (res.cells || []).length > 0)
+      boundaryChecks += 3
+    }
+  }
+}
+
 if (MUTATE) {
   console.log('   ⚠ SKILL_PARITY_MUTATE/SHAPE_MUTATE=1 已注入「内核单格偏移」（本轮预期为红、退出 1）')
 }
@@ -605,14 +660,16 @@ console.log(
   `  覆盖：筛选自证 5 条 / 复刻自证 ${selfChecks} 条 / parseDirection ${parseChecks} 条` +
   ` / 主网逐格相等 ${parityGroups} 组（每组 6 条：逐格+数量+防误入+防漏格+探针+方向）` +
   ` / 防空洞断言 ${holeChecks} 条 / 无形状 ${plainGroups} 组 / null方向7次 ${nullDirChecks} 条` +
-  ` / 敏感度负例 ${sensChecks} 条 / SKIP ${skipped} 段（主网 ${mainSkipped} 组）`,
+  ` / 敏感度负例 ${sensChecks} 条 / 边界原点 ${boundaryChecks} 条` +
+  ` / SKIP ${skipped} 段（主网 ${mainSkipped} 组）`,
 )
 if (HAS_ENUM) {
   console.log(`  防空洞：非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格）/ 空集组 ${emptyGroups} 组（0≡0 均逐格断言、未跳过未判失败）—— 非空组存在，逐格比较非恒真`)
+  console.log(`  边界：主网含 ${shapedKeys.length * DIRS.length} 组边界原点 (${BOUNDARY_ORIGIN.q},${BOUNDARY_ORIGIN.r})；sweep handDrawn 3 格零裁剪 / throw·火力覆盖 radius 裁剪到 [0,20)² —— 不再靠安全区规避差异`)
 }
 if (!HAS_ENUM) {
   console.log('  ⚠ 主网 SKIP：dist/combatQuery.js 尚无 enumerateSkillHitCells —— 本轮仅恒执行断言生效；')
-  console.log('    须 A 组落地 + 主代理 npm run build:kernel 后重跑，54 组三方逐格相等才算真验。')
+  console.log('    须 A 组落地 + 主代理 npm run build:kernel 后重跑，主网逐格相等才算真验。')
 }
 if (fail === 0) {
   console.log(`✅ 全绿 ${pass}/${pass} — ${HAS_ENUM ? '内核 enumerateSkillHitCells ≡ 现行结算 shapeCells 逐格相等' : '恒执行断言无分叉（主网待接线）'}`)
