@@ -31,112 +31,6 @@
         <button class="toolbar-btn" @click="goHome">返回首页</button>
       </div>
 
-      <!-- 靶场配置台：不读取玩家机库，所有棋子均为内存模拟棋子 -->
-      <aside v-if="testPanelOpen" class="test-range-panel" :class="{ 'at-right-edge': rightSidebarCollapsed }">
-        <div class="trp-head">
-          <strong>测试靶场配置</strong>
-          <span>20 × 20</span>
-        </div>
-        <div class="trp-tabs">
-          <button :class="{active: testTab==='tester'}" @click="testTab='tester'">测试机</button>
-          <button :class="{active: testTab==='targets'}" @click="testTab='targets'">靶机</button>
-          <button :class="{active: testTab==='terrain'}" @click="testTab='terrain'">地形</button>
-        </div>
-
-        <div v-if="testTab==='tester'" class="trp-body">
-          <p class="trp-tip">测试机固定位于地图中央附近，装备与词条只存在于当前测试战局。下方按正式机体属性四维填写。</p>
-          <div class="trp-grid">
-            <label>坐标列<input type="number" min="0" max="19" v-model.number="testerDraft.q"></label>
-            <label>坐标行<input type="number" min="0" max="19" v-model.number="testerDraft.r"></label>
-            <label>格斗<input type="number" min="0" max="999" v-model.number="testerDraft.格斗"></label>
-            <label>射击<input type="number" min="0" max="999" v-model.number="testerDraft.射击"></label>
-            <label>结构<input type="number" min="0" max="999" v-model.number="testerDraft.结构"></label>
-            <label>机动<input type="number" min="0" max="999" v-model.number="testerDraft.机动"></label>
-          </div>
-          <div class="trp-derived">
-            <div class="trp-derived-title">换算后的战斗属性（自动计算，不可直接填写）</div>
-            <div class="trp-derived-grid">
-              <span>生命值 <b>{{ derivedTester.hp }}</b></span>
-              <span>攻击 <b>{{ derivedTester.attack }}</b></span>
-              <span>护甲 <b>{{ derivedTester.armor }}</b></span>
-              <span>射程 <b>{{ derivedTester.range }}</b></span>
-              <span>移动力 <b>{{ derivedTester.speed }}</b></span>
-              <span>机动基准 <b>{{ derivedTester.mobility }}</b></span>
-            </div>
-            <p class="trp-derived-tip">生命值=结构×5+20 ｜ 攻击=格斗×2+5 ｜ 护甲=⌊结构×0.25⌋ ｜ 射程=1+⌊射击/25⌋ ｜ 移动力=机动。防御与护盾按现行规则恒为 0。</p>
-          </div>
-          <div class="trp-equipment">完整装备：机体 / 近战武器 / 远程武器 / 追加武器 / 装甲 / 推进背包 / 浮游辅机</div>
-          <div class="trp-list-head">
-            <strong>词条装配（{{ selectedSkillKeys.length }}/{{ skillCatalog.length }}）</strong>
-            <div>
-              <button @click="selectAllSkills">全选</button>
-              <button @click="clearSkills">清空</button>
-            </div>
-          </div>
-          <div class="trp-skill-list">
-            <label v-for="skill in skillCatalog" :key="skill.key">
-              <input type="checkbox" :value="skill.key" v-model="selectedSkillKeys">
-              <span>{{ skill.name }}</span>
-              <small>{{ skill.key }}</small>
-            </label>
-          </div>
-        </div>
-
-        <div v-else-if="testTab==='targets'" class="trp-body">
-          <div class="trp-list-head">
-            <strong>靶机列表（{{ targetDrafts.length }}）</strong>
-            <button @click="addTarget">添加靶机</button>
-          </div>
-          <div v-for="(target, index) in targetDrafts" :key="target.localId" class="trp-target-card">
-            <div class="trp-target-head">
-              <strong>{{ target.name || ('靶机-' + (index + 1)) }}</strong>
-              <button @click="removeTarget(index)">移除</button>
-            </div>
-            <div class="trp-grid">
-              <label>名称<input v-model="target.name"></label>
-              <label>阵营<select v-model="target.faction"><option value="enemy">敌军</option><option value="friend">友军</option></select></label>
-              <label>坐标列<input type="number" min="0" max="19" v-model.number="target.q"></label>
-              <label>坐标行<input type="number" min="0" max="19" v-model.number="target.r"></label>
-              <label>格斗<input type="number" min="0" max="999" v-model.number="target.格斗"></label>
-              <label>射击<input type="number" min="0" max="999" v-model.number="target.射击"></label>
-              <label>结构<input type="number" min="0" max="999" v-model.number="target.结构"></label>
-              <label>机动<input type="number" min="0" max="999" v-model.number="target.机动"></label>
-            </div>
-            <div class="trp-derived compact">
-              <span>HP {{ derivedFor(target).hp }}</span>
-              <span>攻击 {{ derivedFor(target).attack }}</span>
-              <span>护甲 {{ derivedFor(target).armor }}</span>
-              <span>射程 {{ derivedFor(target).range }}</span>
-              <span>移动力 {{ derivedFor(target).speed }}</span>
-            </div>
-            <details>
-              <summary>承接技能参数（{{ (target.skillKeys || []).length }}）</summary>
-              <div class="trp-skill-list compact">
-                <label v-for="skill in skillCatalog" :key="skill.key">
-                  <input type="checkbox" :value="skill.key" v-model="target.skillKeys">
-                  <span>{{ skill.name }}</span>
-                </label>
-              </div>
-            </details>
-          </div>
-        </div>
-
-        <div v-else class="trp-body">
-          <p class="trp-tip">选择地形后点击地图格子。修改立即写入测试战局，不清空单位与生命值。</p>
-          <div class="trp-terrain-grid">
-            <button v-for="terrain in terrainPalette" :key="terrain.id" :class="{active: terrainBrush===terrain.id}" @click="terrainBrush=terrain.id">
-              <i :style="{background: terrain.color}"></i>{{ terrain.name }}
-            </button>
-          </div>
-          <button class="trp-wide" @click="terrainEditMode = !terrainEditMode">{{ terrainEditMode ? '退出地形编辑' : '开始地形编辑' }}</button>
-          <p class="trp-tip">当前画笔：{{ terrainBrush }}</p>
-        </div>
-
-        <div class="trp-footer">
-          <span v-if="testConfigStatus" class="trp-status">{{ testConfigStatus }}</span>
-          <button class="trp-apply" :disabled="testConfigBusy" @click="applyTestConfig">{{ testConfigBusy ? '正在重建…' : '应用配置并重置战局' }}</button>
-        </div>
-      </aside>
 
       <!-- Toolbar -->
       <div class="battle-toolbar">
@@ -372,10 +266,6 @@
     <!-- ===== RIGHT SIDEBAR (固定宽度=行动面板 220px，Step 2 占位骨架) ===== -->
     <!-- 与右侧浮动「行动面板」保持同宽；阵营列表 / 敌单位详情 二选一替换出现 -->
     <div class="right-sidebar" :class="{ collapsed: rightSidebarCollapsed }">
-      <!-- 测试靶场配置入口：与阵营列表同栏，面板停靠在侧栏左侧 -->
-      <button class="trp-sidebar-toggle" :class="{ active: testPanelOpen }" type="button" @click="testPanelOpen = !testPanelOpen">
-        {{ testPanelOpen ? '收起测试靶场配置' : '测试靶场配置' }}
-      </button>
       <!-- 敌方检索：仅一个输入框 -->
       <div class="rs-search">
         <input
@@ -388,11 +278,119 @@
 
       <!-- 阵营列表 / 敌单位详情：替换出现 -->
       <div class="rs-block rs-faction-detail">
+          <!-- 靶场配置台：阵营列表框内的一节，与列表共用收起/展开状态 -->
+              <aside v-if="testPanelOpen" v-show="!rsListCollapsed" class="test-range-panel">
+            <div class="trp-head">
+              <strong>测试靶场配置</strong>
+              <span>20 × 20</span>
+            </div>
+            <div class="trp-tabs">
+              <button :class="{active: testTab==='tester'}" @click="testTab='tester'">测试机</button>
+              <button :class="{active: testTab==='targets'}" @click="testTab='targets'">靶机</button>
+              <button :class="{active: testTab==='terrain'}" @click="testTab='terrain'">地形</button>
+            </div>
+
+            <div v-if="testTab==='tester'" class="trp-body">
+              <p class="trp-tip">测试机固定位于地图中央附近，装备与词条只存在于当前测试战局。下方按正式机体属性四维填写。</p>
+              <div class="trp-grid">
+            <label>坐标列<input type="number" min="0" max="19" v-model.number="testerDraft.q"></label>
+            <label>坐标行<input type="number" min="0" max="19" v-model.number="testerDraft.r"></label>
+            <label>格斗<input type="number" min="0" max="999" v-model.number="testerDraft.格斗"></label>
+            <label>射击<input type="number" min="0" max="999" v-model.number="testerDraft.射击"></label>
+            <label>结构<input type="number" min="0" max="999" v-model.number="testerDraft.结构"></label>
+            <label>机动<input type="number" min="0" max="999" v-model.number="testerDraft.机动"></label>
+              </div>
+              <div class="trp-derived">
+            <div class="trp-derived-title">换算后的战斗属性（自动计算，不可直接填写）</div>
+            <div class="trp-derived-grid">
+              <span>生命值 <b>{{ derivedTester.hp }}</b></span>
+              <span>攻击 <b>{{ derivedTester.attack }}</b></span>
+              <span>护甲 <b>{{ derivedTester.armor }}</b></span>
+              <span>射程 <b>{{ derivedTester.range }}</b></span>
+              <span>移动力 <b>{{ derivedTester.speed }}</b></span>
+              <span>机动基准 <b>{{ derivedTester.mobility }}</b></span>
+            </div>
+            <p class="trp-derived-tip">生命值=结构×5+20 ｜ 攻击=格斗×2+5 ｜ 护甲=⌊结构×0.25⌋ ｜ 射程=1+⌊射击/25⌋ ｜ 移动力=机动。防御与护盾按现行规则恒为 0。</p>
+              </div>
+              <div class="trp-equipment">完整装备：机体 / 近战武器 / 远程武器 / 追加武器 / 装甲 / 推进背包 / 浮游辅机</div>
+              <div class="trp-list-head">
+            <strong>词条装配（{{ selectedSkillKeys.length }}/{{ skillCatalog.length }}）</strong>
+            <div>
+              <button @click="selectAllSkills">全选</button>
+              <button @click="clearSkills">清空</button>
+            </div>
+              </div>
+              <div class="trp-skill-list">
+            <label v-for="skill in skillCatalog" :key="skill.key">
+              <input type="checkbox" :value="skill.key" v-model="selectedSkillKeys">
+              <span>{{ skill.name }}</span>
+              <small>{{ skill.key }}</small>
+            </label>
+              </div>
+            </div>
+
+            <div v-else-if="testTab==='targets'" class="trp-body">
+              <div class="trp-list-head">
+            <strong>靶机列表（{{ targetDrafts.length }}）</strong>
+            <button @click="addTarget">添加靶机</button>
+              </div>
+              <div v-for="(target, index) in targetDrafts" :key="target.localId" class="trp-target-card">
+            <div class="trp-target-head">
+              <strong>{{ target.name || ('靶机-' + (index + 1)) }}</strong>
+              <button @click="removeTarget(index)">移除</button>
+            </div>
+            <div class="trp-grid">
+              <label>名称<input v-model="target.name"></label>
+              <label>阵营<select v-model="target.faction"><option value="enemy">敌军</option><option value="friend">友军</option></select></label>
+              <label>坐标列<input type="number" min="0" max="19" v-model.number="target.q"></label>
+              <label>坐标行<input type="number" min="0" max="19" v-model.number="target.r"></label>
+              <label>格斗<input type="number" min="0" max="999" v-model.number="target.格斗"></label>
+              <label>射击<input type="number" min="0" max="999" v-model.number="target.射击"></label>
+              <label>结构<input type="number" min="0" max="999" v-model.number="target.结构"></label>
+              <label>机动<input type="number" min="0" max="999" v-model.number="target.机动"></label>
+            </div>
+            <div class="trp-derived compact">
+              <span>HP {{ derivedFor(target).hp }}</span>
+              <span>攻击 {{ derivedFor(target).attack }}</span>
+              <span>护甲 {{ derivedFor(target).armor }}</span>
+              <span>射程 {{ derivedFor(target).range }}</span>
+              <span>移动力 {{ derivedFor(target).speed }}</span>
+            </div>
+            <details>
+              <summary>承接技能参数（{{ (target.skillKeys || []).length }}）</summary>
+              <div class="trp-skill-list compact">
+                <label v-for="skill in skillCatalog" :key="skill.key">
+                  <input type="checkbox" :value="skill.key" v-model="target.skillKeys">
+                  <span>{{ skill.name }}</span>
+                </label>
+              </div>
+            </details>
+              </div>
+            </div>
+
+            <div v-else class="trp-body">
+              <p class="trp-tip">选择地形后点击地图格子。修改立即写入测试战局，不清空单位与生命值。</p>
+              <div class="trp-terrain-grid">
+            <button v-for="terrain in terrainPalette" :key="terrain.id" :class="{active: terrainBrush===terrain.id}" @click="terrainBrush=terrain.id">
+              <i :style="{background: terrain.color}"></i>{{ terrain.name }}
+            </button>
+              </div>
+              <button class="trp-wide" @click="terrainEditMode = !terrainEditMode">{{ terrainEditMode ? '退出地形编辑' : '开始地形编辑' }}</button>
+              <p class="trp-tip">当前画笔：{{ terrainBrush }}</p>
+            </div>
+
+            <div class="trp-footer">
+              <span v-if="testConfigStatus" class="trp-status">{{ testConfigStatus }}</span>
+              <button class="trp-apply" :disabled="testConfigBusy" @click="applyTestConfig">{{ testConfigBusy ? '正在重建…' : '应用配置并重置战局' }}</button>
+            </div>
+              </aside>
+
         <!-- 无选中：显示阵营列表（按战术角色分组，受检索框过滤） -->
         <template v-if="!rsSelectedUnit">
           <div class="rs-block-title">
             <button class="rs-collapse-btn" :title="rsListCollapsed ? '展开阵营列表' : '收起阵营列表'" @click="toggleRsList">{{ rsListCollapsed ? '▸' : '▾' }}</button>
             阵营列表<small v-if="rsEnemySearch"> · 检索中</small>
+            <button class="rs-config-mini" type="button" :title="testPanelOpen ? '收起测试靶场配置' : '展开测试靶场配置'" @click.stop="testPanelOpen = !testPanelOpen">{{ testPanelOpen ? '配置▾' : '配置▸' }}</button>
           </div>
           <div v-show="!rsListCollapsed" class="rs-block-body rs-list">
             <template v-for="g in rsListGroups" :key="g.key">
@@ -6931,39 +6929,30 @@ function onDiceKeyDown(e) {
 .ambush-alert-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 950; pointer-events: none; background: rgba(180,0,0,0.22); animation: ambushFlash 0.6s ease-in-out infinite alternate; }
 @keyframes ambushFlash { from { background: rgba(180,0,0,0.12);} to { background: rgba(220,0,0,0.34);} }
 .ambush-alert-text { font-size: 28px; font-weight: 800; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,0.8); letter-spacing: 2px; }
-/* 测试靶场配置台：停靠在右侧阵营列表栏左侧，不改变战场画布结构与渲染比例 */
-.test-range-panel {
-  position: absolute;
-  top: 118px;
-  right: 244px;
-  width: 360px;
-  max-height: calc(100vh - 150px);
-  z-index: 600;
-  display: flex;
-  flex-direction: column;
-  background: rgba(5, 18, 30, 0.96);
-  border: 1px solid rgba(255, 176, 0, 0.55);
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 24px rgba(255, 176, 0, 0.12);
-  color: #d8efff;
-  backdrop-filter: blur(10px);
-}
-.test-range-panel.at-right-edge { right: 16px; }
-.trp-sidebar-toggle {
-  flex: 0 0 auto;
-  width: 100%;
-  padding: 9px 10px;
+/* 测试靶场配置台：作为阵营列表框内的一节，与其共用收起/展开状态 */
+.rs-config-mini {
+  margin-left: auto;
+  padding: 2px 5px;
   color: #ffd479;
   background: rgba(255,176,0,.08);
-  border: 1px solid rgba(255,176,0,.35);
-  border-radius: 5px;
-  font-size: 13px;
-  font-weight: 700;
-  text-align: left;
+  border: 1px solid rgba(255,176,0,.3);
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
 }
-.trp-sidebar-toggle:hover,
-.trp-sidebar-toggle.active { color: #18202a; background: #ffb000; border-color: #ffb000; }
-.trp-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid rgba(255,176,0,.25); }
+.rs-config-mini:hover { color: #18202a; background: #ffb000; }
+.test-range-panel {
+  flex: 0 1 auto;
+  width: 100%;
+  max-height: 46vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(5, 18, 30, 0.72);
+  border-top: 1px solid rgba(255, 176, 0, 0.35);
+  color: #d8efff;
+}
+.trp-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px; border-bottom: 1px solid rgba(255,176,0,.25); }
 .trp-head strong { color: #ffd479; letter-spacing: .08em; }
 .trp-head span { font-size: 12px; color: #8fb7cf; }
 .trp-tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid rgba(255,255,255,.1); }
@@ -7005,9 +6994,16 @@ function onDiceKeyDown(e) {
 .trp-status { flex: 1; color: #9fd8c0; font-size: 11px; line-height: 1.4; }
 .trp-apply { flex-shrink: 0; padding: 9px 12px; color: #181b16; background: #ffb000; border: 0; font-weight: 700; cursor: pointer; }
 .trp-apply:disabled { opacity: .55; cursor: wait; }
+/* 阵营列表框内窄栏适配 */
+.test-range-panel .trp-tabs button { padding: 7px 2px; font-size: 11px; }
+.test-range-panel .trp-body { padding: 8px; }
+.test-range-panel .trp-grid { grid-template-columns: 1fr; gap: 6px; }
+.test-range-panel .trp-derived-grid { grid-template-columns: repeat(2, 1fr); }
+.test-range-panel .trp-skill-list small { display: none; }
+.test-range-panel .trp-footer { flex-wrap: wrap; padding: 8px; }
+.test-range-panel .trp-apply { width: 100%; }
 @media (max-width: 720px) {
-  .test-range-panel { top: 112px; right: 8px; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 128px); }
-  .test-range-panel.at-right-edge { right: 8px; }
+  .test-range-panel { width: 100%; max-height: 46vh; }
   .range-unit-legend { left: 12px; bottom: 34px; }
   .program-panel { right: 8px; bottom: 8px; width: min(320px, calc(100vw - 16px)); }
   .program-panel.collapsed { width: 168px; }
