@@ -2395,6 +2395,11 @@ async function confirmCoverageTarget() {
     addLog('action', `火力覆盖发动！落点：${formatCoord(target.q, target.r)}；命中：${targetText}`)
     await refreshState()
   } catch (e) {
+    if (e.response?.data?.error === 'ALREADY_USED_MATCH_SKILL') {
+      factionCooldowns.value = { ...factionCooldowns.value, fireCoverageUsed: true }
+      loadFactionCooldowns().catch(() => {})
+      refreshState().catch(() => {})
+    }
     addLog('error', `火力覆盖提交失败：${coverageErrorMessage(e)}`)
   } finally {
     coverageSubmitting.value = false

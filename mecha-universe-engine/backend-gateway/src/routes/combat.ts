@@ -2476,6 +2476,9 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     // 施法者必须与 allUnits 中的自身是同一对象，避免 include_caster 命中时防御消耗被后续写回覆盖。
     const executorCasterIndex = executorUnits.findIndex((u: any) => String(u?.id) === String(exeCaster?.id));
     if (executorCasterIndex >= 0) executorUnits[executorCasterIndex] = exeCaster;
+    // 单位目标同样复用 allUnits 中的副本，避免多目标防御消耗被后续单目标状态写回覆盖。
+    const executorTargetIndex = executorUnits.findIndex((u: any) => String(u?.id) === String(exeTarget?.id));
+    if (executorTargetIndex >= 0 && writeBackTarget) exeTarget = executorUnits[executorTargetIndex];
     const result = executor.executeUniversalSkill(
       skillKey,
       exeCaster,
@@ -3829,8 +3832,9 @@ router.post('/api/combat/:battleId/deploy-unit', authenticate, (req: Request, re
   const pending: any[] = (battle as any).pendingUnits || [];
   const idx = pending.findIndex((u: any) => String(u.id) === String(unitId));
   const deployCandidate = idx >= 0 ? pending[idx] : unit_data;
-  const consumedEquipment = Array.isArray(deployCandidate?._meta?.coverage_consumed_skills)
-    ? deployCandidate._meta.coverage_consumed_skills
+  const deployMeta = deployCandidate?._meta || safeParseValue(deployCandidate?.attributes)?._meta;
+  const consumedEquipment = Array.isArray(deployMeta?.coverage_consumed_skills)
+    ? deployMeta.coverage_consumed_skills
     : [];
   if (consumedEquipment.includes('全覆式装甲') || consumedEquipment.includes('抗性涂层')) {
     res.status(409).json({ success: false, error: 'COVERAGE_CONSUMED_EQUIPMENT', message: '该单位的排除防御已挡过火力覆盖，本场不可重新部署' });
