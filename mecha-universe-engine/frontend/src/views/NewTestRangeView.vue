@@ -279,7 +279,7 @@
       <!-- 阵营列表 / 敌单位详情：替换出现 -->
       <div class="rs-block rs-faction-detail">
           <!-- 靶场配置台：阵营列表框内的一节，与列表共用收起/展开状态 -->
-              <aside v-if="testPanelOpen" v-show="!rsListCollapsed" class="test-range-panel">
+              <aside v-if="testPanelOpen" class="test-range-panel">
             <div class="trp-head">
               <strong>测试靶场配置</strong>
               <span>20 × 20</span>
@@ -5881,7 +5881,7 @@ function onDiceKeyDown(e) {
 .rs-faction-detail {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;           /* 占满检索框下方的全部空间 */
+  flex: 0 0 auto;           /* 高度由配置区 + 四行单位列表决定，不再撑满侧栏 */
   min-height: 0;
   background: rgba(8,51,68,0.6);
   border: 1px solid rgba(255,176,0,0.25);
@@ -5954,7 +5954,7 @@ function onDiceKeyDown(e) {
 }
 
 /* ===== Step 5: 阵营列表 / 敌单位详情 真实内容 ===== */
-.rs-list { padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.rs-list { flex: 0 0 auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 132px; }
 .rs-group-head {
   font-size: 11px;
   font-weight: 700;

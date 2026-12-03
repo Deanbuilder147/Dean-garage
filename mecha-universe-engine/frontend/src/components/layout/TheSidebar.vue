@@ -42,6 +42,12 @@
               <span class="hx-tit">战场指挥</span>
             </span>
           </template>
+
+          <div class="nav-separator"></div>
+          <button class="hex-nav account-entry" type="button" @click="openProfileModal" title="账号信息 / 修改资料">
+            <img class="hx-img" :src="hexBtnUrl" alt="账号" />
+            <span class="hx-tit">账号</span>
+          </button>
         </nav>
       </div>
     </transition>
@@ -51,14 +57,6 @@
       <img class="hx-img" :src="hexBtnUrl" alt="菜单" />
       <span class="hx-tit">{{ expanded ? '收起' : '菜单' }}</span>
     </button>
-
-    <!-- ID 栏：右上角独立浮动，不随导航列 -->
-    <div class="id-fab">
-      <div class="hex-nav account-entry" @click="openProfileModal" title="账号信息 / 修改资料">
-        <img class="hx-img" :src="hexBtnUrl" alt="账号" />
-        <span class="hx-tit">账号</span>
-      </div>
-    </div>
 
     <!-- 账号信息弹窗 -->
     <div v-if="showProfileModal" class="profile-modal-overlay" @click.self="closeProfileModal">
@@ -378,8 +376,13 @@ async function savePassword() {
   width: 96px;
 }
 
-/* 账号入口：浮动六边形按钮（紫色变体） */
-.account-entry { margin-top: 14px; }
+/* 账号入口：并入左下菜单列的六边形按钮（紫色变体） */
+.account-entry {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
 .account-entry .hx-fill { fill: #5b2a7a; }
 .account-entry .hx-stroke { stroke: #c77dff; }
 .account-entry:hover .hx-stroke { stroke: #e0b0ff; filter: drop-shadow(0 0 12px rgba(199,125,255,.8)); }
@@ -387,15 +390,6 @@ async function savePassword() {
   background: linear-gradient(180deg,#e7c4ff 0%,#c77dff 55%,#a64dff 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
-
-/* ID 栏：右上角独立浮动（不随左下角导航列） */
-.id-fab {
-  position: fixed;
-  top: 20px;
-  right: 20px;
-  z-index: 60;
-}
-.id-fab .account-entry { margin-top: 0; }
 
 /* 账号信息弹窗 */
 .profile-modal-overlay {
