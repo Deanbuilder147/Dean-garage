@@ -2574,8 +2574,13 @@
       "effects": [],
       "aoe": {
         "center": null,
-        "spread": 2,
-        "radius": 2
+        "spread": 0,
+        "radius": 0
+      },
+      "aoe_mode": "rect",
+      "aoe_rect": {
+        "width": 5,
+        "height": 5
       },
       "map_cannon": {
         "directions": {}
@@ -2592,22 +2597,22 @@
         "once_per_match": true,
         "area": "5x5_centered",
         "friendly_fire": true,
+        "fixed_damage": true,
+        "include_caster": true,
+        "targeting_range": "map",
         "excluded_skills": [
           "守护",
           "全覆式装甲",
           "抗性涂层"
         ]
       },
-      "mechanic_notes": "整场一次，选格及周围5×5所有单位各5伤（含友军），特定技能可挡。AOE 用 aoe_radius≈2 近似5×5；友军排除需逻辑。",
-      "needs_engine_feature": [
-        "aoe_friendly_fire_exclusion: 按 excluded_skills 跳过特定单位",
-        "5x5 精确形状(非圆形半径)"
-      ],
+      "mechanic_notes": "整场一次，全场任选落点，以落点为中心展开 5×5 矩形；范围内所有单位（含施法者与友军）各受固定 5 点伤害。守护、全覆式装甲、抗性涂层可挡下本发免伤，但挡下后该防御本场失效且不可再次使用或部署。",
+      "needs_engine_feature": [],
       "bonus_range": 5,
       "max_range": 6,
       "min_range": 1,
       "base_damage": 5,
-      "aoe_radius": 2,
+      "aoe_radius": 0,
       "aoe_target_filter": "all",
       "aoe_origin": "target"
     },

@@ -11,6 +11,13 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// 配置装载器会重复输出已知防御校验告警；本网只静音该前缀，其它告警仍原样透出。
+const originalWarn = console.warn
+console.warn = (...args) => {
+  if (typeof args[0] === 'string' && args[0].includes('[ConfigLoader]')) return
+  originalWarn(...args)
+}
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CONFIG_PATH = resolve(ROOT, 'services/combat-service/src/config/glossary-skill-config.json')
 const config = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'))
@@ -161,7 +168,7 @@ test('预览枚举 ≡ 后端执行命中集合：中心落点逐格相等，且
   const origin = { q: 9, r: 9 }
   const preview = cellsOf(origin, coverage)
   assert.equal(preview.length, 25)
-  const caster = makeUnit('caster', { q: 0, r: 0 }, 'A', { mobility: 99, armor: 99 })
+  const caster = makeUnit('caster', origin, 'A', { mobility: 99, armor: 99 })
   const units = [caster]
   preview.forEach((c, i) => units.push(makeUnit(`hit-${i}`, c, i % 2 ? 'A' : 'B')))
   const outside = makeUnit('outside', { q: 19, r: 19 }, 'B')

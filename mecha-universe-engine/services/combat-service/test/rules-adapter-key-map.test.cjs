@@ -409,5 +409,5 @@ test('规格8：生效键数不足 / coverage 被篡改时直接失败，不 con
  *   node --test services/combat-service/test/b1-status-anchor.test.cjs \
  *              services/combat-service/test/equipment-durability-round.test.cjs
  *   node --test services/combat-service/test/rules-adapter-key-map.test.cjs
- *   md5 -q services/combat-service/src/config/glossary-skill-config.json   # cc922a7a7a93959983eff511b69feaf7
+ *   md5 -q services/combat-service/src/config/glossary-skill-config.json   # 7bba17c9b5a0162abc327fb91cbac4b3（M44 火力覆盖 B 数据层）
  */

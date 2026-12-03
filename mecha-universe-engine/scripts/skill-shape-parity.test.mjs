@@ -29,22 +29,29 @@
  *
  * 「现行结算」基准：逐行独立复刻 skillExecutor.cjs（不 import 它）
  * --------------------------------------------------------------------
- * 翻译层 _getUniversalFields L177–218：
+ * 翻译层 _getUniversalFields（现行 skillExecutor.cjs L229–276）：
  *   · DIR_MAP = { right:1, rightdown:2, leftdown:3, left:4, leftup:5, rightup:6 }
- *     （与 L178–180 逐字一致）
+ *     （与 L232 逐字一致）
  *   · map_cannon.directions 方向名 → mcShapes[1–6]（仅 cells.length>0 才写）
  *   · 兼容 range.mcShapes 数字键直写
- *   · aoe.radius/spread>0 → aoe_mode='aoe'；否则有 mcShapes → 'map_cannon'
+ *   · 仅当 aoe_mode 缺省时推断：有 mcShapes → 'map_cannon'；
+ *     否则 aoe.radius/spread>0 → 'aoe'（★ 显式 aoe_mode 不被推断覆盖）
  *   · aoe_center = { center.q−9, center.r−9 }（center 缺省 9,9 → {0,0}），
  *     仅当 aoe 非 null 时存在（center=null 亦按 ??9 归 {0,0}）
  *   · aoe_radius = aoeRadius || cfg.aoe_radius || 0
- * 结算层 _executeAreaSkill L1153–1175：
+ *   · ★ S1 火力覆盖 B：显式 aoe_mode='rect' + aoe_rect:{width,height} 原样透传
+ *     （L269；旧 aoe.radius/spread/aoe_radius 清零，内核 resolveSkillShape ⓪ 优先消费）
+ * 结算层 _executeAreaSkill（现行 shapeCells，L1276–1318）：
  *   · originUnit = 传入的 originCoord（aoe_origin==='target' 时由调用方传主目标坐标，
- *     契约 §4.1；本网 3 个原点即 3 个 originUnit）
+ *     契约 §4.1；本网 4 个原点即 4 个 originUnit）
  *   · fireDir = 显式方向 1–6 原值（复刻 explicitDir 分支，绝不 -1）
  *   · 地图炮：mcShapes[String(fireDir)] 逐格 originUnit + {q,r}；取不到 → 空数组
  *     （★ 现行地图炮分支**不做** mapBounds 裁剪）
- *   · 靶心 aoe_mode==='aoe' 且 aoe_center 存在：
+ *   · ★ 显式 rect（L1286–1303，优先级最高、覆盖地图炮/靶心）：以 originUnit 为原点，
+ *       dq ∈ [-floor(width/2), width-1-floor(width/2)]、dr 同理（等价
+ *       -floor(n/2)..floor((n-1)/2)：奇数居中、偶数向负方向多一格），逐格按
+ *       0<=q<mapW && 0<=r<mapH 裁剪；宽高非正整数 → 空集（后端兜底口径）
+ *   · 靶心 aoe_mode==='aoe' 且 aoe_center 存在（L1304–1317，rect 的 else 分支）：
  *       cq = originUnit.q + aoe_center.q, cr = originUnit.r + aoe_center.r
  *       rad = Number(aoe_radius) || 1
  *       在 0<=q<mapW × 0<=r<mapH 内逐格 `hexDistanceCoord <= rad` 展开
@@ -59,16 +66,19 @@
  * (a) 批准口径「地图炮六向各写死一组偏移 / 选右下扫右下那几格」，但生产落库
  *     `sweep_area.map_cannon.directions` **只有 right 一向**（dir=1）；
  *     dir=2..6 现行结算 mcShapes 查不到 → shapeCells 空集。本网忠实复刻此现实。
- * (b) 后端地图炮 handDrawn **不裁剪** mapBounds（L1156–1161 直接叠加 origin），
- *     仅靶心 radius 在 mapW×mapH 内展开（L1164–1175 隐含裁剪）。契约 §4.2 原写
- *     「对 cells 统一过滤」，靠边界原点会分叉。**主代理 2026-12-03 裁定本波必修**：
- *     A 组已把内核 mapBounds 过滤限定为仅 radius 生效、handDrawn 零裁剪
- *     （combatQuery.ts:589 / dist combatQuery.js:396）。本网 ORIGINS 增至 4 处、
- *     含边界原点 (19,19)，E 段显式断言 handDrawn 越界 3 格不裁剪、radius 裁剪到
- *     [0,20)²，主网不再靠安全区规避该差异。
+ * (b) 后端地图炮 handDrawn **不裁剪** mapBounds（直接叠加 origin）；靶心 radius 与
+ *     显式 rect 均在 mapW×mapH 内展开（隐含裁剪）。契约 §4.2 原写「对 cells 统一
+ *     过滤」，靠边界原点会分叉。**主代理 2026-12-03 裁定**：内核 mapBounds 过滤对
+ *     radius 与 rect 生效、handDrawn 零裁剪（S1 火力覆盖 B 裁定 3，
+ *     combatQuery.ts:635）。本网 ORIGINS 增至 4 处、含边界原点 (19,19)，E 段显式
+ *     断言 handDrawn 越界 3 格不裁剪、radius/rect 裁剪到 [0,20)²，主网不再靠安全区
+ *     规避该差异。
  * (c) `throw`(投掷) 的 aoe.center = {q:8,r:8} 而非画布中心 {9,9}，
  *     故 originOffset = {-1,-1}（非零），半径 spread=2。
- * (d) `火力覆盖` aoe.center=null（缺省 {9,9}→{0,0}）、aoe_origin='target'。
+ * (d) S1 火力覆盖 B 数据层：`火力覆盖` 改走 aoe_mode='rect' + aoe_rect:{5,5}，
+ *     旧 aoe.radius/spread/aoe_radius 清零；aoe.center=null（缺省 {9,9}→{0,0}），
+ *     aoe_origin='target'，落点即形状中心（originOffset={0,0}）。5×5 是配置特例，
+ *     本网复刻对任意 width/height 通用。
  * (e) `长柄` 的 map_cannon.directions 是字符串 "cross"，后端翻译层判据
  *     `typeof mc === 'object'` 会跳过，不算形状，归入 40 条无形状。
  *
@@ -77,15 +87,21 @@
  *   且都被完整逐格断言（不跳过、不判失败），打印计数；敏感度负例只在非空组做。
  *   D 段覆盖前端真实调用 direction=null：throw 的 null 与 1–6 共 7 次结果逐格
  *   相等，且都 ≡ 复刻基准（radius=2 / 20×20 裁剪 = 19 格）。火力覆盖
- *   (aoe_origin='target') 本波前端不预览，但主网仍完整覆盖、不删。
+ *   (aoe_origin='target') 现由两视图直接调 enumerateSkillHitCells 预览（裁定 11），
+ *   主网与 E/F 段均完整覆盖、不删。
+ *   F 段：rect 独立真值（不调用内核/复刻） + 奇偶中心 + 边界裁剪 + 显式 rect
+ *   压过残留 radius/mcShapes + 宽高篡改敏感度，用内存样本真验，不改生产配置。
  *
  * 用法：node scripts/skill-shape-parity.test.mjs [--verbose]
  * 退出码：0 全绿（含「主网待接线」SKIP 态）；1 存在逐格分叉 / 三不变量被破坏
  * 敏感度自证：SKILL_PARITY_MUTATE=1 node scripts/skill-shape-parity.test.mjs
- *             （故意把内核输出单格偏移 + 篡改复刻的半径/偏移，本脚本必须变红、退出 1）
+ *             （故意把内核输出单格偏移 + 篡改复刻的半径/偏移/矩形宽高，本脚本必须变红、退出 1）
  *             兼容别名 SHAPE_MUTATE=1（与既有 shape-direction-contract 同族）。
  * 依赖：dist/combatQuery.js 需含 enumerateSkillHitCells（A 组落地 + 主代理
  *       build:kernel 后生效）；未编译时主网优雅 SKIP 并醒目提示，不假绿、不阻断。
+ * 数据层：生产配置切 aoe_mode='rect' / aoe_rect=5×5 / 旧 radius=0 后，S1 自证
+ *       自动切到新口径；未切换时仍完整断言旧态并显式打印「待数据层」，绝不假绿。
+ *       F 段始终用内存样本真验 rect，不落盘改配置。
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -108,11 +124,42 @@ try {
 const HAS_ENUM = !!(Q && typeof Q.enumerateSkillHitCells === 'function')
 const HAS_PARSE = !!(Q && typeof Q.parseDirection === 'function')
 
-// 生产词条配置：只读，绝不修改（MD5 红线 cc922a7a7a93959983eff511b69feaf7）
+// 生产词条配置：只读，绝不修改。
+//   S1 火力覆盖 B 数据层新 MD5 = 7bba17c9b5a0162abc327fb91cbac4b3（aoe_mode=rect /
+//   aoe_rect=5×5 / 旧 radius·spread·aoe_radius 清零）；公式层基线 MD5 =
+//   cc922a7a7a93959983eff511b69feaf7（任务书 §2 / 裁定 10，两段提交分别记录）。
 const cfgPath = resolve(ROOT, 'services/combat-service/src/config/glossary-skill-config.json')
 const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'))
 const skills = cfg.skills || cfg
 const skillKeys = Object.keys(skills).filter((k) => skills[k] && typeof skills[k] === 'object')
+
+// ---------------------------------------------------------------
+// S1 火力覆盖 B：数据层状态探测 + 内存样本（只读生产配置，绝不落盘修改）
+//   · COVERAGE_RECT：生产配置是否已切 aoe_mode='rect' + aoe_rect（数据层落地标志）
+//   · RECT_SAMPLE：落地后的 rect 形状（5×5、旧 radius 清零），F 段恒执行真验
+//   · RECT_RESIDUE：故意残留 radius/mcShapes，证明显式 rect 优先级最高
+// ---------------------------------------------------------------
+const COVERAGE_KEY = '火力覆盖'
+const COVERAGE = skills[COVERAGE_KEY] || {}
+const COVERAGE_RECT = COVERAGE.aoe_mode === 'rect' &&
+  !!COVERAGE.aoe_rect && typeof COVERAGE.aoe_rect === 'object' &&
+  !Array.isArray(COVERAGE.aoe_rect)
+const RECT_SAMPLE = Object.freeze({
+  ...COVERAGE,
+  aoe_mode: 'rect',
+  aoe_rect: { width: 5, height: 5 },
+  aoe: { center: null, radius: 0, spread: 0 },
+  aoe_radius: 0,
+  aoe_origin: 'target',
+  map_cannon: { directions: {} },
+})
+const RECT_RESIDUE = Object.freeze({
+  ...RECT_SAMPLE,
+  aoe: { center: null, radius: 2, spread: 2 },
+  aoe_radius: 2,
+  map_cannon: { directions: { right: [[1, 0], [2, 0]] } },
+  range: { mcShapes: { '1': [[9, 9]] } },
+})
 
 let pass = 0
 let fail = 0
@@ -206,7 +253,7 @@ function parityInvariants(shadowArr, curArr) {
 //           + 1 处边界原点 BOUNDARY_ORIGIN=(19,19)。
 //   ★ 主代理裁定（本波必修）：内核 mapBounds 仅对 radius 生效、handDrawn 零裁剪
 //     （对齐后端 L1156–1161 不裁剪 / L1164–1175 隐含裁剪）。边界原点让 sweep_area
-//     地图炮 3 格整体落在 q>19 越界区，专测「handDrawn 不裁剪」；靶心 radius 裁剪。
+//     地图炮 3 格整体落在 q>19 越界区，专测「handDrawn 不裁剪」；radius / rect 裁剪。
 //     主网不再靠安全区规避该口径差异，E 段另补显式断言并打印边界组数。
 // ---------------------------------------------------------------
 const DIR_MAP = { right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6 }
@@ -221,8 +268,11 @@ const BOUNDS = { width: 20, height: 20 }
 // ---------------------------------------------------------------
 // 生产词条筛选：3 条带形状 / 40 条无形状
 //   判据（任务书 §5.3）：map_cannon.directions 非空 / range.mcShapes 非空 /
-//   aoe.radius|spread>0。与后端翻译层 `typeof mc === 'object'` 同口径，
-//   故字符串 "cross"（长柄）与空数组 [] / 空对象 {} 均不算形状。
+//   aoe.radius|spread>0 / ★ 显式 aoe_mode==='rect' + aoe_rect 对象（S1 火力覆盖 B，
+//   数据层把旧 radius 清零后火力覆盖仍必须算「带形状」）。
+//   与后端翻译层 `typeof mc === 'object'` 同口径，故字符串 "cross"（长柄）与
+//   空数组 [] / 空对象 {} 均不算形状；rect 只在 aoe_mode 字面为 'rect' 且
+//   aoe_rect 为对象时成立（与内核 resolveSkillShape ⓪ 完全一致，不误认残留字段）。
 // ---------------------------------------------------------------
 function hasShape(skill) {
   const mc = skill.map_cannon && skill.map_cannon.directions
@@ -233,15 +283,20 @@ function hasShape(skill) {
     Object.keys(rmc).some((k) => Array.isArray(rmc[k]) && rmc[k].length > 0)
   const aoe = skill.aoe && typeof skill.aoe === 'object' ? skill.aoe : null
   const aoeNonZero = !!aoe && (Number(aoe.radius) > 0 || Number(aoe.spread) > 0)
-  return !!(mcNonEmpty || rmcNonEmpty || aoeNonZero)
+  const rectCfg = skill.aoe_rect
+  const rectExplicit = skill.aoe_mode === 'rect' && !!rectCfg &&
+    typeof rectCfg === 'object' && !Array.isArray(rectCfg)
+  return !!(mcNonEmpty || rmcNonEmpty || aoeNonZero || rectExplicit)
 }
 const shapedKeys = skillKeys.filter((k) => hasShape(skills[k]))
 const plainKeys = skillKeys.filter((k) => !hasShape(skills[k]))
 
 // ---------------------------------------------------------------
-// 【复刻 1/2】翻译层 _getUniversalFields L177–218（逐行独立实现）
-//   返回 _executeAreaSkill 实际消费的 4 个字段：
-//   { aoe_mode, mcShapes, aoe_radius, aoe_center }
+// 【复刻 1/2】翻译层 _getUniversalFields（逐行独立实现）
+//   返回 _executeAreaSkill 实际消费的字段：
+//   { aoe_mode, mcShapes, aoe_radius, aoe_center, aoe_rect }
+//   ★ aoe_rect 为 S1 火力覆盖 B 新增：显式矩形配置原样保留，显式 aoe_mode
+//     不参与旧 radius/mcShapes 推断（对齐后端 L263–269 与内核 resolveSkillShape ⓪）。
 // ---------------------------------------------------------------
 function translateUniversalFields(skill) {
   let aoe_mode = skill.aoe_mode || ''
@@ -280,15 +335,25 @@ function translateUniversalFields(skill) {
     ? { q: Number(aoe.center?.q ?? aoe.center?.[0] ?? 9) - 9,
         r: Number(aoe.center?.r ?? aoe.center?.[1] ?? 9) - 9 }
     : null
-  return { aoe_mode, mcShapes, aoe_radius, aoe_center }
+  // L269：显式矩形配置原样透传（不推断、不改写宽高），内核不可用时的后端
+  // 兜底与内核 resolveSkillShape 共用同一奇偶中心规则。
+  const rectCfg = skill.aoe_rect
+  const aoe_rect = (rectCfg && typeof rectCfg === 'object' && !Array.isArray(rectCfg))
+    ? { width: rectCfg.width, height: rectCfg.height }
+    : null
+  return { aoe_mode, mcShapes, aoe_radius, aoe_center, aoe_rect }
 }
 
 /**
- * 【复刻 2/2】现行结算 _executeAreaSkill L1153–1175 的 shapeCells（逐行独立实现）。
+ * 【复刻 2/2】现行结算 _executeAreaSkill 的 shapeCells（逐行独立实现）。
  *   originCoord = originUnit；dir = fireDir（1–6 原值，绝不 -1）；
  *   bounds = { width: mapW, height: mapH }。
+ *   ★ S1 火力覆盖 B：显式 rect 分支优先级最高（覆盖地图炮、与靶心互斥），
+ *     按 d ∈ [-floor(n/2), n-1-floor(n/2)] 展开 width×height 并逐格裁剪，
+ *     与后端 L1286–1303、内核 enumerateRectOffsets 同口径；宽高非正整数 → 空集。
  *   tamper（仅敏感度负例用）：{ radiusDelta } 篡改靶心半径 / { offsetDelta }
- *   篡改地图炮首格偏移，用于证明复刻算法对「半径 / 偏移」参数敏感。
+ *   篡改地图炮首格偏移 / { rectWidthDelta, rectHeightDelta } 篡改矩形宽高，
+ *   用于证明复刻算法对「半径 / 偏移 / 矩形宽高」参数敏感。
  * 不 import skillExecutor、不 import 任何内核形状枚举/转换，避免自证。
  */
 function currentShapeCells(skill, originCoord, dir, bounds, tamper = {}) {
@@ -307,9 +372,33 @@ function currentShapeCells(skill, originCoord, dir, bounds, tamper = {}) {
       shapeCells = shapeCells.map((c, i) => i === 0 ? { q: c.q + tamper.offsetDelta, r: c.r } : c)
     }
   }
-  // L1164–1175：靶心 aoe_mode==='aoe' —— 中心 originUnit + aoe_center，
+  // ★ 显式矩形（L1286–1303）：优先级最高，整体覆盖地图炮 shapeCells，且互斥靶心。
+  //   dq ∈ [-floor(width/2), width-1-floor(width/2)]、dr 同理；奇数居中、
+  //   偶数向负方向多一格；逐格 0<=q<mapW && 0<=r<mapH 裁剪（后端隐含裁剪）。
+  if (uf.aoe_mode === 'rect' && uf.aoe_rect) {
+    const width = Number(uf.aoe_rect.width) + (tamper.rectWidthDelta || 0)
+    const height = Number(uf.aoe_rect.height) + (tamper.rectHeightDelta || 0)
+    const mapW = bounds.width
+    const mapH = bounds.height
+    shapeCells = []
+    if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0) {
+      // 独立区间：d ∈ [-floor(n/2), n-1-floor(n/2)]（奇数居中、偶数向负方向多一格）
+      const minDq = -Math.floor(width / 2)
+      const maxDq = width - 1 - Math.floor(width / 2)
+      const minDr = -Math.floor(height / 2)
+      const maxDr = height - 1 - Math.floor(height / 2)
+      for (let dq = minDq; dq <= maxDq; dq++) {
+        for (let dr = minDr; dr <= maxDr; dr++) {
+          const q = Number(originUnit.q || 0) + dq
+          const r = Number(originUnit.r || 0) + dr
+          if (q < 0 || r < 0 || q >= mapW || r >= mapH) continue
+          shapeCells.push({ q, r })
+        }
+      }
+    }
+  // 靶心 aoe_mode==='aoe' —— 中心 originUnit + aoe_center，
   //   在 mapW×mapH 内逐格 hexDistanceCoord <= rad 展开（隐含边界裁剪）
-  if ((!shapeCells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
+  } else if ((!shapeCells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
     const cq = (originUnit.q || 0) + Number(uf.aoe_center.q)
     const cr = (originUnit.r || 0) + Number(uf.aoe_center.r)
     const rad = (Number(uf.aoe_radius) || 1) + (tamper.radiusDelta || 0)
@@ -331,6 +420,28 @@ function radiusTruth(center, rad, bounds) {
   return K.getHexesInRange(center.q, center.r, rad)
     .filter((c) => c.q >= 0 && c.q < bounds.width && c.r >= 0 && c.r < bounds.height)
     .map((c) => ({ q: c.q, r: c.r }))
+}
+
+/**
+ * ★ 独立尺子（S1 火力覆盖 B）：按任务书 §4 裁定 1 直接扫地图格重建矩形期望。
+ *   d ∈ [-floor(n/2), n-1-floor(n/2)]（等价 -floor(n/2)..floor((n-1)/2)）：
+ *   奇数居中、偶数向负方向多一格。扫 0<=q<mapW × 0<=r<mapH 天然完成裁剪。
+ *   既不调用 currentShapeCells（复刻），也不调用内核，专防「复刻与内核同源写错」。
+ */
+function rectTruth(origin, width, height, bounds) {
+  const minDq = -Math.floor(width / 2)
+  const maxDq = width - 1 - Math.floor(width / 2)
+  const minDr = -Math.floor(height / 2)
+  const maxDr = height - 1 - Math.floor(height / 2)
+  const out = []
+  for (let q = 0; q < bounds.width; q++) {
+    for (let r = 0; r < bounds.height; r++) {
+      const dq = q - origin.q
+      const dr = r - origin.r
+      if (dq >= minDq && dq <= maxDq && dr >= minDr && dr <= maxDr) out.push({ q, r })
+    }
+  }
+  return out
 }
 
 console.log('── 技能形状逐格相等 · 内核 enumerateSkillHitCells ≡ 现行结算 (S1 第二波 / D 组) ──')
@@ -361,16 +472,40 @@ let selfChecks = 0
   check('throw.center−9,9 = {-1,-1}', ufThrow.aoe_center, { q: -1, r: -1 }, 'center={8,8}'); selfChecks++
   check('throw.aoe_mode = aoe', ufThrow.aoe_mode, 'aoe'); selfChecks++
   check('throw.aoe_radius = 2', ufThrow.aoe_radius, 2); selfChecks++
-  check('火力覆盖.center 缺省 → {0,0}', ufCover.aoe_center, { q: 0, r: 0 }, 'center=null'); selfChecks++
-  check('火力覆盖.aoe_mode = aoe', ufCover.aoe_mode, 'aoe'); selfChecks++
-  check('火力覆盖.aoe_radius = 2', ufCover.aoe_radius, 2); selfChecks++
-  // 主代理补充口径：aoe_origin='target' → 复刻/内核的 originUnit 即主目标坐标，
-  // 本网 3 个原点对火力覆盖而言就是 3 个主目标坐标（对齐后端 L1152），保持覆盖不删。
-  check('火力覆盖.aoe_origin = target（形状原点=主目标坐标）',
-    skills['火力覆盖'].aoe_origin, 'target'); selfChecks++
-  check('3 条带形状词条均无落库 aoe_mode（靠翻译层推断）',
-    [skills.throw, skills.sweep_area, skills['火力覆盖']].map((s) => s.aoe_mode || ''),
-    ['', '', '']); selfChecks++
+  // ★ S1 火力覆盖 B 数据层口径：火力覆盖切 rect 后旧 radius 清零；rect 以落点为
+  //   形状中心，aoe.center 仅保留为旧画布字段，不参与形状原点（originOffset={0,0}）。
+  check('火力覆盖.center 缺省 → {0,0}（rect 不读 aoe.center 作原点）',
+    ufCover.aoe_center,
+    COVERAGE.aoe && typeof COVERAGE.aoe === 'object' ? { q: 0, r: 0 } : null,
+    'center=null'); selfChecks++
+  if (COVERAGE_RECT) {
+    check('火力覆盖.aoe_mode = rect（显式矩形）', ufCover.aoe_mode, 'rect'); selfChecks++
+    check('火力覆盖.aoe_rect = 5×5',
+      [Number(ufCover.aoe_rect && ufCover.aoe_rect.width), Number(ufCover.aoe_rect && ufCover.aoe_rect.height)],
+      [5, 5]); selfChecks++
+    check('火力覆盖.aoe_radius = 0（旧 radius 清零）', ufCover.aoe_radius, 0); selfChecks++
+    check('火力覆盖.aoe.radius/spread = 0（旧圆形近似清零）',
+      [Number(COVERAGE.aoe?.radius ?? 0), Number(COVERAGE.aoe?.spread ?? 0)], [0, 0]); selfChecks++
+    check('火力覆盖 hasShape 识别显式 rect（旧 radius 为 0 仍算带形状）',
+      hasShape(COVERAGE), true); selfChecks++
+    check('throw / sweep_area 无落库 aoe_mode，火力覆盖显式 rect',
+      [skills.throw, skills.sweep_area, COVERAGE].map((s) => s.aoe_mode || ''),
+      ['', '', 'rect']); selfChecks++
+  } else {
+    // 数据层未切：仍完整断言旧态并显式标注「待数据层」，绝不静默假绿
+    check('火力覆盖（数据层未切）沿用旧 radius 态 aoe_mode=aoe', ufCover.aoe_mode, 'aoe'); selfChecks++
+    check('火力覆盖（数据层未切）旧 aoe_radius=2', ufCover.aoe_radius, 2); selfChecks++
+    check('3 条带形状词条均无落库 aoe_mode（靠翻译层推断）',
+      [skills.throw, skills.sweep_area, COVERAGE].map((s) => s.aoe_mode || ''),
+      ['', '', '']); selfChecks++
+    console.log('  ⏭ 待数据层：生产配置尚未切 aoe_mode=rect / aoe_rect=5×5 / 旧 radius=0；')
+    console.log('    S1 旧态断言仍完整生效，F 段用内存样本真验 rect；数据层落地后本段自动切到 rect 口径。')
+    skipped++
+  }
+  // 主代理补充口径：aoe_origin='target' → 复刻/内核的 originUnit 即落点坐标，
+  // 本网 4 个原点对火力覆盖而言就是 4 个落点坐标（对齐后端 L1271），保持覆盖不删。
+  check('火力覆盖.aoe_origin = target（形状原点=落点坐标）',
+    COVERAGE.aoe_origin, 'target'); selfChecks++
   check('sweep_area.aoe_mode = map_cannon', ufSweep.aoe_mode, 'map_cannon'); selfChecks++
   check('sweep_area.mcShapes 仅 right(键 1)', Object.keys(ufSweep.mcShapes).sort(), ['1']); selfChecks++
   check('sweep_area.right 偏移 [[1,0],[2,0],[3,0]]',
@@ -441,7 +576,8 @@ if (!HAS_PARSE) {
 }
 
 // ---------------------------------------------------------------
-// A. 主网：3 条带形状 × 6 方向 × 3 原点 = 54 组逐格相等 + 位置级三不变量
+// A. 主网：3 条带形状 × 6 方向 × 4 原点 = 72 组逐格相等 + 位置级三不变量
+//    ★ 火力覆盖切 rect 后仍由 shapedKeys 全量参与，复刻/内核同走显式矩形分支。
 // ---------------------------------------------------------------
 let parityGroups = 0
 let nonEmptyGroups = 0   // 内核输出非空的主网组数（防空洞：证明确有格在逐格比较）
@@ -492,13 +628,14 @@ for (const k of shapedKeys) {
 }
 
 // ---------------------------------------------------------------
-// A2. 防空洞断言（主代理补充）：54 组里大量是「空集 ≡ 空集」或「同一 radius
+// A2. 防空洞断言（主代理补充）：72 组里大量是「空集 ≡ 空集」或「同一形状
 //     重复 6 次」，全绿可能只是 0≡0 恒真。此处显式统计并断言非空组存在、
 //     空集组存在且被完整断言，证明逐格比较真的在比格；敏感度负例只在非空组做。
+//     ★ rect 与 radius 都是「方向无关、每方向非空」，故计数公式不变。
 // ---------------------------------------------------------------
 if (HAS_ENUM) {
-  // 随 ORIGINS.length 自动调整：2 条靶心(throw/火力覆盖)全方向全原点 +
-  // sweep dir1 全原点 = 非空；sweep dir2–6 全原点 = 空集。
+  // 随 ORIGINS.length 自动调整：2 条方向无关形状(throw 靶心 / 火力覆盖 rect)
+  // 全方向全原点 + sweep dir1 全原点 = 非空；sweep dir2–6 全原点 = 空集。
   const expNonEmpty = 2 * DIRS.length * ORIGINS.length + ORIGINS.length
   const expEmpty = (DIRS.length - 1) * ORIGINS.length
   check('主网总组数 = 非空组 + 空集组', nonEmptyGroups + emptyGroups, parityGroups)
@@ -569,8 +706,8 @@ let sensChecks = 0
 //    时按 1（正右）解析形状、返回的 direction 仍记 null；radius 形状方向无关，
 //    故 null 与 1–6 共 7 次结果应逐格相等，且都 ≡ 独立复刻的后端现行基准
 //    （radius=2 / 20×20 裁剪 = 19 格）。防「null 方向被误当成方向型形状」回归。
-//    火力覆盖(aoe_origin='target') 本波前端不预览，但主网 54 组仍完整覆盖它
-//    （影子比对与验证网均不删，属「三类词条都验、只是前端不画」）。
+//    火力覆盖(aoe_origin='target') 现由两视图直接调 enumerateSkillHitCells 预览
+//    （裁定 11），主网 72 组与 F 段完整覆盖它；落点即形状中心，方向无关。
 // ---------------------------------------------------------------
 if (!HAS_ENUM) {
   console.log('  ⏭ 待接线：direction=null 7 次逐格相等断言 SKIP（依赖 enumerateSkillHitCells）')
@@ -607,8 +744,8 @@ if (!HAS_ENUM) {
 //    ORIGINS 含 BOUNDARY_ORIGIN=(19,19)：主网已含 3 词条 × 6 方向 = 18 组边界组
 //    并逐格断言；此处补显式断言 + 打印边界组数：
 //      · sweep_area(handDrawn)：越界 3 格 q>19 原样保留（不裁剪），内核 ≡ 现行复刻；
-//      · throw / 火力覆盖(radius)：全部格裁剪到 [0,20)²，内核 ≡ 现行复刻。
-//    复刻逻辑保持不变（handDrawn 不裁剪、radius 在 mapW×mapH 内展开）。
+//      · throw(radius) / 火力覆盖(rect)：全部格裁剪到 [0,20)²，内核 ≡ 现行复刻。
+//    复刻逻辑保持不变（handDrawn 不裁剪；radius / rect 在 mapW×mapH 内展开）。
 // ---------------------------------------------------------------
 let boundaryChecks = 0
 if (!HAS_ENUM) {
@@ -628,17 +765,191 @@ if (!HAS_ENUM) {
     (resMc.cells || []).some((c) => c.q >= BOUNDS.width || c.r >= BOUNDS.height),
     JSON.stringify(sortedKeys(resMc.cells)))
   boundaryChecks += 4
-  // ② radius 裁剪：throw / 火力覆盖 每方向内核 ≡ 现行复刻，且所有格在 [0,20)²、裁后非空
+  // ② radius / rect 裁剪：throw(靶心) / 火力覆盖(显式矩形) 每方向内核 ≡ 现行复刻，
+  //    且所有格在 [0,20)²、裁后非空（rect 5×5 在 (19,19) 裁为 3×3 = 9 格）
   for (const k of ['throw', '火力覆盖']) {
     for (const d of DIRS) {
       const cur = currentShapeCells(skills[k], bo, d, BOUNDS)
       const res = Q.enumerateSkillHitCells(bo, skills[k], d, 0, BOUNDS)
-      check(`边界·${k} radius dir=${d} 内核 ≡ 现行`, sortedKeys(res.cells), sortedKeys(cur))
-      checkTrue(`边界·${k} radius dir=${d} 全部格裁剪到 [0,20)²`,
+      check(`边界·${k} 裁剪 dir=${d} 内核 ≡ 现行`, sortedKeys(res.cells), sortedKeys(cur))
+      checkTrue(`边界·${k} 裁剪 dir=${d} 全部格在 [0,20)²`,
         (res.cells || []).every((c) => c.q >= 0 && c.q < BOUNDS.width && c.r >= 0 && c.r < BOUNDS.height),
         JSON.stringify(sortedKeys(res.cells).slice(0, 4)))
-      checkTrue(`边界·${k} radius dir=${d} 裁后非空`, (res.cells || []).length > 0)
+      checkTrue(`边界·${k} 裁剪 dir=${d} 裁后非空`, (res.cells || []).length > 0)
       boundaryChecks += 3
+    }
+  }
+}
+
+// ---------------------------------------------------------------
+// F. ★ S1 火力覆盖 B：rect 独立真值 / 奇偶中心 / 边界裁剪 / 显式优先级 / 敏感度
+//    恒执行，不依赖生产配置是否已切 rect、不落盘改配置、不削弱 A–E 任何原断言。
+//    rectTruth 独立尺子既不调用复刻 currentShapeCells、也不调用内核；复刻与内核
+//    分别与它逐格相等，三方互证（复刻写错 / 内核分叉都会红）。
+// ---------------------------------------------------------------
+let rectChecks = 0
+{
+  const RECT_SHAPES = [[5, 5], [4, 6], [6, 4], [1, 1], [3, 7], [2, 2]]
+  const rectSample = (w, h, extra = {}) => ({
+    ...RECT_SAMPLE, aoe_rect: { width: w, height: h }, ...extra,
+  })
+  const SAFE = ORIGINS[1] // (10,10) 安全区：所有形状均不触边，格数 = w*h
+
+  // F1. 独立真值自洽：格数守恒 + 奇偶中心（偶数向负方向多一格）
+  for (const [w, h] of RECT_SHAPES) {
+    const truth = rectTruth(SAFE, w, h, BOUNDS)
+    check(`rectTruth ${w}×${h}@(${SAFE.q},${SAFE.r}) 恰 ${w * h} 格`, truth.length, w * h); rectChecks++
+    const dqs = [...new Set(truth.map((c) => c.q - SAFE.q))].sort((a, b) => a - b)
+    const drs = [...new Set(truth.map((c) => c.r - SAFE.r))].sort((a, b) => a - b)
+    check(`rectTruth ${w}×${h} dq 区间下界 = -floor(w/2)`, dqs[0], -Math.floor(w / 2)); rectChecks++
+    check(`rectTruth ${w}×${h} dq 区间上界 = w-1-floor(w/2)`, dqs[dqs.length - 1], w - 1 - Math.floor(w / 2)); rectChecks++
+    check(`rectTruth ${w}×${h} dr 区间下界 = -floor(h/2)`, drs[0], -Math.floor(h / 2)); rectChecks++
+    check(`rectTruth ${w}×${h} dr 区间上界 = h-1-floor(h/2)`, drs[drs.length - 1], h - 1 - Math.floor(h / 2)); rectChecks++
+    if (w % 2 === 0) {
+      checkTrue(`rectTruth ${w} 列偶数向负方向多一格`, Math.abs(dqs[0]) === dqs[dqs.length - 1] + 1); rectChecks++
+    } else {
+      checkTrue(`rectTruth ${w} 列奇数以目标格为中心`, dqs[0] + dqs[dqs.length - 1] === 0); rectChecks++
+    }
+    if (h % 2 === 0) {
+      checkTrue(`rectTruth ${h} 行偶数向负方向多一格`, Math.abs(drs[0]) === drs[drs.length - 1] + 1); rectChecks++
+    } else {
+      checkTrue(`rectTruth ${h} 行奇数以目标格为中心`, drs[0] + drs[drs.length - 1] === 0); rectChecks++
+    }
+  }
+
+  // F2. 复刻 ≡ 独立真值（6 形状 × 4 原点 × 6 方向 = 144 组，方向无关亦全程断言）
+  for (const [w, h] of RECT_SHAPES) {
+    for (const o of ORIGINS) {
+      for (const d of DIRS) {
+        const [rw, rh] = [w, h]
+        const cur = currentShapeCells(rectSample(rw, rh), o, d, BOUNDS)
+        check(`复刻 rect ≡ rectTruth ${rw}×${rh}@(${o.q},${o.r}) dir=${d}`,
+          sortedKeys(cur), sortedKeys(rectTruth(o, rw, rh, BOUNDS))); rectChecks++
+      }
+    }
+  }
+
+  // F3. 内核 ≡ 独立真值 ≡ 复刻（HAS_ENUM 时；source/kind/方向/originOffset 一并核）
+  if (!HAS_ENUM) {
+    console.log('  ⏭ 待接线：rect 内核三方互证 SKIP（依赖 enumerateSkillHitCells）')
+    skipped++
+  } else {
+    for (const [w, h] of RECT_SHAPES) {
+      for (const o of ORIGINS) {
+        for (const d of DIRS) {
+          const sample = rectSample(w, h)
+          const res = Q.enumerateSkillHitCells(o, sample, d, 0, BOUNDS)
+          const truth = rectTruth(o, w, h, BOUNDS)
+          const cur = currentShapeCells(sample, o, d, BOUNDS)
+          const tag = `${w}×${h}@(${o.q},${o.r}) dir=${d}`
+          check(`内核 rect ≡ rectTruth ${tag}`, sortedKeys(res.cells), sortedKeys(truth)); rectChecks++
+          check(`内核 rect ≡ 现行复刻 ${tag}`, sortedKeys(res.cells), sortedKeys(cur)); rectChecks++
+          check(`内核 rect source/kind = rect ${tag}`, [res.source, res.shape && res.shape.kind], ['rect', 'rect']); rectChecks++
+          check(`内核 rect originOffset={0,0} ${tag}`, res.originOffset, { q: 0, r: 0 }); rectChecks++
+          check(`内核 rect direction 1–6 原值 ${tag}`, res.direction, d); rectChecks++
+          checkTrue(`内核 rect keys 逐格对应且无重复 ${tag}`,
+            JSON.stringify(res.keys) === JSON.stringify((res.cells || []).map((c) => keyOf(c.q, c.r))) &&
+            new Set(res.keys).size === (res.keys || []).length); rectChecks++
+        }
+      }
+    }
+  }
+
+  // F4. 边界裁剪：四角 + 全界外（空集）三方一致；内部原点 5×5 恰 25 格
+  const RECT_EDGES = [
+    { q: 0, r: 0 }, { q: 19, r: 19 }, { q: 0, r: 19 }, { q: 19, r: 0 },
+    { q: -5, r: -5 }, { q: 25, r: 25 },
+  ]
+  for (const o of RECT_EDGES) {
+    const truth = rectTruth(o, 5, 5, BOUNDS)
+    const cur = currentShapeCells(RECT_SAMPLE, o, 1, BOUNDS)
+    check(`rect 边界复刻 ≡ rectTruth @(${o.q},${o.r})`, sortedKeys(cur), sortedKeys(truth)); rectChecks++
+    checkTrue(`rect 边界全部格在 [0,20)² @(${o.q},${o.r})`,
+      cur.every((c) => c.q >= 0 && c.q < BOUNDS.width && c.r >= 0 && c.r < BOUNDS.height)); rectChecks++
+    if (HAS_ENUM) {
+      const res = Q.enumerateSkillHitCells(o, RECT_SAMPLE, 1, 0, BOUNDS)
+      check(`rect 边界内核 ≡ rectTruth @(${o.q},${o.r})`, sortedKeys(res.cells), sortedKeys(truth)); rectChecks++
+      if (truth.length === 0) {
+        check(`rect 全界外 → 内核空集 @(${o.q},${o.r})`, sortedKeys(res.cells), []); rectChecks++
+        check(`rect 全界外 → keys/units 空 @(${o.q},${o.r})`, [res.keys.length, res.units.length], [0, 0]); rectChecks++
+      }
+    }
+  }
+  check('rect 内部原点 5×5 恰 25 格（独立真值）', rectTruth(SAFE, 5, 5, BOUNDS).length, 25); rectChecks++
+  check('rect 边界原点 (19,19) 5×5 裁为 3×3 = 9 格（独立真值）',
+    rectTruth(BOUNDARY_ORIGIN, 5, 5, BOUNDS).length, 9); rectChecks++
+
+  // F5. 显式 rect 压过残留 radius / aoe_radius / map_cannon / range.mcShapes
+  for (const o of ORIGINS) {
+    for (const d of DIRS) {
+      const clean = currentShapeCells(RECT_SAMPLE, o, d, BOUNDS)
+      const residue = currentShapeCells(RECT_RESIDUE, o, d, BOUNDS)
+      check(`显式 rect 压过残留旧形状（复刻）@(${o.q},${o.r}) dir=${d}`,
+        sortedKeys(residue), sortedKeys(clean)); rectChecks++
+      if (HAS_ENUM) {
+        const cleanRes = Q.enumerateSkillHitCells(o, RECT_SAMPLE, d, 0, BOUNDS)
+        const residueRes = Q.enumerateSkillHitCells(o, RECT_RESIDUE, d, 0, BOUNDS)
+        check(`显式 rect 压过残留旧形状（内核）@(${o.q},${o.r}) dir=${d}`,
+          sortedKeys(residueRes.cells), sortedKeys(cleanRes.cells)); rectChecks++
+        check(`残留样本内核 ≡ rectTruth @(${o.q},${o.r}) dir=${d}`,
+          sortedKeys(residueRes.cells), sortedKeys(rectTruth(o, 5, 5, BOUNDS))); rectChecks++
+      }
+    }
+  }
+  // 与残留 radius:2 圆形近似必须不等（防「静默变圆形」），只在安全区做恒等排除
+  const roundTruth = radiusTruth(SAFE, 2, BOUNDS)
+  check('残留 radius:2 圆形近似 = 19 格', roundTruth.length, 19); rectChecks++
+  checkTrue('显式 rect 5×5 ≠ 残留 radius:2 圆形近似',
+    !sameSet(rectTruth(SAFE, 5, 5, BOUNDS), roundTruth)); rectChecks++
+  if (HAS_ENUM) {
+    const rectRes = Q.enumerateSkillHitCells(SAFE, RECT_RESIDUE, 1, 0, BOUNDS)
+    checkTrue('内核残留样本不得退化为圆形近似', !sameSet(rectRes.cells, roundTruth)); rectChecks++
+  }
+
+  // F6. 敏感度：宽高篡改 / 单格偏移 / 内核换宽高，比较器必须变红
+  const clean = currentShapeCells(RECT_SAMPLE, SAFE, 1, BOUNDS)
+  const cleanSet = new Set(cellKeys(clean))
+  for (const delta of [
+    { rectWidthDelta: 2 }, { rectHeightDelta: 2 },
+    { rectWidthDelta: -2 }, { rectHeightDelta: -2 },
+  ]) {
+    const bad = currentShapeCells(RECT_SAMPLE, SAFE, 1, BOUNDS, delta)
+    checkTrue(`敏感度·复刻 rect 宽高篡改 ${JSON.stringify(delta)} 应被逐格比较抓到`,
+      !sameSet(clean, bad)); rectChecks++
+  }
+  checkTrue('敏感度·rect 干净样本三不变量自洽',
+    parityInvariants(clean, clean).onlyShadow.length === 0 &&
+    parityInvariants(clean, clean).onlyCurrent.length === 0); rectChecks++
+  const shifted = mutateOneCell(clean, cleanSet)
+  checkTrue('敏感度·rect 单格偏移应变红',
+    parityInvariants(shifted, clean).onlyShadow.length > 0 ||
+    parityInvariants(shifted, clean).onlyCurrent.length > 0); rectChecks++
+  if (HAS_ENUM) {
+    const baseRes = Q.enumerateSkillHitCells(SAFE, RECT_SAMPLE, 1, 0, BOUNDS)
+    for (const [w, h] of [[7, 5], [5, 7], [3, 3], [4, 5], [6, 6]]) {
+      const changed = Q.enumerateSkillHitCells(SAFE, rectSample(w, h), 1, 0, BOUNDS)
+      checkTrue(`敏感度·内核 rect ${w}×${h} 不得与 5×5 恒等`,
+        !sameSet(baseRes.cells, changed.cells)); rectChecks++
+    }
+    const tamperedKernel = mutateOneCell(baseRes.cells, cleanSet)
+    checkTrue('敏感度·内核 rect 单格偏移 ≡ 复刻 应被三不变量抓到',
+      parityInvariants(tamperedKernel, clean).onlyShadow.length > 0 ||
+      parityInvariants(tamperedKernel, clean).onlyCurrent.length > 0); rectChecks++
+  }
+
+  // F7. 非法宽高：内核明确抛错、后端兜底空集（口径差异显式登记，绝不静默变圆形）
+  for (const bad of [
+    { width: 0, height: 5 }, { width: -1, height: 5 }, { width: 5, height: 1.5 },
+    { width: NaN, height: 5 }, { width: Infinity, height: 5 }, { width: null, height: 5 },
+  ]) {
+    const sample = { ...RECT_SAMPLE, aoe_rect: bad }
+    check(`复刻 rect 非法宽高 → 空集 ${JSON.stringify(bad)}`,
+      sortedKeys(currentShapeCells(sample, SAFE, 1, BOUNDS)), []); rectChecks++
+    if (HAS_ENUM) {
+      let threw = false
+      try { Q.enumerateSkillHitCells(SAFE, sample, 1, 0, BOUNDS) }
+      catch (e) { threw = e instanceof RangeError || e instanceof TypeError }
+      checkTrue(`内核 rect 非法宽高明确抛错 ${JSON.stringify(bad)}`, threw); rectChecks++
     }
   }
 }
@@ -661,11 +972,13 @@ console.log(
   ` / 主网逐格相等 ${parityGroups} 组（每组 6 条：逐格+数量+防误入+防漏格+探针+方向）` +
   ` / 防空洞断言 ${holeChecks} 条 / 无形状 ${plainGroups} 组 / null方向7次 ${nullDirChecks} 条` +
   ` / 敏感度负例 ${sensChecks} 条 / 边界原点 ${boundaryChecks} 条` +
+  ` / rect 独立真值/敏感度 ${rectChecks} 条` +
   ` / SKIP ${skipped} 段（主网 ${mainSkipped} 组）`,
 )
 if (HAS_ENUM) {
   console.log(`  防空洞：非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格）/ 空集组 ${emptyGroups} 组（0≡0 均逐格断言、未跳过未判失败）—— 非空组存在，逐格比较非恒真`)
-  console.log(`  边界：主网含 ${shapedKeys.length * DIRS.length} 组边界原点 (${BOUNDARY_ORIGIN.q},${BOUNDARY_ORIGIN.r})；sweep handDrawn 3 格零裁剪 / throw·火力覆盖 radius 裁剪到 [0,20)² —— 不再靠安全区规避差异`)
+  console.log(`  边界：主网含 ${shapedKeys.length * DIRS.length} 组边界原点 (${BOUNDARY_ORIGIN.q},${BOUNDARY_ORIGIN.r})；sweep handDrawn 3 格零裁剪 / throw(radius)·火力覆盖(${COVERAGE_RECT ? 'rect' : 'radius'}) 裁剪到 [0,20)² —— 不再靠安全区规避差异`)
+  console.log(`  rect：${COVERAGE_RECT ? '生产配置已切 aoe_mode=rect / aoe_rect=5×5 / 旧 radius=0' : '生产配置待数据层切换（F 段用内存样本真验）'}；独立真值 -floor(n/2)..n-1-floor(n/2)，偶数向负方向多一格`)
 }
 if (!HAS_ENUM) {
   console.log('  ⚠ 主网 SKIP：dist/combatQuery.js 尚无 enumerateSkillHitCells —— 本轮仅恒执行断言生效；')

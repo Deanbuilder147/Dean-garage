@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "c5215458e14cd8ada6c6b47802f71a36174a2cdbd71c89fc01ed2b2d971d91eb",
+  "configFingerprint": "fedd998eaf376ad0e65de6a04b2d87d2ef2376855f87170d42748614f38a81bd",
   "skillCount": 43,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-01T10:00:57.474Z",
+  "generatedAt": "2026-12-03T13:48:51.911Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -433,17 +433,18 @@
     },
     "火力覆盖": {
       "triggered": true,
-      "dmg": 16,
+      "dmg": 25,
       "heal": 0,
-      "n": 4,
+      "n": 5,
       "tds": [
-        4,
-        4,
-        4,
-        4
+        5,
+        5,
+        5,
+        5,
+        5
       ],
       "st": [],
-      "msg": "火力覆盖: 命中 4 个目标",
+      "msg": "火力覆盖: 命中 5 个目标",
       "err": null,
       "urc": 0
     },

@@ -47,7 +47,7 @@ const CORE = path.resolve(__dirname, '../src/services/combatCore');
 const CONFIG_PATH = path.resolve(__dirname, '../src/config/glossary-skill-config.json');
 const EXECUTOR_PATH = path.join(CORE, 'skillExecutor.cjs');
 const KQ = '@mecha/shared-kernel/combatQuery';
-const CONFIG_MD5 = 'cc922a7a7a93959983eff511b69feaf7';
+const CONFIG_MD5 = '7bba17c9b5a0162abc327fb91cbac4b3';
 
 // ConfigLoader 会对存量词条打印大量「非已知枚举值」告警，仅静音该前缀，保持测试输出干净
 const origWarn = console.warn;
@@ -120,7 +120,21 @@ function currentShapeCells(uf, originUnit, fireDir, mapW, mapH) {
             r: originUnit.r + (Array.isArray(p) ? p[1] : (p.r ?? 0)),
         }));
     }
-    if ((!cells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
+    if (uf.aoe_mode === 'rect' && uf.aoe_rect) {
+        const width = Number(uf.aoe_rect.width);
+        const height = Number(uf.aoe_rect.height);
+        const startQ = Number(originUnit.q || 0) - Math.floor(width / 2);
+        const startR = Number(originUnit.r || 0) - Math.floor(height / 2);
+        cells = [];
+        if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0) {
+            for (let q = startQ; q < startQ + width; q++) {
+                for (let r = startR; r < startR + height; r++) {
+                    if (q < 0 || r < 0 || q >= mapW || r >= mapH) continue;
+                    cells.push({ q, r });
+                }
+            }
+        }
+    } else if ((!cells.length || uf.aoe_mode === 'aoe') && uf.aoe_mode === 'aoe' && uf.aoe_center) {
         const cq = (originUnit.q || 0) + Number(uf.aoe_center.q);
         const cr = (originUnit.r || 0) + Number(uf.aoe_center.r);
         const rad = Number(uf.aoe_radius) || 1;
@@ -338,15 +352,16 @@ test('T3 内核结果决定 hitUnits：篡改内核（换格/全空/多格/漏�
     assert.notDeepEqual(settlementSnapshot(swap.result), baseline,
         '篡改内核后 targets / finalDamage / hit_count 必须变化');
 
-    // ② 全空：内核返回空集 → 形状未命中任何单位，至少结算主目标（保底未改）
+    // ② 全空：火力覆盖是固定范围伤害，内核空集必须正常返回空目标，
+    //    不得用主目标保底制造假命中（旧非固定范围路径的保底仍由 T6 保护）。
     const scEmpty = makeScenario(key, dir);
     installKernel(() => []);
     const empty = runArea(scEmpty);
     assert.equal(empty.parity.equal, false);
     assert.equal(empty.parity.shadow, 0);
     assert.equal(empty.parity.source, 'kernel');
-    assert.deepEqual(empty.result.targets.map(t => t.unitId), [scEmpty.target.id],
-        '内核空集 → 只剩主目标保底');
+    assert.deepEqual(empty.result.targets.map(t => t.unitId), [],
+        '固定范围技能内核空集 → 空目标，不制造主目标保底');
     assert.notDeepEqual(settlementSnapshot(empty.result), baseline,
         '内核全空后结算必须变化');
 
