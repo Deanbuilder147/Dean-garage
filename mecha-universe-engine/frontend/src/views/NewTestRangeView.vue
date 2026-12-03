@@ -266,16 +266,6 @@
     <!-- ===== RIGHT SIDEBAR (固定宽度=行动面板 220px，Step 2 占位骨架) ===== -->
     <!-- 与右侧浮动「行动面板」保持同宽；阵营列表 / 敌单位详情 二选一替换出现 -->
     <div class="right-sidebar" :class="{ collapsed: rightSidebarCollapsed }">
-      <!-- 敌方检索：仅一个输入框 -->
-      <div class="rs-search">
-        <input
-          class="rs-search-input"
-          v-model="rsEnemySearch"
-          type="text"
-          placeholder="敌方检索…（占位 · Step 2）"
-        />
-      </div>
-
       <!-- 阵营列表 / 敌单位详情：替换出现 -->
       <div class="rs-block rs-faction-detail">
           <!-- 靶场配置台：阵营列表框内的一节，与列表共用收起/展开状态 -->
@@ -5856,32 +5846,11 @@ function onDiceKeyDown(e) {
 .lz-toggle:hover {
   background: rgba(255, 176, 0, 0.18);
 }
-/* 敌方检索：仅一个输入框 */
-.rs-search {
-  flex: 0 0 auto;
-}
-.rs-search-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 7px 9px;
-  font-size: 13px;
-  color: #e6f0ff;
-  background: rgba(8,51,68,0.7);
-  border: 1px solid rgba(255,176,0,0.3);
-  border-radius: 5px;
-  outline: none;
-}
-.rs-search-input::placeholder {
-  color: rgba(180,215,255,0.45);
-}
-.rs-search-input:focus {
-  border-color: #ffb000;
-}
 /* 阵营列表 / 敌单位详情 区块（替换出现，占满剩余空间） */
 .rs-faction-detail {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;           /* 高度由配置区 + 四行单位列表决定，不再撑满侧栏 */
+  flex: 1 1 auto;           /* 撑满侧栏：配置区与阵营列表区按 3:1 分配（见 .test-range-panel / .rs-list） */
   min-height: 0;
   background: rgba(8,51,68,0.6);
   border: 1px solid rgba(255,176,0,0.25);
@@ -5954,7 +5923,7 @@ function onDiceKeyDown(e) {
 }
 
 /* ===== Step 5: 阵营列表 / 敌单位详情 真实内容 ===== */
-.rs-list { flex: 0 0 auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 132px; }
+.rs-list { flex: 1 1 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; }
 .rs-group-head {
   font-size: 11px;
   font-weight: 700;
@@ -6943,9 +6912,9 @@ function onDiceKeyDown(e) {
 }
 .rs-config-mini:hover { color: #18202a; background: #ffb000; }
 .test-range-panel {
-  flex: 0 1 auto;
+  flex: 3 1 0;              /* 配置区约占侧栏 3/4（与阵营列表区 1:3 分配满侧栏） */
   width: 100%;
-  max-height: 46vh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: rgba(5, 18, 30, 0.72);
@@ -7003,7 +6972,7 @@ function onDiceKeyDown(e) {
 .test-range-panel .trp-footer { flex-wrap: wrap; padding: 8px; }
 .test-range-panel .trp-apply { width: 100%; }
 @media (max-width: 720px) {
-  .test-range-panel { width: 100%; max-height: 46vh; }
+  .test-range-panel { width: 100%; }
   .range-unit-legend { left: 12px; bottom: 34px; }
   .program-panel { right: 8px; bottom: 8px; width: min(320px, calc(100vw - 16px)); }
   .program-panel.collapsed { width: 168px; }
