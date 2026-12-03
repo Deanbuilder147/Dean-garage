@@ -28,12 +28,11 @@
           <span class="meta-item">{{ currentFactionLabel }} | 第 {{ battleState?.round || 1 }} 轮</span>
         </div>
         <span class="header-id">独立测试战局</span>
-        <button class="toolbar-btn" @click="testPanelOpen = !testPanelOpen">{{ testPanelOpen ? '收起配置' : '靶场配置' }}</button>
         <button class="toolbar-btn" @click="goHome">返回首页</button>
       </div>
 
       <!-- 靶场配置台：不读取玩家机库，所有棋子均为内存模拟棋子 -->
-      <aside v-if="testPanelOpen" class="test-range-panel">
+      <aside v-if="testPanelOpen" class="test-range-panel" :class="{ 'at-right-edge': rightSidebarCollapsed }">
         <div class="trp-head">
           <strong>测试靶场配置</strong>
           <span>20 × 20</span>
@@ -373,6 +372,10 @@
     <!-- ===== RIGHT SIDEBAR (固定宽度=行动面板 220px，Step 2 占位骨架) ===== -->
     <!-- 与右侧浮动「行动面板」保持同宽；阵营列表 / 敌单位详情 二选一替换出现 -->
     <div class="right-sidebar" :class="{ collapsed: rightSidebarCollapsed }">
+      <!-- 测试靶场配置入口：与阵营列表同栏，面板停靠在侧栏左侧 -->
+      <button class="trp-sidebar-toggle" :class="{ active: testPanelOpen }" type="button" @click="testPanelOpen = !testPanelOpen">
+        {{ testPanelOpen ? '收起测试靶场配置' : '测试靶场配置' }}
+      </button>
       <!-- 敌方检索：仅一个输入框 -->
       <div class="rs-search">
         <input
@@ -6928,11 +6931,11 @@ function onDiceKeyDown(e) {
 .ambush-alert-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 950; pointer-events: none; background: rgba(180,0,0,0.22); animation: ambushFlash 0.6s ease-in-out infinite alternate; }
 @keyframes ambushFlash { from { background: rgba(180,0,0,0.12);} to { background: rgba(220,0,0,0.34);} }
 .ambush-alert-text { font-size: 28px; font-weight: 800; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,0.8); letter-spacing: 2px; }
-/* 测试靶场配置台：悬浮在正式战场之上，不改变战场画布结构与渲染比例 */
+/* 测试靶场配置台：停靠在右侧阵营列表栏左侧，不改变战场画布结构与渲染比例 */
 .test-range-panel {
   position: absolute;
   top: 118px;
-  left: 16px;
+  right: 244px;
   width: 360px;
   max-height: calc(100vh - 150px);
   z-index: 600;
@@ -6944,6 +6947,22 @@ function onDiceKeyDown(e) {
   color: #d8efff;
   backdrop-filter: blur(10px);
 }
+.test-range-panel.at-right-edge { right: 16px; }
+.trp-sidebar-toggle {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 9px 10px;
+  color: #ffd479;
+  background: rgba(255,176,0,.08);
+  border: 1px solid rgba(255,176,0,.35);
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.trp-sidebar-toggle:hover,
+.trp-sidebar-toggle.active { color: #18202a; background: #ffb000; border-color: #ffb000; }
 .trp-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid rgba(255,176,0,.25); }
 .trp-head strong { color: #ffd479; letter-spacing: .08em; }
 .trp-head span { font-size: 12px; color: #8fb7cf; }
@@ -6987,7 +7006,8 @@ function onDiceKeyDown(e) {
 .trp-apply { flex-shrink: 0; padding: 9px 12px; color: #181b16; background: #ffb000; border: 0; font-weight: 700; cursor: pointer; }
 .trp-apply:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 720px) {
-  .test-range-panel { top: 112px; left: 8px; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 128px); }
+  .test-range-panel { top: 112px; right: 8px; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 128px); }
+  .test-range-panel.at-right-edge { right: 8px; }
   .range-unit-legend { left: 12px; bottom: 34px; }
   .program-panel { right: 8px; bottom: 8px; width: min(320px, calc(100vw - 16px)); }
   .program-panel.collapsed { width: 168px; }
