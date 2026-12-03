@@ -1174,35 +1174,38 @@ class SkillExecutor {
             }
         }
 
-        // ★ 第二波第一类：影子比对（纯观测，结算仍走现行 shapeCells，行为零变化 / D14）
-        //   - 内核 enumerateSkillHitCells 由 A 组实现、主代理编译 dist/combatQuery.cjs；
-        //     此处运行期动态 require，require 失败或内核抛错一律吞掉，只记 __hitParity.error，
-        //     绝不中断结算、绝不 throw 到外层。
-        //   - cfg 在本作用域即完整落库词条对象（executeUniversalSkill L431 取得、L668 传入），
-        //     原样透传，不做浅合并、不做任何改写。
-        //   - mapW/mapH 原定义只在上方 aoe 分支的 if 块内（L1167-1168），本处不可见，
-        //     故按同一口径从 context.map 重取（缺省 20），与靶心展开一致。
-        //   - fireDir 为 1-6 原值，严禁 -1；expandRings 固定 0。
-        //   - 本段只写 context.__hitParity；shapeCells / hitSet / hitUnits / targets /
-        //     finalDamage 一律不碰，L1189-1190「形状未命中至少结算主目标」保底不动。
+        // ★ 第二波第二类：内核接管正式判定（影子转正 / D1「只留一套算法」）
+        //   - 正常路径：命中格由内核 enumerateSkillHitCells 提供，hitSet 直接消费内核结果；
+        //     现行 shapeCells 仅作「逐格对照基准」与「内核异常时的兜底」，不再决定结算。
+        //   - 内核 require 失败 / 抛错 / 返回结构异常 → 整体 catch，回退现行 shapeCells，
+        //     结算绝不中断（dist/ 被 gitignore，干净 checkout 未 build:kernel 时这条路必走）。
+        //   - cfg 原样透传（完整落库词条对象），fireDir 1-6 原值严禁 -1，expandRings 固定 0，
+        //     mapBounds 从 context.map 取（缺省 20×20），originUnit 不二次换算。
+        //   - hitUnits 过滤 / 均摊 / 保底 / 伤害计算 / targets / finalDamage 一行未改。
+        let settlementCells = shapeCells;   // 兜底：现行算法
+        let parityInfo = null;
         try {
             const kq = require('@mecha/shared-kernel/combatQuery');
             const parityMapW = (context && context.map && context.map.width) || 20;
             const parityMapH = (context && context.map && context.map.height) || 20;
             const shadow = kq.enumerateSkillHitCells(originUnit, cfg, fireDir, 0, { width: parityMapW, height: parityMapH });
+            const kernelCells = shadow.cells.map(c => ({ q: c.q, r: c.r }));
             const cur = new Set(shapeCells.map(c => `${c.q},${c.r}`));
-            const sh  = new Set(shadow.cells.map(c => `${c.q},${c.r}`));
+            const sh  = new Set(kernelCells.map(c => `${c.q},${c.r}`));
             const onlyCurrent = [...cur].filter(k => !sh.has(k));
             const onlyShadow  = [...sh].filter(k => !cur.has(k));
-            if (context) context.__hitParity = {
+            settlementCells = kernelCells;   // ★ 正式接管
+            parityInfo = {
                 equal: onlyCurrent.length === 0 && onlyShadow.length === 0,
-                current: cur.size, shadow: sh.size, onlyCurrent, onlyShadow, direction: fireDir,
+                current: cur.size, shadow: sh.size, onlyCurrent, onlyShadow,
+                direction: fireDir, source: 'kernel',
             };
         } catch (e) {
-            if (context) context.__hitParity = { error: String((e && e.message) || e) };
+            parityInfo = { error: String((e && e.message) || e), source: 'legacy' };
         }
+        if (context) context.__hitParity = parityInfo;
 
-        const hitSet = new Set(shapeCells.map(c => `${c.q},${c.r}`));
+        const hitSet = new Set(settlementCells.map(c => `${c.q},${c.r}`));
         const hitUnits = [];
         // ★ 2026-09-23 缺口修复：目标过滤可选 —— 'enemy'(默认) / 'ally' / 'all'。
         //   旧实现恒为"仅敌方"，无法表达"范围内友军同样作为目标"（如扫射/自爆类语义）。

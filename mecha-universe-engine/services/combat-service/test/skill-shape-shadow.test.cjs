@@ -1,27 +1,35 @@
 /**
- * skill-shape-shadow.test.cjs — S1 第二波 B 组（combat-core）影子比对通道单元测试
+ * skill-shape-shadow.test.cjs — S1 第二波第二类（combat-core）内核接管正式判定测试
  * ------------------------------------------------------------------
- * 契约：《S1第二波施工任务书-2026-12-03.md》§5.1 / §7 / §8（D14「行为零变化 + 影子比对」）
+ * 契约：《S1第二波第二类施工任务书-2026-12-03.md》§4 主代理裁定 / §6 验收标准
+ *
+ * ★ 与第一类的区别（语义已反转）：第一类影子是「纯观测、不参与结算」；
+ *   第二类影子转正 —— 命中格正式由内核 enumerateSkillHitCells 提供，
+ *   现行 shapeCells 降级为「逐格对照基准 + 内核异常时的兜底」。
  *
  * 覆盖：
  *   1. 43 条词条拆分（3 带形状 / 40 无形状）+ 生产配置 MD5 红线
- *   2. 3 条带形状词条 × 6 个显式方向：影子与现行 shapeCells 逐格相等
- *      （按 getHexKey 集合：数量相等 / 无多格 / 无漏格），并校验影子通道全部入参
- *   3. 影子结果不参与 hitUnits：多格 / 漏格 / 全空影子下 targets、hit_count、
- *      final_damage、finalDamage 与基线逐项相同
+ *   2. 3 条带形状词条 × 6 个显式方向：内核结果与现行逐格相等 + 通道全部入参
+ *   3. 【反转·敏感度自证】篡改内核（多格/漏格/全空/无关格）→ 结算快照必须跟着变，
+ *      证明 hitSet 真的消费内核结果；若不变即为「改了等于没改」的假绿
  *   4. aoe_dir 1–6 原值透传、绝不被 -1；mapBounds 从 context.map 透传（缺省 20）
- *   5. 内核不可用 / 内核抛错 / require 抛错 / 返回结构异常时结算不中断，只记 { error }
- *   6. 40 条无形状词条不产生形状格，且 L1189-1190「至少结算主目标」保底仍生效
- *   7. 影子通道只写 context.__hitParity，不改 cfg / uf / context 其他字段（静态 + 动态守卫）
+ *   5. 内核不可用 / 抛错 / require 抛错 / 返回结构异常 → 回退现行算法、结算不中断、
+ *      只记 { error, source:'legacy' }，结算结果与基线逐项一致
+ *   6. 40 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
+ *   7. 【反转】静态 + 动态守卫：hitSet 必须消费 settlementCells（内核结果）、
+ *      不得再消费现行 shapeCells；方向不 -1；cfg / uf / context 其他字段不变
  *   8. 【条件】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells 的 3×6 逐格相等
- *   9. 贴边原点 (18,17)：handDrawn 不裁剪，影子/现行均 3 格逐格相等，hitUnits 仍由现行 shapeCells 产生
+ *   9. 【反转】贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 格，
+ *      hitUnits 由内核产生；内核被裁成 1 格 → 结算跟着变
+ *  10. 切换点双重自证：静态确认接管语句在 try 内 + 动态三组（相等 / 空集 / 异常回退）
  *
  * 依赖说明：
- *   - T1-T7 通过 Module._load 注入 stub 内核，不依赖 dist/combatQuery.cjs，可独立全绿；
+ *   - T1–T7、T9、T10 通过 Module._load 注入 stub 内核，不依赖 dist/combatQuery.cjs；
  *     T5 的「内核无 enumerateSkillHitCells」正是容错场景。
  *   - T8 在 dist 提供 enumerateSkillHitCells 后自动生效（重编译后全绿），否则显式标注 SKIP。
- *   - T9 主体用 stub 验证「主代理裁定后（mapBounds 仅对 radius 生效）」的贴边口径；
- *     末尾真内核守卫在 A 组修正落地后自动转强断言，未落地时只登记 PENDING 诊断。
+ *   - T9 末尾真内核守卫在 A 组修正落地后自动转强断言。
+ *   - 敏感度：SKILL_SHADOW_MUTATE=1 时 runArea 强制内核返回现行 shapeCells，
+ *     模拟「内核被架空、结算退回旧路径」→ T3/T9 的 notDeepEqual 必红（EXIT=1）。
  *   - B 组不自行 build、不改 package.json。
  *
  * 运行：node --test services/combat-service/test/skill-shape-shadow.test.cjs
@@ -71,6 +79,7 @@ function installKernel(cellsFn) {
     lastCalls = [];
     requireThrows = null;
     kernelStub = {
+        __mutatable: true,   // 标记：正常桩，可参与 SKILL_SHADOW_MUTATE 变异；容错桩（setKernelRaw/setRequireThrows）不带此标记
         enumerateSkillHitCells: (...args) => {
             lastCalls.push(args);
             return { cells: cellsFn(...args) };
@@ -125,7 +134,7 @@ function currentShapeCells(uf, originUnit, fireDir, mapW, mapH) {
     return cells;
 }
 
-/** 按 L1182–1190 复刻现行 hitUnits（结算链复刻，用于证明影子不参与命中） */
+/** 按 L1182–1190 复刻现行 hitUnits（结算链复刻，用于证明「内核 ≡ 现行」时行为零变化） */
 function expectedHitUnits(uf, unit, target, allUnits, shapeCells) {
     const hitSet = new Set(shapeCells.map(c => `${c.q},${c.r}`));
     const tFilter = uf.aoe_target_filter || 'enemy';
@@ -202,6 +211,16 @@ function makeScenario(key, dir = 1, map = { width: 20, height: 20 }, coords = nu
 }
 
 function runArea(sc) {
+    // ★ 敏感度变异：模拟「内核被架空、结算退回旧路径」。只作用于 installKernel 设置的
+    //   正常桩（带 __mutatable 标记），不干扰 setKernelRaw / setRequireThrows 的容错场景；
+    //   把篡改过的内核结果强制还原成现行 shapeCells → T3/T9/T10 的 notDeepEqual 必红，
+    //   证明本组测试真的能抓到「切换是假绿」。
+    if (process.env.SKILL_SHADOW_MUTATE === '1'
+        && requireThrows === null
+        && kernelStub && kernelStub.__mutatable === true
+        && typeof kernelStub.enumerateSkillHitCells === 'function') {
+        installKernel(() => sc.expected.map(c => ({ q: c.q, r: c.r })));
+    }
     const result = sc.exec._executeAreaSkill(
         sc.key, sc.unit, sc.target, sc.uf, sc.cfg,
         { roll: 0, isSuccess: true, diceType: 'd6' }, 0, 0, sc.context,
@@ -249,18 +268,19 @@ test('T1 43 条 = 3 带形状 + 40 无形状；无形状词条现行 shapeCells 
 });
 
 // ───────────────── 测试 2：3 条 × 6 方向逐格相等 + 影子通道入参 ─────────────────
-test('T2 3 条带形状词条 × 6 方向：影子比对通道逐格相等（三不变量）+ 全部入参正确', () => {
+test('T2 3 条带形状词条 × 6 方向：内核正式判定与现行逐格相等（三不变量）+ 全部入参正确', () => {
     for (const key of SHAPED_KEYS) {
         for (const dir of DIRS) {
             const sc = makeScenario(key, dir);
-            // 把「独立复刻的现行 shapeCells」作为已知正确影子喂回通道，
-            // 验证的是通道自身的比对逻辑与接线；真实内核等价性由 T8 负责（dist 就绪后）。
+            // 把「独立复刻的现行 shapeCells」作为已知正确输入喂给内核通道，
+            // 验证通道自身的对照逻辑与接线；真实内核等价性由 T8 负责（dist 就绪后）。
             installKernel(() => sc.expected.map(c => ({ q: c.q, r: c.r })));
             const { result, parity, calls } = runArea(sc);
 
             assert.ok(parity, `${key} dir=${dir} 必须写入 __hitParity`);
-            assert.equal(parity.equal, true, `${key} dir=${dir} 影子与现行须逐格相等`);
-            assert.equal(parity.current, sc.expectKeys.size, `${key} dir=${dir} 现行格数`);
+            assert.equal(parity.equal, true, `${key} dir=${dir} 内核与现行须逐格相等`);
+            assert.equal(parity.source, 'kernel', `${key} dir=${dir} 本次结算必须走内核`);
+            assert.equal(parity.current, sc.expectKeys.size, `${key} dir=${dir} 现行格数（对照基准）`);
             assert.equal(parity.shadow, sc.expectKeys.size, `${key} dir=${dir} 影子格数（数量守恒）`);
             assert.deepEqual(parity.onlyCurrent, [], `${key} dir=${dir} 无漏格`);
             assert.deepEqual(parity.onlyShadow, [], `${key} dir=${dir} 无多格`);
@@ -283,8 +303,11 @@ test('T2 3 条带形状词条 × 6 方向：影子比对通道逐格相等（三
     }
 });
 
-// ───────────────── 测试 3：影子多格 / 漏格 / 全空 → 结算一格不变 ─────────────────
-test('T3 影子结果不参与 hitUnits：篡改影子（多格/漏格/全空）结算快照逐项不变', () => {
+// ───────────────── 测试 3：【反转·敏感度自证】内核结果决定 hitUnits ─────────────────
+//   第一类契约是「篡改影子，结算一格不变」；第二类影子转正后必须反转为
+//   「篡改内核，结算跟着变」。若篡改后仍与基线一致，说明 hitSet 根本没消费内核
+//   ——「改了等于没改」的假绿，必须由本测试拦下。
+test('T3 内核结果决定 hitUnits：篡改内核（换格/全空/多格/漏格）结算必须跟着变', () => {
     const key = '火力覆盖';
     const dir = 4;
     let sc = makeScenario(key, dir);
@@ -292,45 +315,54 @@ test('T3 影子结果不参与 hitUnits：篡改影子（多格/漏格/全空）
     const baseline = settlementSnapshot(runArea(sc).result);
     assert.ok(baseline.ids.length >= 1, '基线至少命中主目标');
     assert.equal(baseline.triggered, true);
-    assert.deepEqual(baseline.ids, sc.expectedHitIds);
+    assert.deepEqual(baseline.ids, sc.expectedHitIds, '内核 ≡ 现行时，行为零变化');
 
-    const variants = [
-        {
-            name: '影子多格（额外格上预置了诱饵单位）',
-            cells: () => [...sc.expected.map(c => ({ q: c.q, r: c.r })), ...sc.shadowOnlyCells],
-            check: (p) => { assert.equal(p.equal, false); assert.ok(p.onlyShadow.length > 0); assert.equal(p.onlyCurrent.length, 0); },
-        },
-        {
-            name: '影子漏格（删掉前 2 格）',
-            cells: () => sc.expected.slice(2).map(c => ({ q: c.q, r: c.r })),
-            check: (p) => { assert.equal(p.equal, false); assert.equal(p.onlyCurrent.length, 2); assert.equal(p.onlyShadow.length, 0); },
-        },
-        {
-            name: '影子全空',
-            cells: () => [],
-            check: (p) => { assert.equal(p.equal, false); assert.equal(p.onlyCurrent.length, sc.expectKeys.size); assert.equal(p.shadow, 0); },
-        },
-        {
-            name: '影子是一组完全无关的大格子',
-            cells: () => [{ q: 0, r: 0 }, { q: 1, r: 1 }, { q: 2, r: 2 }, { q: 3, r: 3 }],
-            check: (p) => { assert.equal(p.equal, false); assert.ok(p.onlyShadow.length > 0); },
-        },
-    ];
-
-    for (const v of variants) {
-        sc = makeScenario(key, dir);
-        installKernel(v.cells);
-        const { result, parity } = runArea(sc);
-        v.check(parity, v.name);
-        assert.deepEqual(settlementSnapshot(result), baseline,
-            `${v.name}：targets / finalDamage / final_damage / hit_count 必须与基线完全一致`);
-        assert.deepEqual(result.targets.map(t => t.unitId), sc.expectedHitIds);
-        // 诱饵单位绝不能因为出现在影子里就进入结算
-        for (const id of result.targets.map(t => t.unitId)) {
-            assert.ok(id !== 'shadowOnly0' && id !== 'shadowOnly1' && id !== 'shadowOnly2',
-                `${v.name}：影子专用诱饵不得进入 hitUnits`);
-        }
+    // ① 换格：内核只返回「诱饵单位」所在的 3 格 → 这 3 个单位必须进入结算。
+    //    旧版（影子不参与结算）绝无可能，是「hitSet 消费内核」最锐利的铁证。
+    const scSwap = makeScenario(key, dir);
+    installKernel(() => scSwap.shadowOnlyCells.map(c => ({ q: c.q, r: c.r })));
+    const swap = runArea(scSwap);
+    assert.equal(swap.parity.equal, false, '换格后对照须检出不等');
+    assert.equal(swap.parity.source, 'kernel', '本次结算走内核');
+    assert.ok(swap.parity.onlyShadow.length > 0, '内核多出 3 格');
+    const swapIds = swap.result.targets.map(t => t.unitId);
+    for (const id of ['shadowOnly0', 'shadowOnly1', 'shadowOnly2']) {
+        assert.ok(swapIds.includes(id), `${id} 必须因内核返回其所在格而进入结算（旧版绝不可能）`);
     }
+    assert.notDeepEqual(settlementSnapshot(swap.result), baseline,
+        '篡改内核后 targets / finalDamage / hit_count 必须变化');
+
+    // ② 全空：内核返回空集 → 形状未命中任何单位，至少结算主目标（保底未改）
+    const scEmpty = makeScenario(key, dir);
+    installKernel(() => []);
+    const empty = runArea(scEmpty);
+    assert.equal(empty.parity.equal, false);
+    assert.equal(empty.parity.shadow, 0);
+    assert.equal(empty.parity.source, 'kernel');
+    assert.deepEqual(empty.result.targets.map(t => t.unitId), [scEmpty.target.id],
+        '内核空集 → 只剩主目标保底');
+    assert.notDeepEqual(settlementSnapshot(empty.result), baseline,
+        '内核全空后结算必须变化');
+
+    // ③ 多格：内核 = 现行 + 诱饵格 → 诱饵也进结算
+    const scMore = makeScenario(key, dir);
+    installKernel(() => [...scMore.expected.map(c => ({ q: c.q, r: c.r })), ...scMore.shadowOnlyCells]);
+    const more = runArea(scMore);
+    assert.equal(more.parity.equal, false);
+    assert.ok(more.parity.onlyShadow.length > 0);
+    assert.ok(more.result.targets.map(t => t.unitId).includes('shadowOnly0'),
+        '内核多出的格上的单位必须进入结算');
+    assert.notDeepEqual(settlementSnapshot(more.result), baseline,
+        '内核多格后结算必须变化');
+
+    // ④ 漏格：对照须检出漏格，且本次结算确实由内核（少 2 格）驱动
+    const scLess = makeScenario(key, dir);
+    installKernel(() => scLess.expected.slice(2).map(c => ({ q: c.q, r: c.r })));
+    const less = runArea(scLess);
+    assert.equal(less.parity.equal, false);
+    assert.equal(less.parity.onlyCurrent.length, 2, '对照检出漏 2 格');
+    assert.equal(less.parity.onlyShadow.length, 0);
+    assert.equal(less.parity.source, 'kernel');
 });
 
 // ───────────────── 测试 4：aoe_dir 1-6 原值透传 + mapBounds 非缺省 ─────────────────
@@ -364,7 +396,7 @@ test('T4 aoe_dir 1-6 原值透传不被 -1；mapBounds 取 context.map（缺省�
 });
 
 // ───────────────── 测试 5：容错（require 失败 / 内核抛错 / 返回异常） ─────────────────
-test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：只记 { error }，结算不中断', () => {
+test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：回退现行算法，结算不中断且逐项一致', () => {
     const key = 'sweep_area';
     const dir = 1;   // 该词条仅方向 1 有形状（3 格），结算链最复杂（带 aoe_split）
     let sc = makeScenario(key, dir);
@@ -408,9 +440,10 @@ test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：只记 { err
         assert.ok(typeof out.parity.error === 'string' && out.parity.error.includes(c.errorIncludes),
             `${c.name}：error 内容应包含 "${c.errorIncludes}"，实际 ${JSON.stringify(out.parity)}`);
         assert.equal(out.parity.equal, undefined, `${c.name}：容错分支不应给出 equal 结论`);
+        assert.equal(out.parity.source, 'legacy', `${c.name}：必须标记兜底来源，供线上排障`);
         assert.equal(out.result.triggered, true, `${c.name}：结算照常触发`);
         assert.deepEqual(settlementSnapshot(out.result), baseline,
-            `${c.name}：targets / finalDamage / hit_count 与基线完全一致`);
+            `${c.name}：回退现行算法后 targets / finalDamage / hit_count 与基线完全一致`);
     }
 });
 
@@ -425,6 +458,7 @@ test('T6 40 条无形状词条不产生形状格（current=0/shadow=0/equal=true
         assert.equal(parity.current, 0, `${key} __hitParity.current = 0`);
         assert.equal(parity.shadow, 0, `${key} __hitParity.shadow = 0`);
         assert.equal(parity.equal, true, `${key} 空 ≡ 空`);
+        assert.equal(parity.source, 'kernel', `${key} 无形状词条同样由内核正式判定（空集）`);
         assert.deepEqual(parity.onlyCurrent, []);
         assert.deepEqual(parity.onlyShadow, []);
         // L1189-1190 保底：形状未命中任何单位时至少结算主目标
@@ -434,12 +468,12 @@ test('T6 40 条无形状词条不产生形状格（current=0/shadow=0/equal=true
     }
 });
 
-// ───────────────── 测试 7：零行为变化守卫（静态 + 动态） ─────────────────
-test('T7 影子块只写 __hitParity：不改结算结果、不 -1、不改 cfg / uf / context 其他字段', () => {
+// ───────────────── 测试 7：【反转】零行为变化守卫 + 接管点静态守卫 ─────────────────
+test('T7 内核正式接管：hitSet 必须消费内核结果、方向不 -1、cfg/uf/context 其他字段不变', () => {
     const src = fs.readFileSync(EXECUTOR_PATH, 'utf8');
-    const start = src.indexOf('影子比对（纯观测');
-    const end = src.indexOf('const hitSet = new Set(shapeCells', start);
-    assert.ok(start > 0 && end > start, '影子块必须位于 shapeCells 之后、const hitSet 之前');
+    const start = src.indexOf('内核接管正式判定');
+    const end = src.indexOf('const hitSet = new Set(settlementCells', start);
+    assert.ok(start > 0 && end > start, '接管块必须位于 shapeCells 之后、hitSet 之前');
     const block = src.slice(start, end);
     // 静态守卫只针对非注释代码行：注释里列出「不碰 hitUnits/targets/finalDamage」属说明文字，不算触碰
     const codeOnly = block.split('\n')
@@ -451,23 +485,33 @@ test('T7 影子块只写 __hitParity：不改结算结果、不 -1、不改 cfg 
     assert.match(block, /require\('@mecha\/shared-kernel\/combatQuery'\)/, '必须动态 require 内核');
     assert.match(block, /__hitParity/, '必须写 __hitParity');
     assert.match(block, /try \{[\s\S]*\} catch \(e\) \{/, '必须整体 try/catch 容错');
-    assert.doesNotMatch(codeOnly, /shapeCells\s*=[^=]/, '影子块不得改写 shapeCells');
-    assert.doesNotMatch(codeOnly, /hitUnits|hitSet|targets|finalDamage/, '影子块不得触碰任何结算结果');
-    assert.doesNotMatch(codeOnly, /fireDir\s*-\s*1|aoe_dir\s*-\s*1|direction\s*-\s*1/, '影子块不得对方向 -1');
+    assert.match(codeOnly, /let settlementCells = shapeCells/, '现行算法必须保留为兜底初值');
+    assert.match(codeOnly, /settlementCells = kernelCells/, '内核成功必须把正式命中格换成内核结果');
+    assert.match(codeOnly, /source: 'kernel'/, '正常路径须标记 kernel');
+    assert.match(codeOnly, /source: 'legacy'/, '异常兜底须标记 legacy');
+    assert.doesNotMatch(codeOnly, /shapeCells\s*=[^=]/, '接管块不得改写现行 shapeCells 本身（它是对照基准）');
+    assert.doesNotMatch(codeOnly, /hitUnits|hitSet|targets|finalDamage/, '接管块不得直接触碰任何结算结果');
+    assert.doesNotMatch(codeOnly, /fireDir\s*-\s*1|aoe_dir\s*-\s*1|direction\s*-\s*1/, '接管块不得对方向 -1');
+    // ★ 反转核心：hitSet 的数据源必须是 settlementCells，不得退回 shapeCells
+    assert.match(src, /const hitSet = new Set\(settlementCells\.map/, 'hitSet 必须消费内核接管后的 settlementCells');
+    assert.doesNotMatch(src, /const hitSet = new Set\(shapeCells\.map/, 'hitSet 不得再直接消费现行 shapeCells');
     // L1189-1190 保底仍在源码中
     assert.match(src, /if \(hitUnits\.length === 0 && target\) hitUnits\.push\(target\);/, '主目标保底未被删改');
 
-    // 动态：影子块不修改 cfg / uf，且 context 除 __hitParity 外无任何变化
+    // 动态：接管块不修改 cfg / uf，且 context 除 __hitParity 外无任何变化
     const sc = makeScenario('throw', 5);
     const cfgBefore = JSON.stringify(sc.cfg);
     const ufBefore = JSON.stringify(sc.uf);
     const contextKeysBefore = Object.keys(sc.context).sort();
     const allUnitsBefore = JSON.stringify(sc.context.allUnits);
     installKernel(() => sc.expected.map(c => ({ q: c.q, r: c.r })));
-    const { parity } = runArea(sc);
+    const { parity, result } = runArea(sc);
     assert.equal(parity.equal, true);
+    assert.equal(parity.source, 'kernel');
+    assert.deepEqual(result.targets.map(t => t.unitId), sc.expectedHitIds,
+        '内核 ≡ 现行 → 结算行为零变化');
     assert.equal(JSON.stringify(sc.cfg), cfgBefore, 'cfg 本身不得被改动');
-    assert.equal(JSON.stringify(sc.uf), ufBefore, 'uf 不得被影子块改动');
+    assert.equal(JSON.stringify(sc.uf), ufBefore, 'uf 不得被接管块改动');
     assert.deepEqual(Object.keys(sc.context).sort(), [...contextKeysBefore, '__hitParity'].sort(),
         'context 只允许新增 __hitParity 一个字段');
     assert.equal(JSON.stringify(sc.context.allUnits), allUnitsBefore, 'allUnits 不得被改动');
@@ -498,6 +542,7 @@ test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行
 
             const { result, parity } = runArea(sc);
             assert.equal(parity.equal, true, `${key} dir=${dir} 真实 __hitParity.equal === true`);
+            assert.equal(parity.source, 'kernel', `${key} dir=${dir} 真内核路径标记 kernel`);
             assert.deepEqual(parity.onlyCurrent, []);
             assert.deepEqual(parity.onlyShadow, []);
             assert.deepEqual(result.targets.map(x => x.unitId), sc.expectedHitIds);
@@ -506,7 +551,7 @@ test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行
 });
 
 // ───────────────── 测试 9：贴边原点（主代理裁定 mapBounds 仅 radius 生效） ─────────────────
-test('T9 贴边原点 (18,17)：handDrawn 不裁剪，影子 3 格 ≡ 现行 3 格，hitUnits 仍由现行 shapeCells 产生', (t) => {
+test('T9 贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 格，hitUnits 由内核产生', (t) => {
     const map = { width: 20, height: 20 };
     const coords = { unit: { q: 18, r: 17 } };   // sweep_area 为 self 基准 → originUnit = unit
     const sc = makeScenario('sweep_area', 1, map, coords);
@@ -520,31 +565,35 @@ test('T9 贴边原点 (18,17)：handDrawn 不裁剪，影子 3 格 ≡ 现行 3 
     // 按裁定（内核过滤仅对 radius 生效）后的影子口径：handDrawn 三格全保留
     installKernel(() => sc.expected.map(c => ({ q: c.q, r: c.r })));
     const { result, parity, calls } = runArea(sc);
-    assert.equal(parity.equal, true, '贴边场景影子与现行须逐格相等');
-    assert.equal(parity.current, 3, '现行 shapeCells 3 格（含 2 个越界格）');
-    assert.equal(parity.shadow, 3, '影子 3 格（handDrawn 不受 mapBounds 裁剪）');
+    assert.equal(parity.equal, true, '贴边场景内核与现行须逐格相等');
+    assert.equal(parity.source, 'kernel', '本次结算走内核');
+    assert.equal(parity.current, 3, '现行 shapeCells 3 格（对照基准，含 2 个越界格）');
+    assert.equal(parity.shadow, 3, '内核 3 格（handDrawn 不受 mapBounds 裁剪）');
     assert.deepEqual(parity.onlyCurrent, [], '无漏格');
     assert.deepEqual(parity.onlyShadow, [], '无多格');
     assert.equal(parity.direction, 1);
     assert.equal(calls[0][0].q, 18, 'originCoord 仍为贴边 originUnit');
     assert.equal(calls[0][0].r, 17);
-    assert.deepEqual(calls[0][4], map, '影子通道仍固定传 mapBounds = context.map');
+    assert.deepEqual(calls[0][4], map, '内核通道仍固定传 mapBounds = context.map');
 
-    // hitUnits 仍完全由现行 shapeCells / hitSet 产生（越界格上的单位照常结算，影子不参与）
+    // hitUnits 由内核 3 格产生（越界格上的单位照常结算），且与现行基准逐项一致
     assert.deepEqual(result.targets.map(x => x.unitId), sc.expectedHitIds);
     assert.deepEqual(sc.expectedHitIds, ['in0', 'in1', 'in2'],
-        '越界格 (20,17)(21,17) 上的单位仍按现行行为被结算');
+        '越界格 (20,17)(21,17) 上的单位仍按内核结果被结算');
     const baseline = settlementSnapshot(result);
 
-    // 负例：影子若被错误按 mapBounds 裁剪成 1 格 → equal=false，但结算一格不变
+    // ★ 反转：内核若被裁成 1 格 → 结算必须跟着变（第一类里「不变」，第二类里「变」）
     const scBad = makeScenario('sweep_area', 1, map, coords);
     installKernel(() => [{ q: 19, r: 17 }]);
     const bad = runArea(scBad);
-    assert.equal(bad.parity.equal, false, '被裁剪的影子应被检出不等');
+    assert.equal(bad.parity.equal, false, '被裁剪的内核应被检出不等');
     assert.equal(bad.parity.shadow, 1);
     assert.equal(bad.parity.onlyCurrent.length, 2);
-    assert.deepEqual(settlementSnapshot(bad.result), baseline,
-        '影子裁剪不得改变 hitUnits / targets / finalDamage / hit_count');
+    assert.equal(bad.parity.source, 'kernel', '裁剪后仍走内核');
+    assert.notDeepEqual(settlementSnapshot(bad.result), baseline,
+        '内核裁剪后 hitUnits / targets / finalDamage / hit_count 必须跟着变（否则切换是假绿）');
+    assert.deepEqual(bad.result.targets.map(x => x.unitId), ['in0'],
+        '内核只剩 1 格 → 只结算该格上的单位');
 
     // 真内核守卫：A 组按裁定把过滤限定为仅 radius 后，此段自动转强断言；
     // 修正未落地时只登记 PENDING 诊断，不因并行施工期误报封版红。
@@ -558,6 +607,7 @@ test('T9 贴边原点 (18,17)：handDrawn 不裁剪，影子 3 格 ≡ 现行 3 
             const rr = runArea(scReal);
             assert.equal(rr.parity.equal, true, 'A 组修正落地后真内核贴边也应逐格相等');
             assert.equal(rr.parity.shadow, 3);
+            assert.equal(rr.parity.source, 'kernel', '真内核路径同样标记 kernel');
             assert.deepEqual(rr.parity.onlyCurrent, []);
             assert.deepEqual(rr.parity.onlyShadow, []);
             assert.deepEqual(rr.result.targets.map(x => x.unitId), scReal.expectedHitIds);
@@ -569,4 +619,49 @@ test('T9 贴边原点 (18,17)：handDrawn 不裁剪，影子 3 格 ≡ 现行 3 
             else console.log('[PENDING] ' + msg);
         }
     }
+});
+
+// ───────────────── 测试 10：切换点双重自证（静态 + 动态三组） ─────────────────
+test('T10 切换点自证：接管语句在 try 内；相等 / 空集 / 异常回退三条路径全部可区分', () => {
+    const src = fs.readFileSync(EXECUTOR_PATH, 'utf8');
+    const tryStart = src.indexOf('let settlementCells = shapeCells');
+    const assignAt = src.indexOf('settlementCells = kernelCells', tryStart);
+    const tryOpen = src.indexOf('try {', tryStart);
+    const catchAt = src.indexOf('} catch (e) {', tryOpen);
+    const hitSetAt = src.indexOf('const hitSet = new Set(settlementCells', catchAt);
+    assert.ok(tryStart > 0 && tryOpen > tryStart && assignAt > tryOpen && assignAt < catchAt,
+        '「换成内核结果」必须写在 try 内，异常才不会把半截结果带进结算');
+    assert.ok(catchAt > assignAt && hitSetAt > catchAt,
+        'catch 兜底与 hitSet 消费必须依次位于接管之后');
+
+    const key = 'sweep_area';
+    const dir = 1;
+
+    // ① 内核 ≡ 现行：走内核，结算行为零变化
+    const sc1 = makeScenario(key, dir);
+    installKernel(() => sc1.expected.map(c => ({ q: c.q, r: c.r })));
+    const r1 = runArea(sc1);
+    assert.equal(r1.parity.source, 'kernel');
+    assert.equal(r1.parity.equal, true);
+    assert.deepEqual(r1.result.targets.map(t => t.unitId), sc1.expectedHitIds);
+
+    // ② 内核空集：仍走内核（不是回退），只剩主目标保底
+    const sc2 = makeScenario(key, dir);
+    installKernel(() => []);
+    const r2 = runArea(sc2);
+    assert.equal(r2.parity.source, 'kernel', '空集是内核的合法结果，不是异常');
+    assert.equal(r2.parity.equal, false);
+    assert.deepEqual(r2.result.targets.map(t => t.unitId), [sc2.target.id]);
+
+    // ③ 内核 require 抛错：回退现行算法，结算不中断且与基线一致
+    const sc3 = makeScenario(key, dir);
+    setRequireThrows(new Error('kernel-offline'));
+    const r3 = runArea(sc3);
+    assert.equal(r3.parity.source, 'legacy');
+    assert.match(r3.parity.error, /kernel-offline/);
+    assert.equal(r3.result.triggered, true);
+    assert.deepEqual(r3.result.targets.map(t => t.unitId), sc3.expectedHitIds,
+        '兜底路径必须与内核 ≡ 现行时行为一致');
+    assert.deepEqual(settlementSnapshot(r3.result), settlementSnapshot(r1.result),
+        '兜底与正常路径的结算快照逐项一致');
 });
