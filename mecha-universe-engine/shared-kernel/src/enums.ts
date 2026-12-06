@@ -11,23 +11,35 @@
  */
 
 /**
- * 触发时机 TIMING —— 统一事件总线名。
+ * 触发时机 TIMING —— 事件名枚举（含历史别名与跨端预留）。
  *
- * 【2026-09-17 订正 · 取代 2026-08-13「Phase A 收口」说明】
- * 旧注释称「以 combatIntegrator 运行时点火名为唯一真相源」，该说法已被代码链路推翻：
- *   `combatIntegrator` 在 `backend-gateway/src` **零引用** —— 网关从不调用它，其
- *   triggerPhase（round_start/turn_start/turn_end/pre_damage/on_damage/post_damage/
- *   on_kill/on_death/on_damage_taken/post_attack/movement_check）在实时战斗中**从未点火**。
+ * 【2026-12-06 阶段A 订正 · 取代 2026-09-17 说明】
+ * 2026-09-17 版注释有四处与代码不符，已按实测更正：
+ *   ① 点燃点数：注释写 16，实测 `fireReaction('<相位>')` 为 **18** 个；
+ *      其中 8 个有 `registerHandler` 处理器，其余 10 个属「点火但无处理器」的空转派发。
+ *   ②「刻意不点火 post_damage」已失效：斩杀（execute）迁至 tag 管线后，
+ *      `tagProcessor.processPhase('post_damage')` **是通电的**；
+ *      仍不点火的是 `on_kill` / `on_ally_attacked` 对应的 tag 侧（这两条走 raw handler）。
+ *   ③「枚举值 == 网关实际点火字符串」**不成立**。下方标注「运行时点火」的那批
+ *      （round_start / turn_start / pre_damage / pre_attack / post_attack / movement_check …）
+ *      在 combat.ts 里**没有任何 fireReaction 点火点**。
+ *   ④ 被标成「历史语义别名（已废弃，勿用）」的那批（on_attacked / on_damage_dealt /
+ *      post_melee_damage / on_attack_start / on_target_selected / on_ally_attacked /
+ *      on_move_path / on_airdrop_received / on_battle_start）**恰恰是真实在点火的一批**。
+ *      标签与事实相反，使用前务必以此段为准。
  *
- * 真实运行时真相源 = 两条并行管道（详见 docs/词条卡-时间节点核对报告.md 第八节）：
- *   ① `backend-gateway/src/routes/combat.ts` 的 `fireReaction(<trigger>)` —— 16 个点火点，
- *      其中 8 个有 reactionHandlers.register 处理器，其余为「点火但无处理器」的空转派发；
- *   ② `tagProcessor.processPhase(<phase>)` —— 经 tagRegistry 的标准 tag 相位，目前仅
- *      `pre_attack`、`on_damage_taken` 在 /attack 路径真实通电；按「严防双发」策略，刻意
- *      不点火与旧管道重叠的 `post_damage`/`on_kill`/`on_ally_attacked`（旧管道为唯一真相源）。
+ * 真实点火集合的唯一权威 = `routes/combat.ts` 里 `fireReaction` 的字面量。
+ * 已知实点（18）：on_round_start / on_item_pickup / on_airdrop_receive /
+ *   on_action_order_changed / on_buff_expire / on_turn_end / on_attack_start /
+ *   on_attacked / on_defended / pre_damage_apply / on_death / on_unit_turn_start /
+ *   on_damage_dealt / on_kill / on_ally_attacked / on_battle_start / on_move_path /
+ *   on_target_selected。
+ * 注意三处命名陷阱：回合开始是 `on_round_start`（不是 round_start）、
+ *   单位回合开始是 `on_unit_turn_start`（不是 turn_start/on_turn_start）、
+ *   空投是 `on_airdrop_receive`（不是 received）。
  *
- * 因此：枚举值 == **网关实际点火字符串**；**不等于** combatIntegrator 的点火名。
- * 其余（PRE_SKILL/POST_SKILL/PRE_HEAL/POST_HEAL/ON_HIT 等）为 Godot 侧预留，非后端点火。
+ * 枚举值暂不改动（改动等于全量数据迁移，留待落库归一阶段）。
+ * 本枚举**不是**点火清单；写词条时请以 combat.ts 实点为准，并跑 `test:trigger-map`。
  */
 export const TIMING = {
   // —— 回合/轮次生命周期（运行时点火）——
