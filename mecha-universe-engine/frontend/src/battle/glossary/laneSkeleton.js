@@ -9,15 +9,45 @@
 // 纯数据 + 纯函数，不 import vue、无状态（渲染内核禁读状态机）。
 // ================================================================
 
+// ================================================================
+// 六段中文名 · 唯一真相源（2026-12-06 阶段A 收口）
+// ----------------------------------------------------------------
+// 此前前端并存两套译名：
+//   A) 编辑台 GlossaryForgeCrystalView / 读数条 SkillReadout
+//      = 触发时机 / 条件门槛 / 掷骰判定 / 效果执行 / 后效 / 代价
+//   B) 靶场程序指令面板 NewTestRangeView
+//      = 触发时机 / 条件判断 / 骰子判定 / 执行效果 / 后置处理 / 付出代价
+// 现统一为 A（编辑台为权威，靶场向编辑台看齐）。任何新增展示都必须引用 PHASE_CN，
+// 不得在组件内另写中文字面量。
+// PHASE_SHORT 只用于骨架短标签（窄卡片里放不下完整名），不参与语义判断。
+// ================================================================
+export const PHASE_CN = {
+  WHEN: '触发时机',
+  IF: '条件门槛',
+  ROLL: '掷骰判定',
+  DO: '效果执行',
+  AFTER: '后效',
+  COST: '代价',
+}
+
+export const PHASE_SHORT = {
+  WHEN: '时机',
+  IF: '条件',
+  ROLL: '掷骰',
+  DO: '执行',
+  AFTER: '后效',
+  COST: '代价',
+}
+
 // 六段固定骨架（对齐设计稿 / 2026-08-23 规范）
 // WHO(主语/目标解析) 已并入 DO 段内首原子，不再作为独立主段。
 export const LANE_SKELETON = [
-  { key: 'WHEN',  name: 'WHEN 时机',  desc: '触发闸门',          grp: 'A' },
-  { key: 'IF',    name: 'IF 条件',    desc: '前置判定',          grp: 'B' },
-  { key: 'ROLL',  name: 'ROLL 掷骰',  desc: '随机/分支',         grp: 'D' },
-  { key: 'DO',    name: 'DO 执行',    desc: '效果堆叠/目标解析', grp: 'F' },
-  { key: 'AFTER', name: 'AFTER 后效', desc: '延时生效/回合末结算', grp: 'G' },
-  { key: 'COST',  name: 'COST 代价',  desc: 'AP/冷却',           grp: 'E' }
+  { key: 'WHEN',  name: `WHEN ${PHASE_SHORT.WHEN}`,  desc: '触发闸门',          grp: 'A' },
+  { key: 'IF',    name: `IF ${PHASE_SHORT.IF}`,      desc: '前置判定',          grp: 'B' },
+  { key: 'ROLL',  name: `ROLL ${PHASE_SHORT.ROLL}`,  desc: '随机/分支',         grp: 'D' },
+  { key: 'DO',    name: `DO ${PHASE_SHORT.DO}`,      desc: '效果堆叠/目标解析', grp: 'F' },
+  { key: 'AFTER', name: `AFTER ${PHASE_SHORT.AFTER}`, desc: '延时生效/回合末结算', grp: 'G' },
+  { key: 'COST',  name: `COST ${PHASE_SHORT.COST}`,   desc: 'AP/冷却',           grp: 'E' }
 ]
 
 export const PHASE_KEYS = LANE_SKELETON.map(l => l.key)

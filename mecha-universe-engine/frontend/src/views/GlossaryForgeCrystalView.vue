@@ -239,7 +239,7 @@ import TagConfigPanel from '../components/glossary-forge/TagConfigPanel.vue'
 import { HIT_AREA_MODES } from '../battle/glossary/hitAreaModel.js'
 import { glossaryAPI } from '../api/client.js'
 import { ALL_ATOMS, atomGroups } from '../battle/glossary/atomGroups.js'
-import { phaseOfEffect } from '../battle/glossary/laneSkeleton.js'
+import { phaseOfEffect, PHASE_CN } from '../battle/glossary/laneSkeleton.js'
 // ★ M6：ROLL 取代式保存期校验（与后端共用 shared-kernel 同一份规则，杜绝双端漂移）
 import { lintSkillCrystal } from '@mecha/shared-kernel';
 const router = useRouter()
@@ -306,12 +306,12 @@ onMounted(() => {
 const S = 38;
 const ORDER = ['WHEN','IF','ROLL','DO','AFTER','COST'];
 const PHASES = [
-  {key:'IF', cn:'条件门槛', color:'#36c5f0', q:0, r:-1},
-  {key:'WHEN', cn:'触发时机', color:'#ffb000', q:-1, r:0},
-  {key:'COST', cn:'代价', color:'#ff6b4a', q:-1, r:1},
-  {key:'AFTER', cn:'后效', color:'#ff7eb0', q:0, r:1},
-  {key:'DO', cn:'效果执行', color:'#37e0a0', q:1, r:0},
-  {key:'ROLL', cn:'掷骰判定', color:'#a06bff', q:1, r:-1},
+  {key:'IF', cn:PHASE_CN.IF, color:'#36c5f0', q:0, r:-1},
+  {key:'WHEN', cn:PHASE_CN.WHEN, color:'#ffb000', q:-1, r:0},
+  {key:'COST', cn:PHASE_CN.COST, color:'#ff6b4a', q:-1, r:1},
+  {key:'AFTER', cn:PHASE_CN.AFTER, color:'#ff7eb0', q:0, r:1},
+  {key:'DO', cn:PHASE_CN.DO, color:'#37e0a0', q:1, r:0},
+  {key:'ROLL', cn:PHASE_CN.ROLL, color:'#a06bff', q:1, r:-1},
 ];
 const PHASE_CN = Object.fromEntries(PHASES.map(p=>[p.key,p.cn]));
 const PHASE_COLOR = Object.fromEntries(PHASES.map(p=>[p.key,p.color]));

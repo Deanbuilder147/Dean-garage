@@ -583,6 +583,8 @@ import { useBattleDeploy } from '@/battle/useBattleDeploy.js'
 import { HEX_WIDTH, HEX_HEIGHT, HEX_APOTHEM, HEX_RADIUS, DEFAULT_SPACING_H, DEFAULT_SPACING_V, DEFAULT_OFFSET_FACTOR, getHexNeighbors, hexDistance, getHexesInRange, TERRAIN_COLORS, UNIVERSAL_TERRAIN_MAP, convertMapFormat, ISO_DEFAULTS, pointyTopCenter, pointyTopToHex, computeDirection, syncTerrainFromGlossary, DEFAULT_RANGE_BY_CATEGORY, getSkillRangeFields } from '../utils/hexUtils.js'
 // ★ S1 第二波（第一类）：形状命中格唯一算法入口，与后端结算共用内核实现；子路径 ./combatQuery 由主代理接线。
 import { enumerateSkillHitCells } from '@mecha/shared-kernel/combatQuery'
+// ★ 阶段A：六段中文名统一取 laneSkeleton 唯一源，不在本组件另写中文字面量
+import { PHASE_CN } from '../battle/glossary/laneSkeleton.js'
 import HexGridCanvasEngine from '../components/HexGridCanvasEngine.vue'
 import ShapedCanvas from '../components/ShapedCanvas.vue'
 import { HEX_FRAME_VIEWBOX, buildFramePoints, DEFAULT_FRAME_LENGTHS } from '../utils/shapeFrames.js'
@@ -808,10 +810,7 @@ const rangeCombat = new Proxy(combatAPI, {
 })
 
 // ===== 程序指令：词条六段式结构解析 =====
-const PROGRAM_PHASE_LABELS = {
-  WHEN: '触发时机', IF: '条件判断', ROLL: '骰子判定',
-  DO: '执行效果', AFTER: '后置处理', COST: '付出代价',
-}
+const PROGRAM_PHASE_LABELS = { ...PHASE_CN }
 const programSkillOptions = computed(() => skillCatalog.value.map(s => ({ key: s.key, name: s.name || s.key })))
 const programSkill = computed(() => skillCatalog.value.find(s => s.key === programSkillKey.value) || null)
 const programSkillSections = computed(() => {

@@ -18,6 +18,7 @@
 </template>
 
 <script setup>
+import { PHASE_CN } from '../../battle/glossary/laneSkeleton.js'
 const props = defineProps({
   lanes: { type: Array, required: true },
   rollSegments: { type: Array, default: () => [] }
@@ -53,7 +54,7 @@ function branchText(b) {
   return `${condText(b)} → ${atoms.map(atomText).filter(Boolean).join('；')}`
 }
 const KW = { WHEN: '当', IF: '若', ROLL: '掷', DO: '对', AFTER: '之后', COST: '消耗' }
-const CN = { WHEN: '触发时机', IF: '条件门槛', ROLL: '掷骰判定', DO: '效果执行', AFTER: '后效', COST: '代价' }
+const CN = PHASE_CN
 const kwOf = k => KW[k] || ''
 const cnOf = k => CN[k] || ''
 function formatVal(x) {
