@@ -1,4 +1,19 @@
 /**
+ * ⚠ LEGACY / 非生产路径 —— 2026-12-06 归档
+ * ================================================================
+ * 本文件**不在任何生产调用链上**。网关真实战斗执行走：
+ *   combatBridge.ts::getSkillExecutor()
+ *     → loadCjs('skillExecutor.cjs')
+ *     → services/combat-service/src/services/combatCore/skillExecutor.cjs（约 2760 行）
+ * 全仓（backend-gateway/src、services、shared-kernel、scripts）对 `.ts` 本体的引用为 0，
+ * 唯一调用方是 tests/test_phase29_p2.ts（历史验收脚本，不在 test:glossary 门禁内）。
+ *
+ * 保留原因：定状补状态机的语义参考（OrderClause / Qualifier / Adverbial / Complement）。
+ * 已知与本文件签名不符之处（勘定表 2026-12-06 记录）：
+ *   - OrderClause 无 effects 字段；Complement.targetField 与 Adverbial.failValue 声明但从不读取；
+ *   - dice_bonus 实际是「任意状语成功即触发」，与注释所述「关联状语」不符。
+ * 因此：**不要**把它当作「后端真实五层」的依据；六段式权威是 .cjs 版与 shared-kernel 契约。
+ *
  * Phase 29-P2 — 技能执行器（定状补句式解析引擎 v2.0）
  *
  * 完全体重写目标：
@@ -11,7 +26,7 @@
  * @module skillExecutor
  */
 
-import { logger } from './utils/logger.js';
+import { logger } from '../utils/logger.js';
 import {
   LexicalToken,
   DamageType,

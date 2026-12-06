@@ -5,9 +5,13 @@
  * 工序三验证：稳定射击全流程（定语熔断 / 状语摇6 / 补语累加）
  *
  * 运行: npx tsx tests/test_phase29_p2.ts
+ *
+ * ⚠ 2026-12-06：被测对象 backend-gateway/src/skillExecutor.ts 已归档至 _legacy/
+ *   （非生产路径，唯一调用方就是本文件）。本套件只验证定状补状态机的语义，
+ *   不代表线上战斗行为；线上执行走 combatCore/skillExecutor.cjs。
  */
 
-import { executeSkill, executeClauseStateMachine, computeSkillDamage, computeClauseDamage } from '../backend-gateway/src/skillExecutor.js';
+import { executeSkill, executeClauseStateMachine, computeSkillDamage, computeClauseDamage } from '../backend-gateway/src/_legacy/skillExecutor.js';
 import { computeStableShot, computeDamage, STABLE_SHOT_CLAUSE, LayeredExecutor, ExclusionPool, ExclusionTag } from '../backend-gateway/src/damagePipe.js';
 import type { BattleUnit, OrderClause } from '@mecha/shared-kernel';
 import { DamageType } from '@mecha/shared-kernel';
