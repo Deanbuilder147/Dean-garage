@@ -100,14 +100,10 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = '278a94375922c7749810d54928f6d02c';
-// ★ 受控变更 2026-12-07（M54）：76879cd7… → 278a9437…
-//   内容：投掷补上文档 4.2 的「均摊伤害 + 不做机动值判定」——
-//     ① skip_mobility: true（阶段⑥跳过机动差）
-//     ② no_roll_mult: true（文档「不掷骰」→ 不吃骰点倍率）
-//     ③ aoe_split { mode:'equally', rounding:'ceil', min_per_target:1 }
-//        （伤害池取 base_damage=5，不写 total，避免双写分叉）
-//     ④ aoe.center {8,8} → {9,9}：修正落点覆盖整体偏一格的生产缺陷
+const CONFIG_MD5 = 'c2aca42d4e016cac384c0e3e75a6c024';
+// ★ 受控变更 2026-12-07（M56）：278a9437… → c2aca42d…
+//   内容：投掷开启友伤（文档 4.2「对命中区域内敌我双方均摊伤害」）——
+//     aoe_target_filter: 'all'（engine_meta 同步），needs_engine_feature 清空。
 //   只动 throw 一条，其余 32 条零字段变化。
 // ★ 受控变更 2026-12-07（M53）：86409eb9… → 76879cd7…
 //   内容：专注补上文档 6.4 的「下个攻击射程 +1」——effects[] 增一条

@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "31eb9664a2c8c0d4e981b8f36750387baac2bdacd77a5c03a6bf862922902ed9",
+  "configFingerprint": "b81cd4edfdc5ef5a5b1c85a37e07a7a6ece04502fbe462c644f1ba2ed3e8efe8",
   "skillCount": 33,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T08:33:38.199Z",
+  "generatedAt": "2026-12-07T09:35:06.141Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -32,13 +32,14 @@
       "triggered": true,
       "dmg": 11,
       "heal": 0,
-      "n": 2,
+      "n": 3,
       "tds": [
-        8,
-        3
+        7,
+        2,
+        2
       ],
       "st": [],
-      "msg": "投掷: 命中 2 个目标，各受 3 点均摊伤害，并各挂「下次受伤 +5」；范围实际命中 2 个目标（覆盖 7 格）",
+      "msg": "投掷: 命中 3 个目标（含 1 个友军），各受 2 点均摊伤害，并各挂「下次受伤 +5」；范围实际命中 3 个目标（覆盖 7 格）",
       "err": null,
       "urc": 0
     },

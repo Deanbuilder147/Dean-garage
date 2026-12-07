@@ -631,7 +631,8 @@
           "mode": "equally",
           "rounding": "ceil",
           "min_per_target": 1
-        }
+        },
+        "aoe_target_filter": "all"
       },
       "type": "active",
       "label": "投掷",
@@ -702,9 +703,7 @@
         "limit_scope": "MATCH"
       },
       "mechanic_notes": "不掷骰；落点周围1格内敌我双方均摊伤害并跳过机动差；每个被命中目标各挂一层「下次受伤+5」，用后即消。《词条设计-2026-12-07》4.2 已删除原 4-6「移动值-5」分支（与阻碍重复且无射程支撑）。",
-      "needs_engine_feature": [
-        "aoe_target_include_allies: 落点覆盖集合需含友军单位（当前只取敌方）"
-      ],
+      "needs_engine_feature": [],
       "design_record": {
         "merged_from_key": "投掷",
         "merged_at": "2026-12-07",
@@ -891,7 +890,8 @@
         "mode": "equally",
         "rounding": "ceil",
         "min_per_target": 1
-      }
+      },
+      "aoe_target_filter": "all"
     },
     "execute": {
       "entryType": "skill",

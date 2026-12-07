@@ -42,6 +42,8 @@ function mkUnit(id, q = 0, r = 0, extra = {}) {
   return {
     id, unit_id: id, q, r, hp: 30, mobility: 0,
     melee: 10, ranged: 10, attack: 10, defense: 0, size: 'medium',
+    // M56 起 friendliness 有语义，默认统一定成敌方阵营，避免 undefined===undefined 把所有人判成友军
+    faction: 'maxion',
     statusEffects: [], skills: [], _meta: {}, ...extra,
   };
 }
@@ -61,7 +63,7 @@ function throwAt(targets, { ufPatch = null, caster = null } = {}) {
     const base = exec._getUniversalFields('throw');
     assert.ok(base, '投掷（throw）取不到通用字段');
     const uf = ufPatch ? ufPatch(base) : base;
-    const res = exec._applyDebuffToAoeTargets('throw', caster || mkUnit('thrower'), uf, cfg.skills.throw, DICE_NONE, targets, {});
+    const res = exec._applyDebuffToAoeTargets('throw', caster || mkUnit('thrower', 0, 0, { faction: 'earth' }), uf, cfg.skills.throw, DICE_NONE, targets, {});
     return { exec, uf, res };
   });
 }
@@ -184,4 +186,58 @@ test('[7] 端到端：落点周围 1 格全命中，且落点那格必须在覆�
     return res.targets.map((t) => t.unitId);
   });
   assert.ok(!broken.includes('landing2'), '偏移 -1,-1 时落点格必须掉出覆盖（否则本断言恒真）');
+});
+
+test('[8] 友伤开启（M56）：友军进命中集合、参与均摊、照样挂易伤', () => {
+  const enemies = [mkUnit('e1', 1, 0), mkUnit('e2', 0, 1), mkUnit('e3', -1, 1)];
+  const ally = mkUnit('a1', 1, 1, { faction: 'earth' });
+  const { res } = throwAt([...enemies, ally]);
+
+  assert.equal(res.length, 4, `应命中 4 个目标（3 敌 + 1 友），实际 ${res.length}`);
+  assert.deepEqual(dmgOf(res), [2, 2, 2, 2], `5÷4 向上取整应为 2，实际 ${JSON.stringify(dmgOf(res))}`);
+  assert.deepEqual(res.map((t) => t.friendly), [false, false, false, true], '友军必须被标记成 friendly');
+
+  // 文档 4.2：「下次受伤 +5」对友军同样生效
+  const dt = declsOf(ally, 'damage_taken');
+  assert.equal(dt.length, 1, '友军也必须挂 1 条易伤');
+  assert.equal(Number(dt[0].value), 5, '友军的易伤同样是 +5');
+
+  // 造错自证：把过滤退回 enemy → 友军必须掉出集合
+  //   注意过滤发生在上一层的 _resolveDebuffAoeTargets（_applyDebuffToAoeTargets 收到的已是命中集合），
+  //   所以自证要打在上游，否则验的是空气。
+  const strict = quiet(() => {
+    const exec = new SkillExecutor();
+    const uf = Object.assign({}, exec._getUniversalFields('throw'), { aoe_target_filter: 'enemy' });
+    const caster = mkUnit('c', 5, 5, { faction: 'earth' });
+    const enemy = mkUnit('x1', 10, 10);
+    const ally = mkUnit('x2', 11, 10, { faction: 'earth' });
+    const ctx = { allUnits: [caster, enemy, ally], targetCoord: { q: 10, r: 10 }, map: { width: 20, height: 20 } };
+    return exec._resolveDebuffAoeTargets('throw', caster, enemy, uf, cfg.skills.throw, 1, ctx).targets.map((t) => t.id);
+  });
+  assert.deepEqual(strict, ['x1'], '过滤退回 enemy 时友军不该进集合（否则本断言恒真）');
+});
+
+test('[9] 端到端：战报要把「含几个友军」说出来', () => {
+  const out = quiet(() => {
+    const exec = new SkillExecutor();
+    const uf = exec._getUniversalFields('throw');
+    assert.equal(uf.aoe_target_filter, 'all', '投掷的友伤开关必须开着（M56）');
+    const caster = mkUnit('caster', 5, 5, { faction: 'earth' });
+    const enemy = mkUnit('landing', 10, 10, { faction: 'maxion' });
+    const ally = mkUnit('buddy', 11, 10, { faction: 'earth' });
+    const ctx = { allUnits: [caster, enemy, ally], targetCoord: { q: 10, r: 10 }, map: { width: 20, height: 20 } };
+    const res = exec._executeDebuffSkill('throw', caster, enemy, uf, cfg.skills.throw, DICE_NONE, ctx);
+    return { res, enemy, ally };
+  });
+
+  const ids = out.res.targets.map((t) => t.unitId).sort();
+  assert.deepEqual(ids, ['buddy', 'landing'], `落点与邻格友军都应命中，实际 ${ids}`);
+  assert.equal(out.res.friendly_hit_count, 1, '战报要能数出友军数量');
+  assert.match(String(out.res.message), /含 1 个友军/, `战报必须写明含友军，实际：${out.res.message}`);
+  assert.ok(
+    (out.res.log || []).some((l) => String(l).includes('含友军 1')),
+    '日志也要标明友军数',
+  );
+  // 友军挨完这一下，身上必须真的有易伤
+  assert.equal(declsOf(out.ally, 'damage_taken').length, 1, '友军必须真的被挂上易伤');
 });

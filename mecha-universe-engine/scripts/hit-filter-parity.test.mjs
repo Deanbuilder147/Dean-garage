@@ -62,26 +62,27 @@ function resolveWith(patch) {
   });
 }
 
-test('[1] 零行为变化：投掷按现有配置仍只取敌方', () => {
+test('[1] 现状基线：投掷已开友伤（M56），敌我双方都进命中集合', () => {
   const r = resolveWith({});
-  assert.equal(r.filter, 'enemy', '投掷默认过滤应为 enemy');
-  assert.deepEqual(r.ids, ['enemy1'], `现状应只命中敌方单位，实际 ${r.ids}`);
+  assert.equal(r.filter, 'all', '投掷现配置为 aoe_target_filter=all（文档 4.2 敌我双方）');
+  assert.deepEqual(r.ids, ['ally1', 'enemy1'], `敌我双方都应命中，实际 ${r.ids}`);
   assert.equal(r.cells, 7, '半径 1 应展开 7 格');
 });
 
-test('[2] aoe_target_filter 真的能改命中集合（此前被 target_filter 短路，永远是 enemy）', () => {
-  const r = resolveWith({ aoe_target_filter: 'all' });
-  assert.equal(r.filter, 'all', `aoe_target_filter=all 应生效，实际 filter=${r.filter}`);
-  assert.deepEqual(r.ids, ['ally1', 'enemy1'], `友军必须进入命中集合，实际 ${r.ids}`);
+test('[2] 开关双向可控：改成 enemy 只命中敌方，改 ally 只命中友军', () => {
+  const enemyOnly = resolveWith({ aoe_target_filter: 'enemy' });
+  assert.equal(enemyOnly.filter, 'enemy');
+  assert.deepEqual(enemyOnly.ids, ['enemy1'], `enemy 过滤应只命中敌方，实际 ${enemyOnly.ids}`);
 
   const allyOnly = resolveWith({ aoe_target_filter: 'ally' });
+  assert.equal(allyOnly.filter, 'ally');
   assert.deepEqual(allyOnly.ids, ['ally1'], `ally 过滤应只命中友军，实际 ${allyOnly.ids}`);
 });
 
 test('[3] 解耦：target_filter 不再影响范围命中（两个字段各管一段）', () => {
-  const r = resolveWith({ target_filter: 'all' });
-  assert.equal(r.filter, 'enemy', `单设 target_filter 不得改变范围过滤，实际 ${r.filter}`);
-  assert.deepEqual(r.ids, ['enemy1'], '范围命中集合必须不受 target_filter 影响');
+  const r = resolveWith({ target_filter: 'enemy' });
+  assert.equal(r.filter, 'all', `单设 target_filter 不得改变范围过滤，实际 ${r.filter}`);
+  assert.deepEqual(r.ids, ['ally1', 'enemy1'], '范围命中集合必须不受 target_filter 影响');
 });
 
 /** 从源码里抠出「范围过滤」那行赋值，返回表达式文本 */

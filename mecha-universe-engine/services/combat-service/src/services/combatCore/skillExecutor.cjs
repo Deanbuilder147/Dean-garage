@@ -1743,10 +1743,15 @@ class SkillExecutor {
                 if (share != null) {
                     result.final_damage = dmgSum;
                     result.split_share = share;
+                    // ★ M56：友伤开启后，分母含友军，战报必须说清楚
+                    const friendlyHit = aoeTargets.filter((t) => t.friendly);
+                    result.friendly_hit_count = friendlyHit.length;
                     result.log.push(
-                        `[均摊] 伤害池 ${aoeTargets[0].split_pool} ÷ ${aoeTargets.length} 个命中 → 每人 ${share}（向上取整、最小 1），合计 ${dmgSum}`,
+                        `[均摊] 伤害池 ${aoeTargets[0].split_pool} ÷ ${aoeTargets.length} 个命中（含友军 ${friendlyHit.length}）→ 每人 ${share}（向上取整、最小 1），合计 ${dmgSum}`,
                     );
-                    result.message = `${uf.label}: 命中 ${aoeTargets.length} 个目标，各受 ${share} 点均摊伤害，并各挂「下次受伤 +5」`;
+                    result.message = `${uf.label}: 命中 ${aoeTargets.length} 个目标`
+                        + (friendlyHit.length ? `（含 ${friendlyHit.length} 个友军）` : '')
+                        + `，各受 ${share} 点均摊伤害，并各挂「下次受伤 +5」`;
                 }
             }
         }
@@ -1963,11 +1968,15 @@ class SkillExecutor {
             const statusMsg = applied.length
                 ? applied.map((a) => `${a.label}${a.value > 0 ? '+' : ''}${a.value}`).join(' / ')
                 : '无状态原子可施加';
+            // ★ M56：友伤标记 —— 文档 4.2「敌我双方均摊」「对友军同样生效」。
+            //   战报要把「这一下打的是自己人」显式说出来，否则玩家只会看到队友掉血不知为何。
+            const isFriendly = String(tu.faction ?? '') === String(unit.faction ?? '');
             out.push({
                 unitId: (tu.id ?? tu.unitId),
                 q: tu.q,
                 r: tu.r,
                 finalDamage,
+                friendly: isFriendly,
                 // M54：份额一并下发，前端可显示「均摊 5÷3→2」
                 split_share: share,
                 split_pool: share != null ? (Number(Number(uf.aoe_split && uf.aoe_split.total) > 0 ? uf.aoe_split.total : uf.base_damage) || 0) : null,
