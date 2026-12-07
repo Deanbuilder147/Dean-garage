@@ -8,15 +8,15 @@
  *   现行 shapeCells 降级为「逐格对照基准 + 内核异常时的兜底」。
  *
  * 覆盖：
- *   1. 34 条词条拆分（3 带形状 / 31 无形状）+ 生产配置 MD5 红线
- *      （M49-B：43 → 36；M50 合并投掷/专注射击：36 → 34，无形状 31）
+ *   1. 33 条词条拆分（3 带形状 / 30 无形状）+ 生产配置 MD5 红线
+ *      （M49-B：43 → 36；M50：36 → 34；M52 抗性退场：34 → 33，无形状 30）
  *   2. 4 条带形状词条 × 6 个显式方向：内核结果与现行逐格相等 + 通道全部入参
  *   3. 【反转·敏感度自证】篡改内核（多格/漏格/全空/无关格）→ 结算快照必须跟着变，
  *      证明 hitSet 真的消费内核结果；若不变即为「改了等于没改」的假绿
  *   4. aoe_dir 1–6 原值透传、绝不被 -1；mapBounds 从 context.map 透传（缺省 20）
  *   5. 内核不可用 / 抛错 / require 抛错 / 返回结构异常 → 回退现行算法、结算不中断、
  *      只记 { error, source:'legacy' }，结算结果与基线逐项一致
- *   6. 31 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
+ *   6. 30 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
  *   7. 【反转】静态 + 动态守卫：hitSet 必须消费 settlementCells（内核结果）、
  *      不得再消费现行 shapeCells；方向不 -1；cfg / uf / context 其他字段不变
  *   8. 【条件】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells 的 4×6 逐格相等
@@ -100,7 +100,10 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = 'cf862c104fd6baa220d94d3e55fefdd9';
+const CONFIG_MD5 = '86409eb947facc0ab1caf0208346481f';
+// ★ 受控变更 2026-12-07（M52）：cf862c10… → 86409eb9…
+//   内容：按文档 7.4 清退「抗性」词条（已并入核心，不再作为可选词条），
+//   整份快照存入 `_meta.retired_skills`；导入桥同名条目同步删除。条目数 34 → 33。
 // ★ 受控变更 2026-12-07（M51-A）：bdd1dab6… → cf862c10…
 //   内容：状态「寿命」按《词条设计-2026-12-07》第五章归一（只动寿命/数值字段）：
 //     · 助攻：null → consumption{duration:5}（文档 5.1「持续 5 回合」）
@@ -341,11 +344,11 @@ function settlementSnapshot(result) {
 }
 
 // ───────────────── 测试 1：43 条拆分 + MD5 红线 + getHexKey 口径 ─────────────────
-test('T1 34 条 = 3 带形状 + 31 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
-    // ★ M49-B：43 → 36；★ M50：36 → 34（投掷 / 专注射击并入英文条目），无形状 31
-    assert.equal(ALL_KEYS.length, 34, '生产词条总数 34');
+test('T1 33 条 = 3 带形状 + 30 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
+    // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性退场），无形状 30
+    assert.equal(ALL_KEYS.length, 33, '生产词条总数 33');
     assert.equal(SHAPED_KEYS.length, 3);
-    assert.equal(UNSHAPED_KEYS.length, 31);
+    assert.equal(UNSHAPED_KEYS.length, 30);
     for (const k of SHAPED_KEYS) assert.ok(ALL_KEYS.includes(k), `带形状词条 ${k} 必须在配置中`);
 
     const md5 = crypto.createHash('md5').update(fs.readFileSync(CONFIG_PATH)).digest('hex');
@@ -550,8 +553,8 @@ test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：回退现行
 });
 
 // ───────────────── 测试 6：39 条无形状词条不产格 + 主目标保底 ─────────────────
-test('T6 31 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
-    assert.equal(UNSHAPED_KEYS.length, 31);
+test('T6 30 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
+    assert.equal(UNSHAPED_KEYS.length, 30);
     for (const key of UNSHAPED_KEYS) {
         const sc = makeScenario(key, 1);
         assert.equal(sc.expected.length, 0, `${key} 现行 shapeCells 必须为空`);

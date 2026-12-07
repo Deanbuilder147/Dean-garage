@@ -164,8 +164,17 @@ function assertDirection({ name, skillKey, appliesOn, side, value, expected }) {
     }
 }
 
-test('D17 方向断言①：抗性 damage_taken/damage_reduction/2 → −2（不再多挨 2 点）', () => {
-    assertDirection({ name: '抗性', skillKey: '抗性', appliesOn: 'damage_taken', side: 'defender', value: 2, expected: -2 });
+// ★ M52：文档 7.4 已把「抗性」并入核心（防具固有判定），不再作为可选词条。
+//   减伤方向（damage_reduction）由下面②守护覆盖；此处改为防回归守门：
+//   谁要是把「抗性」当词条加回来，这条会立刻红。
+test('D17 方向断言①：抗性词条已按文档 7.4 退场（减伤方向由守护覆盖）', () => {
+    assert.equal(RAW_CFG.skills['抗性'], undefined,
+        '「抗性」不应再作为词条存在（文档 7.4：已并入核心、变成防具的固有判定）');
+    assert.ok(
+        Array.isArray(RAW_CFG._meta && RAW_CFG._meta.retired_skills)
+        && RAW_CFG._meta.retired_skills.some((r) => r && r.key === '抗性' && r.snapshot),
+        '退场必须留底：_meta.retired_skills 里应有「抗性」的整份快照'
+    );
 });
 
 test('D17 方向断言②：守护 damage_taken/damage_reduction/3 → −3（开守护不再更疼）', () => {

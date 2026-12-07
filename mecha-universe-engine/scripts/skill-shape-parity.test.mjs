@@ -456,11 +456,11 @@ console.log(`   主网 = ${shapedKeys.length} × ${DIRS.length} × ${ORIGINS.len
 // ---------------------------------------------------------------
 // S0. 筛选自证（恒执行，不依赖被测函数）
 // ---------------------------------------------------------------
-// ★ M49-B（2026-12-07）：43 → 36（合并 7 组中英双份）；★ M50：36 → 34（投掷 / 专注射击 并入英文条目）。
+// ★ M49-B：43 → 36（合并 7 组中英双份）；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）。
 //   带形状回到 3 条（throw / sweep_area / 火力覆盖）：中文键「投掷」已并入 throw，不再单独成条。
-check('生产词条总数 = 34', skillKeys.length, 34)
+check('生产词条总数 = 33', skillKeys.length, 33)
 check('带形状词条数 = 3（throw spread=1 / sweep_area 扇形 / 火力覆盖 rect）', shapedKeys.length, 3)
-check('无形状词条数 = 31（34 − 3）', plainKeys.length, 31)
+check('无形状词条数 = 30（33 − 3）', plainKeys.length, 30)
 checkTrue('3 条带形状词条键符合生产事实',
   ['throw', 'sweep_area', '火力覆盖'].every((k) => shapedKeys.includes(k)),
   shapedKeys.join(', '))

@@ -66,12 +66,10 @@ const LIFETIME = Object.freeze({
 });
 
 /**
- * 待退场清单：文档已判定「不再是词条」，但清退会牵动条目数与运行库引用，另立批次。
- * 显式登记而不是静默豁免 —— 这样「它该走」这件事始终留在门禁上可追溯。
+ * 待退场清单（M52 已清空）：「抗性」按文档 7.4 已正式退场，快照存 `_meta.retired_skills`。
+ * 表保留为空对象：将来再有「文档判了但还没清」的条目，登记在这里而不是静默豁免。
  */
-const DEFERRED_RETIRE = Object.freeze({
-  '抗性': '文档 7.4「抗性（已并入核心，不再作为词条）」：应清退，届时条目数 34 → 33',
-});
+const DEFERRED_RETIRE = Object.freeze({});
 
 test('[0] 封闭性：凡是声明了 applies_on 的词条都必须登记寿命口径', () => {
   const declared = [];

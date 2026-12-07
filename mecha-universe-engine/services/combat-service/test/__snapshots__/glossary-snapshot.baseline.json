@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "5d747ae4648b7ef27e56f472304c27db19c6bceaed39162c650eeb650da4d98f",
-  "skillCount": 34,
+  "configFingerprint": "668e7ed8789066ebcee5e740855d9ff52138523877dd841a1df1bdade89e14d8",
+  "skillCount": 33,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T08:21:30.124Z",
+  "generatedAt": "2026-12-07T08:23:25.997Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -313,17 +313,6 @@
       "tds": [],
       "st": [],
       "msg": "联防 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "抗性": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "抗性 需要 1~1 格距离（当前 0 格）",
       "err": null,
       "urc": 0
     },

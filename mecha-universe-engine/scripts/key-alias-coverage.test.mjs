@@ -81,7 +81,7 @@ const EXPECTED_OWNER = Object.freeze({
 /**
  * 允许 canonical_key = null 的条目登记表（**每项必须写理由**，禁止无理由豁免）。
  *
- * 2026-12-07 M49-B 起为 7 条（36 − 29 = 7）；★ M50 起为 5 条（34 − 29 = 5）。
+ * 2026-12-07 M49-B 起为 7 条（36 − 29 = 7）；★ M50 起 5 条（34 − 29）；★ M52 起 4 条（33 − 29，抗性退场）。
  *
  * ★ M49-B（用户裁决「遇到中英双份就删掉、以文档为准」）执行结果：
  *   - 7 组「设计档案 / 运行实现」双份已合并：中文侧的档案（说明 / 射程文案 / 结算条件 /
@@ -96,7 +96,6 @@ const EXEMPT_NULL_CANONICAL = Object.freeze([
   { key: 'sweep_precise', reason: 'sweep 骰点 1-3 分支派生子技能，由 trigger_entry 调度、不单独释放（绝不能删）' },
   { key: 'sweep_area', reason: 'sweep 骰点 4-6 分支派生子技能，同上（绝不能删）' },
   { key: 'lucky', reason: '设计文档「幸运并入空投」：无独立英文标识，语义归 airdrop（正文待并入，见 S3）' },
-  { key: '抗性', reason: '设计文档「抗性并入核心」：无独立英文标识' },
 ]);
 
 /**
@@ -199,7 +198,7 @@ function checkCanonicalCoverage(cfg) {
   }
 
   // 34 + 29：条目总数封闭，防止「新增条目悄悄绕过映射层」
-  // ★ M49-B：43 → 36，豁免表 14 → 7；★ M50：36 → 34，豁免表 7 → 5，等式随之收敛。
+  // ★ M49-B：43 → 36，豁免表 14 → 7；★ M50：36 → 34，7 → 5；★ M52：34 → 33，5 → 4。
   assert.equal(
     entries(cfg).length,
     DOC_KEYS.length + EXEMPT_NULL_CANONICAL.length,
@@ -339,7 +338,7 @@ test('c · 除登记豁免外每条条目必须有 canonical_key，且豁免表�
 
   // 自证 2：省略 canonical_key 字段（不写 null）→ 必红
   const broken2 = clone(cfg);
-  delete broken2.skills['抗性'].canonical_key;
+  delete broken2.skills['demo_skill_x'].canonical_key; // ★ M52：抗性已退场，改用仍在豁免表内的示例条目
   assert.throws(() => checkCanonicalCoverage(broken2), /缺 canonical_key 字段/, '省略字段必须被拦');
 
   // 自证 3：豁免表登记了不存在的条目（过期豁免）→ 必红
@@ -395,10 +394,10 @@ test('e · 全库无歧义（同层多条必抛错；跨层碰撞按显式优先
 });
 
 // ───────────────────────────── 附：可读性快照（非断言，便于对账） ─────────────────────────────
-test('附 · 打印 34 条 key → canonical_key → aliases 对账表', () => {
+test('附 · 打印 33 条 key → canonical_key → aliases 对账表', () => {
   const cfg = loadConfig();
   const rows = entries(cfg).map(([key, e]) => `${key} → ${e.canonical_key === null ? '(null)' : e.canonical_key} → [${(e.aliases || []).join(', ')}]`);
   console.log(`\n[对账表] 共 ${rows.length} 条\n${rows.join('\n')}\n`);
-  // ★ M49-B：43 → 36；★ M50：36 → 34（投掷 / 专注射击 并入英文条目）
-  assert.equal(rows.length, 34, '条目数应为 34');
+  // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）
+  assert.equal(rows.length, 33, '条目数应为 33');
 });

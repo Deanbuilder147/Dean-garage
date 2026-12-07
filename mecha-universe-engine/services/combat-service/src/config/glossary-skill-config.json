@@ -7,7 +7,62 @@
     "principle": "Phase 10 万能语法中枢: 主谓宾定状补插槽 + damage_kind分流 + 高地优势 + 手动摇骰 + 泛化加成累加器",
     "migrated_to_editor_dimension": true,
     "migrated_at": "2026-08-19 08:06:12",
-    "migrated_to_phase_tree": true
+    "migrated_to_phase_tree": true,
+    "retired_skills": [
+      {
+        "key": "抗性",
+        "retired_at": "2026-12-07",
+        "retired_by": "M52",
+        "why": "文档 7.4「抗性（已并入核心，不再作为词条）」+ 词条总表第 231 行「并入核心程序，变成防具的固有判定」",
+        "actual_owner": "damageModifiers.applyResistance（读防具 resistance.damage_kind_modifiers），与词条库无关",
+        "snapshot": {
+          "key": "抗性",
+          "name": "抗性",
+          "canonical_key": null,
+          "aliases": [
+            "抗性"
+          ],
+          "label": "抗性",
+          "entryType": "skill",
+          "description": "",
+          "category": "synergy",
+          "type": "synergy",
+          "action_type": "buff",
+          "ap_cost": 1,
+          "range_text": "防具单位需要申明对于实体/光束武器的额外防御值，\n如果受到的攻击与防具属性相同，结算时携带单位受到的伤害-2。",
+          "schema_version": 2,
+          "tree": [],
+          "effects": [],
+          "aoe": {
+            "center": null,
+            "spread": 0,
+            "radius": 0
+          },
+          "map_cannon": {
+            "directions": {}
+          },
+          "timing": {
+            "trigger": "manual"
+          },
+          "cost": {
+            "ap": 1,
+            "charges": null,
+            "limit_scope": "MATCH"
+          },
+          "engine_meta": {
+            "per_damage_kind": true,
+            "same_kind_only": true
+          },
+          "mechanic_notes": "防具申明对实体/光束额外防御，同属性受伤-2。需按 damage_kind 定向减伤。",
+          "needs_engine_feature": [
+            "damage_reduction_by_damage_kind"
+          ],
+          "applies_on": "damage_taken",
+          "modifier": "damage_reduction",
+          "value": 2
+        }
+      }
+    ]
   },
   "damage_kinds": {
     "kinetic": {
@@ -2991,52 +3046,6 @@
       "needs_engine_feature": [
         "movement_blocking_rule"
       ]
-    },
-    "抗性": {
-      "key": "抗性",
-      "name": "抗性",
-      "canonical_key": null,
-      "aliases": [
-        "抗性"
-      ],
-      "label": "抗性",
-      "entryType": "skill",
-      "description": "",
-      "category": "synergy",
-      "type": "synergy",
-      "action_type": "buff",
-      "ap_cost": 1,
-      "range_text": "防具单位需要申明对于实体/光束武器的额外防御值，\n如果受到的攻击与防具属性相同，结算时携带单位受到的伤害-2。",
-      "schema_version": 2,
-      "tree": [],
-      "effects": [],
-      "aoe": {
-        "center": null,
-        "spread": 0,
-        "radius": 0
-      },
-      "map_cannon": {
-        "directions": {}
-      },
-      "timing": {
-        "trigger": "manual"
-      },
-      "cost": {
-        "ap": 1,
-        "charges": null,
-        "limit_scope": "MATCH"
-      },
-      "engine_meta": {
-        "per_damage_kind": true,
-        "same_kind_only": true
-      },
-      "mechanic_notes": "防具申明对实体/光束额外防御，同属性受伤-2。需按 damage_kind 定向减伤。",
-      "needs_engine_feature": [
-        "damage_reduction_by_damage_kind"
-      ],
-      "applies_on": "damage_taken",
-      "modifier": "damage_reduction",
-      "value": 2
     },
     "火力覆盖": {
       "key": "火力覆盖",

@@ -60,8 +60,8 @@ const REWRITTEN_BY_DOC = Object.freeze(['throw', 'focused_fire']);
 const MERGED_COUNT = Object.keys(MERGED).length;      // 9
 const DOC_KEY_COUNT = 29;
 /** 无 canonical_key 且不属双份的登记条目：示例/派生/已并入设计文档的旧条 */
-const OTHER_NULL_CANONICAL = 5; // demo_skill_x / sweep_precise / sweep_area / lucky / 抗性
-const EXPECTED_TOTAL = DOC_KEY_COUNT + OTHER_NULL_CANONICAL; // 34
+const OTHER_NULL_CANONICAL = 4; // demo_skill_x / sweep_precise / sweep_area / lucky（抗性 已于 M52 退场）
+const EXPECTED_TOTAL = DOC_KEY_COUNT + OTHER_NULL_CANONICAL; // 33
 
 function loadConfig() {
   return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));

@@ -168,13 +168,13 @@ test('[5] 真实状态实例的加/减伤方向（D17 在实盘实例上必须�
     const clean = shoot(mkUnit('a0'), mkUnit('d0')).final_damage;
     const defWith = (k) => { const d = mkUnit('dd'); d.statusEffects.push(inst(k)); return shoot(mkUnit('aa'), d).final_damage; };
     const atkWith = (k) => { const a = mkUnit('aa'); a.statusEffects.push(inst(k)); return shoot(a, mkUnit('dd')).final_damage; };
-    return { clean, guard: defWith('守护'), resist: defWith('抗性'), assist: atkWith('助攻') };
+    // ★ M52：抗性已按文档 7.4 退场（并入防具固有判定），此处只测仍在册的三条
+    return { clean, guard: defWith('守护'), assist: atkWith('助攻') };
   });
 
   assert.equal(base.clean, 10, '基线应为 10');
   // ★ M51：文档 5.2 把守护改为「五回合 -3」，故基线 10 → 7（原为 -5 → 5）
   assert.equal(base.guard, 7, `守护（damage_reduction 3）应减到 7，实际 ${base.guard} —— 若为 13 说明开守护反而更疼`);
-  assert.equal(base.resist, 8, `抗性（damage_reduction 2）应减到 8，实际 ${base.resist}`);
   assert.equal(base.assist, 13, `助攻（damage_bonus 3）应加到 13，实际 ${base.assist}`);
 
   // 造错自证：抹掉方向线索（modifier 与 action_type 都清掉）→ 守护必须退回「反而更疼」
