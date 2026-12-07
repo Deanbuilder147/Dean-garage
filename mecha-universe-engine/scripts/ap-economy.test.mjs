@@ -164,7 +164,20 @@ if (feMax) {
 console.log('\n[3] 词条消耗（主动类不得为 0 点）');
 const cfg = JSON.parse(read('services/combat-service/src/config/glossary-skill-config.json'));
 const ACTIVE = new Set(['attack', 'debuff', 'buff', 'heal']);
+/**
+ * ★ M57：attack 类里的「随攻击触发」白名单。
+ * 背景：attack 类默认不许 0 点（防无限放）。但有一类词条不是独立动作 ——
+ *   它附着在一次攻击声明上，行动点由那次攻击承担，词条自身再收一笔就是重复收费。
+ *   《词条设计-2026-12-07》4.1 对扫射写「代价 无」，M48 续的裁决也是同一句
+ *   「扫射/稳定/侦察作为武器/装备携带词条，应该是随相应技能触发的」。
+ * 口子不开大：只登记 attack 类；debuff / buff / heal 一律不适用（投掷仍须 1 点）。
+ * 登记项若已不再是 attack 或已改成收点 → 红（防过期）。
+ */
+const ATTACK_RIDING = {
+  sweep: '扫射随武器攻击声明触发，AP 由那次攻击承担（《词条设计》4.1 代价「无」）',
+};
 const freeActives = [];
+const staleRiding = [];
 let activeCount = 0;
 for (const [key, v] of Object.entries(cfg.skills || {})) {
   if (!v || typeof v !== 'object') continue;
@@ -172,10 +185,22 @@ for (const [key, v] of Object.entries(cfg.skills || {})) {
   if (!ACTIVE.has(at)) continue;
   activeCount++;
   const ap = Number(v.cost?.ap ?? v.ap_cost ?? 0);
-  if (!(ap > 0)) freeActives.push(`${key}(${at})=${ap}`);
+  const riding = at === 'attack' && Object.prototype.hasOwnProperty.call(ATTACK_RIDING, key);
+  if (!(ap > 0) && !riding) freeActives.push(`${key}(${at})=${ap}`);
+  if (riding && ap > 0) staleRiding.push(`${key}(${at})=${ap}`);
 }
 ok('存在主动类词条（防判定逻辑失效）', activeCount > 0, `实际 ${activeCount} 条`);
 ok('主动类词条没有「消耗 0 点」的免费动作', freeActives.length === 0, freeActives.join(' / '));
+// 登记表的两个方向都要守：登记了但不符（已收点/已改类型）→ 红；没登记却 0 点 attack → 上一条红
+ok('「随攻击触发」豁免登记无过期项', staleRiding.length === 0,
+  staleRiding.length ? `${staleRiding.join(' / ')} 已不再符合「attack + 0 点」，请从 ATTACK_RIDING 删除` : '');
+ok('「随攻击触发」豁免只登记 attack 类', Object.keys(ATTACK_RIDING).every((k) => {
+  const v = cfg.skills[k];
+  return v && String(v.action_type ?? '').toLowerCase() === 'attack';
+}), Object.keys(ATTACK_RIDING).filter((k) => {
+  const v = cfg.skills[k];
+  return !v || String(v.action_type ?? '').toLowerCase() !== 'attack';
+}).join(' / '));
 
 // ── 「改成 passive 就绕过上面那两条」这个口子必须堵上 ──────────────
 // 背景：`ap_cost=0` 的主动词条会被上面拦住，但把 action_type 改成 passive 就能溜过去，

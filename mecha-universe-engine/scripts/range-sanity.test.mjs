@@ -191,8 +191,12 @@ function hasCode(result, code) {
   //   原「sweep 与 扫射 两条标记一致」的断言对象已不存在，改为断言合并结果本身。
   const mergedSweep = !!(prod.skills.sweep && prod.skills.sweep.design_record
     && prod.skills.sweep.design_record.merged_from_key === '扫射')
-  checkTrue('生产配置：sweep 分段模型标记为 true，且已收编「扫射」档案',
-    sweepFlag && mergedSweep, `sweep=${sweepFlag} merged=${mergedSweep}`)
+  // ★ M57：文档 4.1 取消掷骰 → sweep 不再有 roll 段，`__segment_model__` 随之退场。
+  //   判据改为「无 segment 标记 + 无 roll 段 + 仍是单条 attack」，与合并档案三者同时成立。
+  const sweepNoSegment = !!(prod.skills.sweep && prod.skills.sweep.__segment_model__ === undefined
+    && prod.skills.sweep.roll === undefined && prod.skills.sweep.action_type === 'attack')
+  checkTrue('生产配置：sweep 已取消掷骰分段（无 __segment_model__ / 无 roll / 仍是 attack），且已收编「扫射」档案',
+    sweepNoSegment && mergedSweep, `sweepSegment=${sweepFlag} noSeg=${sweepNoSegment} merged=${mergedSweep}`)
 
   const dualSlotKeys = Object.keys(prod.skills).filter((k) => prod.skills[k] && prod.skills[k].dual_slot === true)
   const slotsMissing = dualSlotKeys.filter((k) => !(prod.skills[k].cost && prod.skills[k].cost.slots === 2))

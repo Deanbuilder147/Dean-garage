@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "b81cd4edfdc5ef5a5b1c85a37e07a7a6ece04502fbe462c644f1ba2ed3e8efe8",
-  "skillCount": 33,
+  "configFingerprint": "fcc8acb94468629116af12b624da000245b0528eb9e508519a6e03bd6f334d2a",
+  "skillCount": 31,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T09:35:06.141Z",
+  "generatedAt": "2026-12-07T09:53:59.012Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -19,12 +19,16 @@
     },
     "sweep": {
       "triggered": true,
-      "dmg": 2,
+      "dmg": 6,
       "heal": 0,
-      "n": 0,
-      "tds": [],
+      "n": 3,
+      "tds": [
+        2,
+        2,
+        2
+      ],
       "st": [],
-      "msg": "扫射 触发",
+      "msg": "扫射: 命中 3 个目标（含 1 个友军），各受 2 点均摊伤害",
       "err": null,
       "urc": 0
     },
@@ -117,31 +121,6 @@
       "tds": [],
       "st": [],
       "msg": "demo_skill_x 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "sweep_precise": {
-      "triggered": true,
-      "dmg": 2,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "扫射·精准单体, 掷1d6=3<4, 伤害2, 受反击2",
-      "err": null,
-      "urc": 0
-    },
-    "sweep_area": {
-      "triggered": true,
-      "dmg": 6,
-      "heal": 0,
-      "n": 2,
-      "tds": [
-        3,
-        3
-      ],
-      "st": [],
-      "msg": "扫射·范围均摊: 命中 2 个目标",
       "err": null,
       "urc": 0
     },

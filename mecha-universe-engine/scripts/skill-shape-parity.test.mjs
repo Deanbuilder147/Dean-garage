@@ -64,7 +64,7 @@
  * 「契约 vs 代码现实」不符点（已逐条核对，回报主代理）
  * --------------------------------------------------------------------
  * (a) 批准口径「地图炮六向各写死一组偏移 / 选右下扫右下那几格」，但生产落库
- *     `sweep_area.map_cannon.directions` **只有 right 一向**（dir=1）；
+ *     `sweep.map_cannon.directions` **只有 right 一向**（dir=1；M57 起由本体承接，原属 sweep_area）；
  *     dir=2..6 现行结算 mcShapes 查不到 → shapeCells 空集。本网忠实复刻此现实。
  * (b) 后端地图炮 handDrawn **不裁剪** mapBounds（直接叠加 origin）；靶心 radius 与
  *     显式 rect 均在 mapW×mapH 内展开（隐含裁剪）。契约 §4.2 原写「对 cells 统一
@@ -83,6 +83,7 @@
  *     `typeof mc === 'object'` 会跳过，不算形状，归入 39 条无形状。
  *     ★ 2026-12-07：投掷 aoe.spread 0→1（用户裁决「半径 2→1、减益可复数命中」）后，
  *       带形状词条由 3 条变 4 条（throw / 投掷 / sweep_area / 火力覆盖），无形状 40→39。
+ *       ★ M57：sweep_precise / sweep_area 退场、本体 sweep 承接形状，带形状回到 3 条、总数 31。
  *
  * 防空洞（主代理补充规格）：主网里大量是「空集 ≡ 空集」或「同一 radius 重复
  *   6 次」，全绿可能只是 0≡0 恒真。故 A2 段显式统计并断言非空组/空集组均存在
@@ -457,12 +458,13 @@ console.log(`   主网 = ${shapedKeys.length} × ${DIRS.length} × ${ORIGINS.len
 // S0. 筛选自证（恒执行，不依赖被测函数）
 // ---------------------------------------------------------------
 // ★ M49-B：43 → 36（合并 7 组中英双份）；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）。
-//   带形状回到 3 条（throw / sweep_area / 火力覆盖）：中文键「投掷」已并入 throw，不再单独成条。
-check('生产词条总数 = 33', skillKeys.length, 33)
-check('带形状词条数 = 3（throw spread=1 / sweep_area 扇形 / 火力覆盖 rect）', shapedKeys.length, 3)
-check('无形状词条数 = 30（33 − 3）', plainKeys.length, 30)
+//   ★ M57：33 → 31（扫射按文档 4.1 取消掷骰，sweep_precise / sweep_area 两个派生子词条退场，
+//     本体 sweep 直接承接 map_cannon 形状）。带形状仍 3 条（throw / sweep / 火力覆盖）。
+check('生产词条总数 = 31', skillKeys.length, 31)
+check('带形状词条数 = 3（throw spread=1 / sweep 扇形 / 火力覆盖 rect）', shapedKeys.length, 3)
+check('无形状词条数 = 28（31 − 3）', plainKeys.length, 28)
 checkTrue('3 条带形状词条键符合生产事实',
-  ['throw', 'sweep_area', '火力覆盖'].every((k) => shapedKeys.includes(k)),
+  ['throw', 'sweep', '火力覆盖'].every((k) => shapedKeys.includes(k)),
   shapedKeys.join(', '))
 check('方向名映射逐字一致 skillExecutor.cjs:178–180', DIR_MAP,
   { right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6 })
@@ -474,7 +476,7 @@ let selfChecks = 0
 {
   const ufThrow = translateUniversalFields(skills.throw)
   const ufCover = translateUniversalFields(skills['火力覆盖'])
-  const ufSweep = translateUniversalFields(skills.sweep_area)
+  const ufSweep = translateUniversalFields(skills.sweep)
   // ★ M54 更正：throw.aoe.center 由画布绝对格 {8,8} 改为画布中心 {9,9} → 相对偏移 {0,0}。
   //   旧值 {-1,-1} 让落点覆盖整体偏一格，真实落点格反而没被覆盖（实测 3 个邻格只命中 1 个）。
   //   历史上中文键「投掷」center=null 不受影响，但 M49-B 合并后 throw 成为唯一存活条目，
@@ -499,15 +501,15 @@ let selfChecks = 0
       [Number(COVERAGE.aoe?.radius ?? 0), Number(COVERAGE.aoe?.spread ?? 0)], [0, 0]); selfChecks++
     check('火力覆盖 hasShape 识别显式 rect（旧 radius 为 0 仍算带形状）',
       hasShape(COVERAGE), true); selfChecks++
-    check('throw / sweep_area 无落库 aoe_mode，火力覆盖显式 rect',
-      [skills.throw, skills.sweep_area, COVERAGE].map((s) => s.aoe_mode || ''),
+    check('throw / sweep 无落库 aoe_mode，火力覆盖显式 rect',
+      [skills.throw, skills.sweep, COVERAGE].map((s) => s.aoe_mode || ''),
       ['', '', 'rect']); selfChecks++
   } else {
     // 数据层未切：仍完整断言旧态并显式标注「待数据层」，绝不静默假绿
     check('火力覆盖（数据层未切）沿用旧 radius 态 aoe_mode=aoe', ufCover.aoe_mode, 'aoe'); selfChecks++
     check('火力覆盖（数据层未切）旧 aoe_radius=2', ufCover.aoe_radius, 2); selfChecks++
     check('3 条带形状词条均无落库 aoe_mode（靠翻译层推断）',
-      [skills.throw, skills.sweep_area, COVERAGE].map((s) => s.aoe_mode || ''),
+      [skills.throw, skills.sweep, COVERAGE].map((s) => s.aoe_mode || ''),
       ['', '', '']); selfChecks++
     console.log('  ⏭ 待数据层：生产配置尚未切 aoe_mode=rect / aoe_rect=5×5 / 旧 radius=0；')
     console.log('    S1 旧态断言仍完整生效，F 段用内存样本真验 rect；数据层落地后本段自动切到 rect 口径。')
@@ -517,9 +519,9 @@ let selfChecks = 0
   // 本网 4 个原点对火力覆盖而言就是 4 个落点坐标（对齐后端 L1271），保持覆盖不删。
   check('火力覆盖.aoe_origin = target（形状原点=落点坐标）',
     COVERAGE.aoe_origin, 'target'); selfChecks++
-  check('sweep_area.aoe_mode = map_cannon', ufSweep.aoe_mode, 'map_cannon'); selfChecks++
-  check('sweep_area.mcShapes 仅 right(键 1)', Object.keys(ufSweep.mcShapes).sort(), ['1']); selfChecks++
-  check('sweep_area.right 偏移 [[1,0],[2,0],[3,0]]',
+  check('sweep.aoe_mode = map_cannon（M57 起由本体承接）', ufSweep.aoe_mode, 'map_cannon'); selfChecks++
+  check('sweep.mcShapes 仅 right(键 1)', Object.keys(ufSweep.mcShapes).sort(), ['1']); selfChecks++
+  check('sweep.right 偏移 [[1,0],[2,0],[3,0]]',
     ufSweep.mcShapes['1'].map((c) => [c.q, c.r]), [[1, 0], [2, 0], [3, 0]]); selfChecks++
 
   // hexDistanceCoord ≡ hexDistance 口径自证（抽样，坐实复刻用 hexDistance 忠实）
@@ -550,14 +552,14 @@ let selfChecks = 0
 
   // 地图炮：dir=1 命中 right 3 格（证明按 1–6 原值查表、未被 -1）；dir=2..6 现行结算空集
   for (const o of ORIGINS) {
-    const cur1 = currentShapeCells(skills.sweep_area, o, 1, BOUNDS)
-    check(`sweep_area dir=1 = origin+{1,0},{2,0},{3,0} @(${o.q},${o.r})`,
+    const cur1 = currentShapeCells(skills.sweep, o, 1, BOUNDS)
+    check(`sweep dir=1 = origin+{1,0},{2,0},{3,0} @(${o.q},${o.r})`,
       sortedKeys(cur1),
       [keyOf(o.q + 1, o.r), keyOf(o.q + 2, o.r), keyOf(o.q + 3, o.r)].sort())
     selfChecks++
     for (const d of [2, 3, 4, 5, 6]) {
-      check(`sweep_area dir=${d} 现行结算空集 @(${o.q},${o.r})`,
-        sortedKeys(currentShapeCells(skills.sweep_area, o, d, BOUNDS)), [])
+      check(`sweep dir=${d} 现行结算空集 @(${o.q},${o.r})`,
+        sortedKeys(currentShapeCells(skills.sweep, o, d, BOUNDS)), [])
       selfChecks++
     }
   }
@@ -710,9 +712,9 @@ let sensChecks = 0
   checkTrue('敏感度·半径 +1 篡改应被逐格比较抓到', !sameSet(clean, radBad),
     `干净 ${es.size} 格 / 篡改 ${new Set(cellKeys(radBad)).size} 格`)
   sensChecks++
-  // 偏移篡改：sweep_area 地图炮首格 q +1
-  const mcClean = currentShapeCells(skills.sweep_area, o, 1, BOUNDS)
-  const mcBad = currentShapeCells(skills.sweep_area, o, 1, BOUNDS, { offsetDelta: 1 })
+  // 偏移篡改：sweep 地图炮首格 q +1
+  const mcClean = currentShapeCells(skills.sweep, o, 1, BOUNDS)
+  const mcBad = currentShapeCells(skills.sweep, o, 1, BOUNDS, { offsetDelta: 1 })
   checkTrue('敏感度·偏移 +1 篡改应被逐格比较抓到', !sameSet(mcClean, mcBad))
   sensChecks++
 }
@@ -763,7 +765,7 @@ if (!HAS_ENUM) {
 //    ORIGINS 含 BOUNDARY_ORIGIN=(19,19)：主网已含 4 词条 × 6 方向 = 24 组边界组
 //    （2026-12-07：带形状 3→4，18→24 组）
 //    并逐格断言；此处补显式断言 + 打印边界组数：
-//      · sweep_area(handDrawn)：越界 3 格 q>19 原样保留（不裁剪），内核 ≡ 现行复刻；
+//      · sweep(handDrawn)：越界 3 格 q>19 原样保留（不裁剪），内核 ≡ 现行复刻；
 //      · throw(radius) / 火力覆盖(rect)：全部格裁剪到 [0,20)²，内核 ≡ 现行复刻。
 //    复刻逻辑保持不变（handDrawn 不裁剪；radius / rect 在 mapW×mapH 内展开）。
 // ---------------------------------------------------------------
@@ -774,11 +776,11 @@ if (!HAS_ENUM) {
 } else {
   const bo = BOUNDARY_ORIGIN
   const boundaryGroups = shapedKeys.length * DIRS.length
-  // ★ 2026-12-07：带形状词条 3→4（投掷 spread 0→1），边界组 18→24（4 词条 × 6 方向）；组数由 shapedKeys 计算，此处只更正文案。
-  console.log(`   边界原点 (${bo.q},${bo.r})：主网含 ${boundaryGroups} 组边界组（4 词条 × 6 方向），不再靠安全区规避 mapBounds 差异`)
-  // ① handDrawn 不裁剪：sweep_area dir=1 = origin+{1,0},{2,0},{3,0} = 3 格，含越界格
-  const curMc = currentShapeCells(skills.sweep_area, bo, 1, BOUNDS)
-  const resMc = Q.enumerateSkillHitCells(bo, skills.sweep_area, 1, 0, BOUNDS)
+  // ★ M57：带形状回到 3 条、总数 31，边界组 18（3 词条 × 6 方向）；组数由 shapedKeys 计算，此处只更正文案。
+  console.log(`   边界原点 (${bo.q},${bo.r})：主网含 ${boundaryGroups} 组边界组（${shapedKeys.length} 词条 × 6 方向），不再靠安全区规避 mapBounds 差异`)
+  // ① handDrawn 不裁剪：sweep dir=1 = origin+{1,0},{2,0},{3,0} = 3 格，含越界格
+  const curMc = currentShapeCells(skills.sweep, bo, 1, BOUNDS)
+  const resMc = Q.enumerateSkillHitCells(bo, skills.sweep, 1, 0, BOUNDS)
   check('边界·sweep handDrawn 现行结算 = 3 格（不裁剪）', curMc.length, 3)
   check('边界·sweep handDrawn 内核 = 3 格（不裁剪）', (resMc.cells || []).length, 3)
   check('边界·sweep handDrawn 内核 ≡ 现行（3 格不裁剪）', sortedKeys(resMc.cells), sortedKeys(curMc))

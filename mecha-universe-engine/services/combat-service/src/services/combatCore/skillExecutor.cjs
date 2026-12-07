@@ -307,6 +307,8 @@ class SkillExecutor {
                     // 文档 4.1「均摊取整（已定）：向上取整，最小 1」——默认 ceil，
                     // 仅显式写 'floor' 才回退旧口径。
                     rounding: String(cfg.aoe_split.rounding || 'ceil').toLowerCase() === 'floor' ? 'floor' : 'ceil',
+                    // ★ M57：'attack' = 均摊的是攻击力，均摊后仍走完整伤害管道（助攻/守护/抗性照常）
+                    base: String(cfg.aoe_split.base || ''),
                 }
                 : null,
 
@@ -1487,7 +1489,14 @@ class SkillExecutor {
         //   旧实现只能"每目标各打一份完整伤害"，无法表达"伤害 6 由全体均摊"。
         const split = uf.aoe_split;
         const splitTotal = split ? Number(split.total) || 0 : 0;
-        const useSplit = !!(split && splitTotal > 0 && hitUnits.length > 0);
+        // ★ M57：`split.base === 'attack'` —— 均摊的是**攻击力**，均摊后仍走完整伤害管道
+        //   （助攻 +3 / 守护 / 抗性 / 格挡照常，只有机动差按 skip_mobility 跳过）。
+        //   这是《词条设计》11.2 阶段⑤→⑥→⑦ 的顺序：伤害值（含均摊）→ 机动差 → 额外值。
+        //   旧 useSplit 分支把均摊值直接喂给 _applyMainPipeDefense，攻方增伤与状态锚点全被跳过，
+        //   属于"算得出数、算错了语义"。扫射按 4.1 合并成单条后走这条。
+        const splitOnAttack = !!(split && String(split.base || '') === 'attack');
+        const useSplit = !!(split && splitTotal > 0 && hitUnits.length > 0 && !splitOnAttack);
+        const attackShare = splitOnAttack ? this._aoeSplitShare(uf, hitUnits.length) : null;
         const splitWeights = useSplit && split.mode === 'weighted'
             ? hitUnits.map((u) => Math.max(1, Number(u.hp ?? u.current_hp ?? 1)))
             : null;
@@ -1499,6 +1508,7 @@ class SkillExecutor {
             let finalDamage = 0;
             let msg = null;
             let coverageDefense = null;
+            let damageFormula = null;
             if (fixedDamage) {
                 // 固定伤害只读 base_damage，不吃骰点、机动差、武器、地形或其它伤害修正。
                 finalDamage = Math.max(0, Number(uf.base_damage) || 0);
@@ -1521,15 +1531,31 @@ class SkillExecutor {
                 finalDamage = this._applyMainPipeDefense(finalDamage, unit, tu, uf);
                 msg = `${uf.label}: 均摊 ${finalDamage}`;
             } else {
-                const r = this._executeAttackSkill(skillType, unit, tu, uf, cfg, dice, heightBonus, heightDiff, context);
+                // ★ M57：均摊攻击力 + 完整管道（split.base='attack'）
+                const perHitUf = attackShare != null
+                    ? Object.assign({}, uf, {
+                        base_damage: attackShare,
+                        no_roll_mult: true,     // 均摊份额是定值，不吃骰点倍率（文档 4.1：不掷骰）
+                        skip_mobility: true,    // 文档 4.1/11.2⑥：不做机动值判定
+                        suppress_counter: true, // 范围结算不逐目标反击（同 M54）
+                    })
+                    : uf;
+                const r = this._executeAttackSkill(skillType, unit, tu, perHitUf, cfg, dice, heightBonus, heightDiff, context);
                 finalDamage = Number(r.final_damage) || 0;
-                msg = r.message;
+                msg = attackShare != null ? `${uf.label}: 均摊 ${finalDamage}` : r.message;
+                damageFormula = (r && r.formula) || null;
             }
             if (idx === 0) primaryFinal = finalDamage;
             const statusEffects = (uf.effects || [])
                 .filter(e => e && e.type === 'status' && this._effectTriggerMet(e, uf, unit, tu))
                 .map(e => ({ status: e.status, value: e.value, stacks: e.stacks || 1, duration: e.duration || 3 }));
-            const targetResult = { unitId: tu.id, q: tu.q, r: tu.r, finalDamage, statusEffects, message: msg };
+            const targetResult = {
+                unitId: tu.id, q: tu.q, r: tu.r, finalDamage, statusEffects, message: msg,
+                // ★ M57：与减益路径同口径 —— 友伤要能在战报里看出来，均摊份额要能解释数字来源
+                friendly: String(tu.faction ?? '') === String(unit.faction ?? ''),
+                ...(attackShare != null ? { split_share: attackShare } : {}),
+                ...(damageFormula ? { damageFormula } : {}),
+            };
             if (coverageDefense) {
                 targetResult.blockedBy = coverageDefense.blockedBy;
                 targetResult.coverageDefense = coverageDefense;
@@ -1551,7 +1577,16 @@ class SkillExecutor {
             targets,                    // 多目标汇总
             hit_count: targets.length,
             blocked_count: targets.filter((t) => t.blockedBy).length,
-            message: `${uf.label}: 命中 ${targets.length} 个目标${targets.some((t) => t.blockedBy) ? `，${targets.filter((t) => t.blockedBy).length} 个被排除防御抵挡` : ''}`
+            // ★ M57：均摊汇总与友军数（与减益路径同口径，战报要能解释「为什么只有这么点」）
+            ...(attackShare != null ? {
+                split_share: attackShare,
+                friendly_hit_count: targets.filter((t) => t.friendly).length,
+            } : {}),
+            message: attackShare != null
+                ? `${uf.label}: 命中 ${targets.length} 个目标`
+                    + (targets.some((t) => t.friendly) ? `（含 ${targets.filter((t) => t.friendly).length} 个友军）` : '')
+                    + `，各受 ${attackShare} 点均摊伤害`
+                : `${uf.label}: 命中 ${targets.length} 个目标${targets.some((t) => t.blockedBy) ? `，${targets.filter((t) => t.blockedBy).length} 个被排除防御抵挡` : ''}`
         };
         // 只有本发确实完成范围结算后才消耗整场一次；失败/越界/主语检查不会进入这里。
         if (onceBattleState && !purePreview) markMatchSkillUsed(onceBattleState, skillType);

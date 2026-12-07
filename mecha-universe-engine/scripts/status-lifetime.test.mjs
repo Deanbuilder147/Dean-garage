@@ -225,8 +225,10 @@ test('[8] 行为层·射程 +1：专注把 3 格词条推到 4 格，且射程�
       statusEffects: [], skills: [], _meta: {}, faction: 'earth',
     });
     const atk = mk('a', 0, 0);
-    const def = mk('d', 4, 0);   // 扫射·精准单体基准射程 3，4 格本打不到
-    const shoot = () => exec.executeUniversalSkill('sweep_precise', atk, def, {}, null, {});
+    const def = mk('d', 4, 0);   // 扫射（ranged 基准射程 3），4 格本打不到
+    // ★ M57：原样本 sweep_precise 已随「扫射取消掷骰」退场，改用本体 sweep ——
+    //   同为 ranged 类、基准射程同为 3，射程判定语义一致，无需改断言语义。
+    const shoot = () => exec.executeUniversalSkill('sweep', atk, def, {}, null, {});
 
     const before = shoot();
     const uf = exec._getUniversalFields('focused_fire');

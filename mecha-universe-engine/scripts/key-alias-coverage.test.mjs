@@ -93,8 +93,8 @@ const EXPECTED_OWNER = Object.freeze({
  */
 const EXEMPT_NULL_CANONICAL = Object.freeze([
   { key: 'demo_skill_x', reason: '编辑器示例占位条目，非设计词条' },
-  { key: 'sweep_precise', reason: 'sweep 骰点 1-3 分支派生子技能，由 trigger_entry 调度、不单独释放（绝不能删）' },
-  { key: 'sweep_area', reason: 'sweep 骰点 4-6 分支派生子技能，同上（绝不能删）' },
+  // ★ M57：sweep_precise / sweep_area 已随「扫射取消掷骰」整体退场（快照存 _meta.retired_skills），
+  //   不再是 skills 里的条目，故从豁免表移除 —— 留着会被「过期豁免」判死。
   { key: 'lucky', reason: '设计文档「幸运并入空投」：无独立英文标识，语义归 airdrop（正文待并入，见 S3）' },
 ]);
 
@@ -198,7 +198,8 @@ function checkCanonicalCoverage(cfg) {
   }
 
   // 34 + 29：条目总数封闭，防止「新增条目悄悄绕过映射层」
-  // ★ M49-B：43 → 36，豁免表 14 → 7；★ M50：36 → 34，7 → 5；★ M52：34 → 33，5 → 4。
+  // ★ M49-B：43 → 36，豁免表 14 → 7；★ M50：36 → 34，7 → 5；★ M52：34 → 33，5 → 4；
+  // ★ M57：33 → 31，豁免表 4 → 2（sweep_precise / sweep_area 退场，仅余 demo_skill_x / lucky）。
   assert.equal(
     entries(cfg).length,
     DOC_KEYS.length + EXEMPT_NULL_CANONICAL.length,
@@ -394,10 +395,11 @@ test('e · 全库无歧义（同层多条必抛错；跨层碰撞按显式优先
 });
 
 // ───────────────────────────── 附：可读性快照（非断言，便于对账） ─────────────────────────────
-test('附 · 打印 33 条 key → canonical_key → aliases 对账表', () => {
+test('附 · 打印 31 条 key → canonical_key → aliases 对账表', () => {
   const cfg = loadConfig();
   const rows = entries(cfg).map(([key, e]) => `${key} → ${e.canonical_key === null ? '(null)' : e.canonical_key} → [${(e.aliases || []).join(', ')}]`);
   console.log(`\n[对账表] 共 ${rows.length} 条\n${rows.join('\n')}\n`);
-  // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）
-  assert.equal(rows.length, 33, '条目数应为 33');
+  // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）；
+  // ★ M57：33 → 31（扫射按文档 4.1 取消掷骰，sweep_precise / sweep_area 退场）。
+  assert.equal(rows.length, 31, '条目数应为 31');
 });

@@ -284,8 +284,9 @@ test('契约清单·同名双表示归零（9→2→0），探针仍按全库 33
   const fromContract = pairs.map(p => p.name + ':' + p.keys.join(',')).sort();
   assert.deepStrictEqual(fromContract, actual, '契约清单的重复对必须与配置实际分组逐字一致');
   // R1 红线：展示层去重不得改变探针口径，探针始终读全库条目
-  assert.strictEqual(Object.keys(cfg.skills || {}).length, 33,
-    '探针必须仍按全库 33 条检查，不因前端折叠设计稿副本而漏检');
+  // ★ M57：33 → 31（扫射按文档 4.1 取消掷骰，sweep_precise / sweep_area 退场）
+  assert.strictEqual(Object.keys(cfg.skills || {}).length, 31,
+    '探针必须仍按全库 31 条检查，不因前端折叠设计稿副本而漏检');
 
   // 反恒真自证：构造假同名对必须被识别；抹掉源码证据时必须显式标记 inferred，
   // 不得静默把「推定」伪装成「已验证」。

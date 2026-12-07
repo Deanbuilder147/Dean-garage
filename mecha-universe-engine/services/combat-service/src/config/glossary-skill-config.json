@@ -61,6 +61,138 @@
           "modifier": "damage_reduction",
           "value": 2
         }
+      },
+      {
+        "key": "sweep_precise",
+        "retired_at": "2026-12-07",
+        "retired_by": "M57",
+        "why": "《词条设计-2026-12-07》4.1 取消掷骰：1-3 / 4-6 两个分支不存在了，承载它们的派生子词条随之退场",
+        "actual_owner": "sweep（已合并为单条：均摊伤害 + 跳过机动差 + 敌我双方）",
+        "snapshot": {
+          "key": "sweep_precise",
+          "name": "扫射·精准单体",
+          "canonical_key": null,
+          "aliases": [
+            "sweep_precise"
+          ],
+          "label": "扫射·精准单体",
+          "entryType": "skill",
+          "description": "扫射骰点 1-3 分支：精准命中单体，造成 2 点伤害。由 sweep 经 trigger_entry 调度，不单独释放。★伤害由技能链 base_damage 承载（经 DamagePipe 减伤/暴击），不再用 effect 直写 hp（引擎内直写对网关副本无效）。",
+          "category": "ranged",
+          "type": "ranged",
+          "action_type": "attack",
+          "base_damage": 2,
+          "attack_stat": "ranged",
+          "damage_kind": "kinetic",
+          "no_roll_mult": true,
+          "use_main_pipe": true,
+          "ap_cost": 1,
+          "target": {
+            "type": "SINGLE_ENEMY",
+            "filter": {
+              "unit_types": [],
+              "status": "none"
+            }
+          },
+          "timing": {
+            "trigger": "manual"
+          },
+          "roll": {
+            "mode": "none"
+          },
+          "cost": {
+            "ap": 1
+          },
+          "effects": [],
+          "tree": [],
+          "schema_version": 2,
+          "min_range": 1,
+          "bonus_range": 0,
+          "aoe": {
+            "center": null,
+            "spread": 0,
+            "radius": 0
+          },
+          "map_cannon": {
+            "directions": {}
+          }
+        }
+      },
+      {
+        "key": "sweep_area",
+        "retired_at": "2026-12-07",
+        "retired_by": "M57",
+        "why": "《词条设计-2026-12-07》4.1 取消掷骰：1-3 / 4-6 两个分支不存在了，承载它们的派生子词条随之退场",
+        "actual_owner": "sweep（已合并为单条：均摊伤害 + 跳过机动差 + 敌我双方）",
+        "snapshot": {
+          "key": "sweep_area",
+          "name": "扫射·范围均摊",
+          "canonical_key": null,
+          "aliases": [
+            "sweep_area"
+          ],
+          "label": "扫射·范围均摊",
+          "entryType": "skill",
+          "description": "扫射骰点 4-6 分支：沿一个方向直线扫射 3 格，对每个命中目标各造成 2 点伤害（各目标独立经 DamagePipe 结算）。由 sweep 经 trigger_entry 调度。★走技能链 _executeAreaSkill（map_cannon 形状→逐目标结算→targets[]→网关逐目标写回）；AOE 形状为静态配置，友军不参与命中（2026-12-01 设计决策：Dean 确认，此项已定稿，不再待确认）。",
+          "category": "ranged",
+          "type": "ranged",
+          "action_type": "attack",
+          "base_damage": 2,
+          "attack_stat": "ranged",
+          "damage_kind": "kinetic",
+          "no_roll_mult": true,
+          "use_main_pipe": true,
+          "ap_cost": 1,
+          "aoe_split": {
+            "mode": "equally",
+            "total": 6,
+            "min_per_target": 0
+          },
+          "target": {
+            "type": "AREA_ENEMY",
+            "filter": {
+              "unit_types": [],
+              "status": "none"
+            }
+          },
+          "timing": {
+            "trigger": "manual"
+          },
+          "roll": {
+            "mode": "none"
+          },
+          "cost": {
+            "ap": 1
+          },
+          "effects": [],
+          "tree": [],
+          "schema_version": 2,
+          "min_range": 1,
+          "bonus_range": 0,
+          "aoe": {
+            "center": null,
+            "spread": 0,
+            "radius": 0
+          },
+          "map_cannon": {
+            "directions": {
+              "right": [
+                [
+                  1,
+                  0
+                ],
+                [
+                  2,
+                  0
+                ],
+                [
+                  3,
+                  0
+                ]
+              ]
+            }
+          }
+        }
       }
     ]
   },
@@ -342,54 +474,37 @@
         "sweep"
       ],
       "name_en": "Sweep",
-      "description": "掷 1d6 分支调度：1-3 →「扫射·精准单体」；4-6 →「扫射·范围均摊」。分支的结算目标/效果/伤害分别在基础词条侧承载，增强或减弱只需改基础词条数值，不动核心与分支结构。",
+      "description": "对命中区域内所有单位（敌我双方）均摊伤害；伤害计算不做机动值判定（跳过机动差）。由「1-3 单体 / 4-6 范围」的掷骰分支合并而来（《词条设计-2026-12-07》4.1 取消掷骰）。",
       "ap_cost": 0,
       "category": "ranged",
       "min_range": 1,
       "damage_kind": "kinetic",
       "attack_stat": "ranged",
-      "action_type": "passive",
-      "base_damage": 0,
-      "__segment_model__": true,
-      "roll": {
-        "mode": "dice",
-        "dice_type": "1d6",
-        "segments": [
-          {
-            "lower": 1,
-            "upper": 3,
-            "label": "精准单体",
-            "effects": [
-              {
-                "type": "trigger_entry",
-                "atom_key": "trigger_entry",
-                "entry_key": "sweep_precise",
-                "entry_type": "skill",
-                "semantic": "B_ENTRY"
-              }
-            ]
-          },
-          {
-            "lower": 4,
-            "upper": 6,
-            "label": "范围均摊",
-            "effects": [
-              {
-                "type": "trigger_entry",
-                "atom_key": "trigger_entry",
-                "entry_key": "sweep_area",
-                "entry_type": "skill",
-                "semantic": "B_ENTRY"
-              }
-            ]
-          }
-        ],
-        "sides": 6
-      },
+      "action_type": "attack",
+      "base_damage": 2,
       "engine_meta": {
         "model": "segment_dispatch",
         "refactored_at": "2026-09-23",
-        "note": "分支效果改为 trigger_entry 调度独立基础词条（sweep_precise / sweep_area）。两分支各自独立结算目标与伤害；调参（增强/减弱）只需改基础词条的 flat_value / total_damage，不动核心引擎与分支结构。"
+        "note": "分支效果改为 trigger_entry 调度独立基础词条（sweep_precise / sweep_area）。两分支各自独立结算目标与伤害；调参（增强/减弱）只需改基础词条的 flat_value / total_damage，不动核心引擎与分支结构。",
+        "type": "active",
+        "label": "扫射",
+        "category": "ranged",
+        "description": "对命中区域内所有单位（敌我双方）均摊伤害；伤害计算不做机动值判定（跳过机动差）。由「1-3 单体 / 4-6 范围」的掷骰分支合并而来（《词条设计-2026-12-07》4.1 取消掷骰）。",
+        "no_roll_mult": true,
+        "skip_mobility": true,
+        "aoe_origin": "self",
+        "aoe_target_filter": "all",
+        "aoe_split": {
+          "mode": "equally",
+          "total": 6,
+          "rounding": "ceil",
+          "min_per_target": 1,
+          "base": "attack"
+        },
+        "_note": {
+          "merge": "M57 按《词条设计》4.1 合并：删除 1-3/4-6 掷骰分支，统一为「敌我双方均摊 + 跳过机动差」",
+          "shape": "形状仍是 map_cannon 的 right 组（仅正右有范围）。真扇形需内核 sector 枚举 + 方向约定修正，属地图批；射程同步收 2 须与形状同批"
+        }
       },
       "schema_version": 2,
       "tree": [
@@ -400,17 +515,6 @@
               "type": "trigger",
               "atom_key": "pre_attack",
               "attack_type": "ranged"
-            }
-          ]
-        },
-        {
-          "phase": "ROLL",
-          "atoms": [
-            {
-              "type": "roll_segment",
-              "atom_key": "roll_segments",
-              "method": "dice",
-              "sides": 6
             }
           ]
         },
@@ -431,9 +535,11 @@
       },
       "conditions": [],
       "target": {
-        "shape": "single",
-        "range": 3,
-        "count": 1
+        "type": "AREA_ENEMY",
+        "filter": {
+          "unit_types": [],
+          "status": "none"
+        }
       },
       "cost": {
         "ap": 0,
@@ -537,7 +643,44 @@
             "sides": 6
           }
         }
-      }
+      },
+      "no_roll_mult": true,
+      "skip_mobility": true,
+      "aoe_origin": "self",
+      "aoe_target_filter": "all",
+      "aoe_split": {
+        "mode": "equally",
+        "total": 6,
+        "rounding": "ceil",
+        "min_per_target": 1,
+        "base": "attack"
+      },
+      "aoe": {
+        "center": null,
+        "spread": 0,
+        "radius": 0
+      },
+      "map_cannon": {
+        "directions": {
+          "right": [
+            [
+              1,
+              0
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              3,
+              0
+            ]
+          ]
+        }
+      },
+      "needs_engine_feature": [
+        "aoe_shape_sector: 扇形/锥形内核枚举（当前只有正右 3 格直线，属地图批）"
+      ]
     },
     "throw": {
       "entryType": "skill",
@@ -2244,124 +2387,6 @@
         "limit_scope": "MATCH"
       },
       "effects": []
-    },
-    "sweep_precise": {
-      "key": "sweep_precise",
-      "name": "扫射·精准单体",
-      "canonical_key": null,
-      "aliases": [
-        "sweep_precise"
-      ],
-      "label": "扫射·精准单体",
-      "entryType": "skill",
-      "description": "扫射骰点 1-3 分支：精准命中单体，造成 2 点伤害。由 sweep 经 trigger_entry 调度，不单独释放。★伤害由技能链 base_damage 承载（经 DamagePipe 减伤/暴击），不再用 effect 直写 hp（引擎内直写对网关副本无效）。",
-      "category": "ranged",
-      "type": "ranged",
-      "action_type": "attack",
-      "base_damage": 2,
-      "attack_stat": "ranged",
-      "damage_kind": "kinetic",
-      "no_roll_mult": true,
-      "use_main_pipe": true,
-      "ap_cost": 1,
-      "target": {
-        "type": "SINGLE_ENEMY",
-        "filter": {
-          "unit_types": [],
-          "status": "none"
-        }
-      },
-      "timing": {
-        "trigger": "manual"
-      },
-      "roll": {
-        "mode": "none"
-      },
-      "cost": {
-        "ap": 1
-      },
-      "effects": [],
-      "tree": [],
-      "schema_version": 2,
-      "min_range": 1,
-      "bonus_range": 0,
-      "aoe": {
-        "center": null,
-        "spread": 0,
-        "radius": 0
-      },
-      "map_cannon": {
-        "directions": {}
-      }
-    },
-    "sweep_area": {
-      "key": "sweep_area",
-      "name": "扫射·范围均摊",
-      "canonical_key": null,
-      "aliases": [
-        "sweep_area"
-      ],
-      "label": "扫射·范围均摊",
-      "entryType": "skill",
-      "description": "扫射骰点 4-6 分支：沿一个方向直线扫射 3 格，对每个命中目标各造成 2 点伤害（各目标独立经 DamagePipe 结算）。由 sweep 经 trigger_entry 调度。★走技能链 _executeAreaSkill（map_cannon 形状→逐目标结算→targets[]→网关逐目标写回）；AOE 形状为静态配置，友军不参与命中（2026-12-01 设计决策：Dean 确认，此项已定稿，不再待确认）。",
-      "category": "ranged",
-      "type": "ranged",
-      "action_type": "attack",
-      "base_damage": 2,
-      "attack_stat": "ranged",
-      "damage_kind": "kinetic",
-      "no_roll_mult": true,
-      "use_main_pipe": true,
-      "ap_cost": 1,
-      "aoe_split": {
-        "mode": "equally",
-        "total": 6,
-        "min_per_target": 0
-      },
-      "target": {
-        "type": "AREA_ENEMY",
-        "filter": {
-          "unit_types": [],
-          "status": "none"
-        }
-      },
-      "timing": {
-        "trigger": "manual"
-      },
-      "roll": {
-        "mode": "none"
-      },
-      "cost": {
-        "ap": 1
-      },
-      "effects": [],
-      "tree": [],
-      "schema_version": 2,
-      "min_range": 1,
-      "bonus_range": 0,
-      "aoe": {
-        "center": null,
-        "spread": 0,
-        "radius": 0
-      },
-      "map_cannon": {
-        "directions": {
-          "right": [
-            [
-              1,
-              0
-            ],
-            [
-              2,
-              0
-            ],
-            [
-              3,
-              0
-            ]
-          ]
-        }
-      }
     },
     "反击": {
       "key": "反击",

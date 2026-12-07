@@ -16,7 +16,7 @@
  *   4. aoe_dir 1–6 原值透传、绝不被 -1；mapBounds 从 context.map 透传（缺省 20）
  *   5. 内核不可用 / 抛错 / require 抛错 / 返回结构异常 → 回退现行算法、结算不中断、
  *      只记 { error, source:'legacy' }，结算结果与基线逐项一致
- *   6. 30 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
+ *   6. 28 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
  *   7. 【反转】静态 + 动态守卫：hitSet 必须消费 settlementCells（内核结果）、
  *      不得再消费现行 shapeCells；方向不 -1；cfg / uf / context 其他字段不变
  *   8. 【条件】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells 的 4×6 逐格相等
@@ -74,7 +74,7 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //   7b9a0c5757ad1a9db3c0415bf4b24f3e → 2026-12-07 受控变更（M47 用户裁决：
 //     「确保每回合自动刷新 2ap，除了『再动』技能或者裁判调整应该没有第四种方式增加 ap」）：
 //     只改 3 条词条的 ap 消耗，0 → 1，共 6 个字段（ap_cost 与 cost.ap 各一处，两处必须同改）：
-//       ① sweep_precise（扫射·精准单体）② sweep_area（扫射·范围均摊）③ 补给_双槽
+//       ① sweep_precise（扫射·精准单体）② sweep_area（扫射·范围均摊，M57 起并入 sweep 本体）③ 补给_双槽
 //     理由：这三条是主动类（attack / buff），消耗 0 点等于「无限放」，
 //       会让「每回合 2 点」这条规则形同虚设。门禁 scripts/ap-economy.test.mjs 第 [3] 段钉死。
 //     **未改任何主键 / 名称 / 射程 / 形状 / 目标过滤字段。**
@@ -100,10 +100,13 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = 'c2aca42d4e016cac384c0e3e75a6c024';
+const CONFIG_MD5 = '1da08a1ce1ce555ab5756ad940709244';
 // ★ 受控变更 2026-12-07（M56）：278a9437… → c2aca42d…
 //   内容：投掷开启友伤（文档 4.2「对命中区域内敌我双方均摊伤害」）——
 //     aoe_target_filter: 'all'（engine_meta 同步），needs_engine_feature 清空。
+// ★ 受控变更 2026-12-07（M57）：c2aca42d… → 1da08a1c…
+//   内容：扫射按文档 4.1 取消掷骰合并成单条 —— sweep 承接 map_cannon 形状 + 均摊 + 跳过机动差 +
+//     aoe_target_filter:'all'；sweep_precise / sweep_area 退场（快照存 _meta.retired_skills）。
 //   只动 throw 一条，其余 32 条零字段变化。
 // ★ 受控变更 2026-12-07（M53）：86409eb9… → 76879cd7…
 //   内容：专注补上文档 6.4 的「下个攻击射程 +1」——effects[] 增一条
@@ -188,7 +191,8 @@ const ALL_KEYS = Object.keys(RAW.skills || {});
 // ★ 2026-12-07：投掷 aoe.spread 0→1（用户裁决「半径 2→1、减益可复数命中」）
 //   → 它成为第 4 条带形状词条；中英双份 throw / 投掷 都进带形状集合。
 // ★ M50：中文键「投掷」已并入 throw，带形状集合回到 3 条（throw / sweep_area / 火力覆盖）
-const SHAPED_KEYS = ['throw', 'sweep_area', '火力覆盖'];
+// ★ M57：sweep_precise / sweep_area 退场，本体 sweep 直接承接 map_cannon，带形状仍 3 条。
+const SHAPED_KEYS = ['throw', 'sweep', '火力覆盖'];
 const UNSHAPED_KEYS = ALL_KEYS.filter(k => !SHAPED_KEYS.includes(k));
 const DIRS = [1, 2, 3, 4, 5, 6];
 
@@ -352,11 +356,11 @@ function settlementSnapshot(result) {
 }
 
 // ───────────────── 测试 1：43 条拆分 + MD5 红线 + getHexKey 口径 ─────────────────
-test('T1 33 条 = 3 带形状 + 30 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
-    // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性退场），无形状 30
-    assert.equal(ALL_KEYS.length, 33, '生产词条总数 33');
+test('T1 31 条 = 3 带形状 + 28 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
+    // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性退场）；★ M57：33 → 31（扫射合并），无形状 28
+    assert.equal(ALL_KEYS.length, 31, '生产词条总数 31');
     assert.equal(SHAPED_KEYS.length, 3);
-    assert.equal(UNSHAPED_KEYS.length, 30);
+    assert.equal(UNSHAPED_KEYS.length, 28);
     for (const k of SHAPED_KEYS) assert.ok(ALL_KEYS.includes(k), `带形状词条 ${k} 必须在配置中`);
 
     const md5 = crypto.createHash('md5').update(fs.readFileSync(CONFIG_PATH)).digest('hex');
@@ -510,7 +514,7 @@ test('T4 aoe_dir 1-6 原值透传不被 -1；mapBounds 取 context.map（缺省�
 
 // ───────────────── 测试 5：容错（require 失败 / 内核抛错 / 返回异常） ─────────────────
 test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：回退现行算法，结算不中断且逐项一致', () => {
-    const key = 'sweep_area';
+    const key = 'sweep';
     const dir = 1;   // 该词条仅方向 1 有形状（3 格），结算链最复杂（带 aoe_split）
     let sc = makeScenario(key, dir);
     installKernel(() => sc.expected.map(c => ({ q: c.q, r: c.r })));
@@ -561,8 +565,8 @@ test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：回退现行
 });
 
 // ───────────────── 测试 6：39 条无形状词条不产格 + 主目标保底 ─────────────────
-test('T6 30 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
-    assert.equal(UNSHAPED_KEYS.length, 30);
+test('T6 28 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
+    assert.equal(UNSHAPED_KEYS.length, 28);
     for (const key of UNSHAPED_KEYS) {
         const sc = makeScenario(key, 1);
         assert.equal(sc.expected.length, 0, `${key} 现行 shapeCells 必须为空`);
@@ -666,8 +670,8 @@ test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行
 // ───────────────── 测试 9：贴边原点（主代理裁定 mapBounds 仅 radius 生效） ─────────────────
 test('T9 贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 格，hitUnits 由内核产生', (t) => {
     const map = { width: 20, height: 20 };
-    const coords = { unit: { q: 18, r: 17 } };   // sweep_area 为 self 基准 → originUnit = unit
-    const sc = makeScenario('sweep_area', 1, map, coords);
+    const coords = { unit: { q: 18, r: 17 } };   // sweep 为 self 基准 → originUnit = unit
+    const sc = makeScenario('sweep', 1, map, coords);
 
     // 现行 L1156-1161 handDrawn 不做边界裁剪：right 三格含 2 个越界格，仍进 hitSet
     assert.deepEqual(sc.expected.map(c => `${c.q},${c.r}`), ['19,17', '20,17', '21,17']);
@@ -696,7 +700,7 @@ test('T9 贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 
     const baseline = settlementSnapshot(result);
 
     // ★ 反转：内核若被裁成 1 格 → 结算必须跟着变（第一类里「不变」，第二类里「变」）
-    const scBad = makeScenario('sweep_area', 1, map, coords);
+    const scBad = makeScenario('sweep', 1, map, coords);
     installKernel(() => [{ q: 19, r: 17 }]);
     const bad = runArea(scBad);
     assert.equal(bad.parity.equal, false, '被裁剪的内核应被检出不等');
@@ -716,7 +720,7 @@ test('T9 贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 
     if (kq && typeof kq.enumerateSkillHitCells === 'function') {
         const realCells = kq.enumerateSkillHitCells(sc.originUnit, sc.cfg, 1, 0, map).cells;
         if (realCells.length === 3) {
-            const scReal = makeScenario('sweep_area', 1, map, coords);
+            const scReal = makeScenario('sweep', 1, map, coords);
             const rr = runArea(scReal);
             assert.equal(rr.parity.equal, true, 'A 组修正落地后真内核贴边也应逐格相等');
             assert.equal(rr.parity.shadow, 3);
@@ -747,7 +751,7 @@ test('T10 切换点自证：接管语句在 try 内；相等 / 空集 / 异常�
     assert.ok(catchAt > assignAt && hitSetAt > catchAt,
         'catch 兜底与 hitSet 消费必须依次位于接管之后');
 
-    const key = 'sweep_area';
+    const key = 'sweep';
     const dir = 1;
 
     // ① 内核 ≡ 现行：走内核，结算行为零变化

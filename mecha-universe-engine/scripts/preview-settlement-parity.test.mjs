@@ -229,7 +229,7 @@ for (const spec of SPECS) {
 // C. 敏感度自证（内置负例）：比较器必须能抓到「单格偏移」
 // ---------------------------------------------------------------
 {
-  const spec = SPECS.find((s) => s.id.startsWith('skill:sweep_area.mc')) || SPECS.find((s) => s.kind === 'mapcannon')
+  const spec = SPECS.find((s) => s.id.startsWith('skill:sweep.mc')) || SPECS.find((s) => s.kind === 'mapcannon')
   const target = TARGETS[0]
   const dir = 1
   const settled = settledCells(spec, target, dir)
@@ -333,7 +333,7 @@ if (process.env.BATTLE_API_BASE) {
   try {
     const payload = {
       attackerId: 'parity-probe', targetId: 'parity-target',
-      skillId: spec.source === 'glossary' ? spec.id.split(':')[1].split('.')[0] : 'sweep_area',
+      skillId: spec.source === 'glossary' ? spec.id.split(':')[1].split('.')[0] : 'sweep',
       // 路由透传边界：aoe_dir 保留 1–6 原值（此处 dir=1），绝不做 dir-1 转换
       aoe_dir: dir, aoe_origin: 'target', targetPos: { q: target.q, r: target.r },
     }

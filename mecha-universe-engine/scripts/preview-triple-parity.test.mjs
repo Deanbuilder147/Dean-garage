@@ -17,7 +17,7 @@
  * 覆盖面
  * ------
  *   - radius（throw，aoe.spread=2）
- *   - mapcannon/handDrawn 扇形（sweep_area，directions.right）
+ *   - mapcannon/handDrawn 扇形（sweep，directions.right；M57 起由 sweep 本体承接）
  *   - rect 矩形（火力覆盖，aoe_mode='rect' 5×5）
  *   - 单体无形状（专注射击 → 内核空集 → 预览按契约回退到主目标格）
  *   六个方向 1..6 全部触碰。
@@ -97,7 +97,7 @@ const DIRS = [1, 2, 3, 4, 5, 6]
 const ORIGINS = [{ q: 15, r: 15 }, { q: 12, r: 18 }]
 const SHAPE_SKILLS = [
   { key: 'throw', label: 'radius(throw spread1)' },
-  { key: 'sweep_area', label: 'mapcannon(sweep_area)' },
+  { key: 'sweep', label: 'mapcannon(sweep)' },
   { key: '火力覆盖', label: 'rect(火力覆盖 5x5)' },
   { key: '狙击', label: 'single(狙击)' },
 ]
@@ -156,8 +156,8 @@ const exec = new SkillExecutorClass()
 function mkUnit(id, q, r, faction) {
   return { id, q, r, hp: 100, max_hp: 100, attack: 10, melee: 10, ranged: 10, defense: 5, mobility: 5, faction, skills: [], statusEffects: [], size: 'm' }
 }
-// 结算 AOE 分支当前只对 action_type==='attack' 且带形状的词条触发；sweep_area 是最小稳定样本。
-const SETTLE_KEY = 'sweep_area'
+// 结算 AOE 分支当前只对 action_type==='attack' 且带形状的词条触发；sweep 是最小稳定样本（M57 合并后本体自带形状）。
+const SETTLE_KEY = 'sweep'
 const settleEntry = SKILLS[SETTLE_KEY]
 let g2 = 0
 for (const dir of DIRS) {
@@ -224,11 +224,11 @@ for (const dir of DIRS) {
 // ---------------------------------------------------------------
 console.log('\n[E] 敏感度负例（证明断言非恒真）')
 {
-  const entry = SKILLS.sweep_area
+  const entry = SKILLS.sweep
   const dir = 1
   const cells = KQ.enumerateSkillHitCells({ q: 15, r: 15 }, entry, dir, 0, BOUNDS).cells
   const mutated = mutateOneCell(cells, cells)
-  checkTrue('干净样本应相等', cellsEqual(cells, cells), 'sweep_area dir1')
+  checkTrue('干净样本应相等', cellsEqual(cells, cells), 'sweep dir1')
   checkTrue('偏移 1 格必须变红', !cellsEqual(mutated, cells), `仅偏移: ${JSON.stringify(diffCells(mutated, cells).onlyA)}`)
   const dir2 = KQ.enumerateSkillHitCells({ q: 15, r: 15 }, entry, 2, 0, BOUNDS).cells
   checkTrue('方向 1 与 2 形状必须不同（方向真实生效）', !cellsEqual(cells, dir2), `dir1=${cells.length} dir2=${dir2.length}`)
