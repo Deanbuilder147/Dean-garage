@@ -979,10 +979,14 @@ class SkillExecutor {
         //   助攻 damage_dealt/damage_bonus/3；此前一律 +value 会让「开守护反而更疼」。
         //   本块覆盖上文「damage_taken 一律易伤」的旧口径；damagePipe / skillExecutor
         //   两侧逐行等价，S3 合并单通道时只需搬一份。
+        // ★ M50 修正：状态实例的方向字段落在 action_type —— buffManager.buildStatusInstance
+        //   把 uf.modifier 写进的是 action_type，实例上并没有 modifier 键。原来只读 modifier，
+        //   于是「守护 / 抗性」这类 damage_reduction 状态被判成正向加伤（实测：开守护 10 → 15）。
+        //   现两处都读 modifier ?? action_type，减伤方向才真正生效。两文件仍逐行等价。
         const signedStatusValue = (b) => {
             const v = Number(b && b.value) || 0;
-            return String((b && b.modifier) || '').toLowerCase().includes('reduction')
-                ? -Math.abs(v) : v;
+            const dir = String((b && (b.modifier || b.action_type)) || '').toLowerCase();
+            return dir.includes('reduction') ? -Math.abs(v) : v;
         };
         const damageDealtBonus = _attackerDamageDealt.reduce((s, b) => s + signedStatusValue(b), 0);
         const damageTakenBonus = _defenderDamageTaken.reduce((s, b) => s + signedStatusValue(b), 0);

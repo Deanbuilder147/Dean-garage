@@ -181,7 +181,8 @@ test('D17 方向断言④：无状态 → 0（行为零变化，D14 基线不动
 });
 
 test('D17 反向护栏：投掷 damage_taken/vulnerability/5 仍为 +5（非 reduction 不得被误改成减伤）', () => {
-    assertDirection({ name: '投掷', skillKey: '投掷', appliesOn: 'damage_taken', side: 'defender', value: 5, expected: 5 });
+    // M50：中文 archival 键「投掷」已并入 throw.design_record，运行条目改用英文键取样
+    assertDirection({ name: '投掷', skillKey: 'throw', appliesOn: 'damage_taken', side: 'defender', value: 5, expected: 5 });
 });
 
 test('D17 源码层：damagePipe / skillExecutor 的 D17 块逐行等价，公式常数与 mobility 口径未动', () => {

@@ -456,15 +456,13 @@ console.log(`   主网 = ${shapedKeys.length} × ${DIRS.length} × ${ORIGINS.len
 // ---------------------------------------------------------------
 // S0. 筛选自证（恒执行，不依赖被测函数）
 // ---------------------------------------------------------------
-// ★ M49-B（2026-12-07）：43 → 36（合并 7 组中英双份，中文键删除，档案收进 design_record）。
-//   带形状仍是 4 条（throw / 投掷 / sweep_area / 火力覆盖 —— 投掷 属待 S3 保留项，未删）。
-//   不是放宽断言：键集合反而变严，多断言一条「投掷 必须在带形状集合里」。
-check('生产词条总数 = 36', skillKeys.length, 36)
-// ★ 2026-12-07 期望值变更：投掷（中文主键）aoe.spread 0→1 → 带形状 3→4。
-check('带形状词条数 = 4（投掷 于 2026-12-07 由 spread=0 改 1）', shapedKeys.length, 4)
-check('无形状词条数 = 32（43→36 合并后：36 − 4）', plainKeys.length, 32)
-checkTrue('4 条带形状词条键符合生产事实',
-  ['throw', '投掷', 'sweep_area', '火力覆盖'].every((k) => shapedKeys.includes(k)),
+// ★ M49-B（2026-12-07）：43 → 36（合并 7 组中英双份）；★ M50：36 → 34（投掷 / 专注射击 并入英文条目）。
+//   带形状回到 3 条（throw / sweep_area / 火力覆盖）：中文键「投掷」已并入 throw，不再单独成条。
+check('生产词条总数 = 34', skillKeys.length, 34)
+check('带形状词条数 = 3（throw spread=1 / sweep_area 扇形 / 火力覆盖 rect）', shapedKeys.length, 3)
+check('无形状词条数 = 31（34 − 3）', plainKeys.length, 31)
+checkTrue('3 条带形状词条键符合生产事实',
+  ['throw', 'sweep_area', '火力覆盖'].every((k) => shapedKeys.includes(k)),
   shapedKeys.join(', '))
 check('方向名映射逐字一致 skillExecutor.cjs:178–180', DIR_MAP,
   { right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6 })
@@ -644,16 +642,17 @@ for (const k of shapedKeys) {
 //     ★ rect 与 radius 都是「方向无关、每方向非空」，故计数公式不变。
 // ---------------------------------------------------------------
 if (HAS_ENUM) {
-  // 随 ORIGINS.length 自动调整：3 条方向无关形状(throw 靶心 / 投掷 靶心 / 火力覆盖 rect)
+  // 随 ORIGINS.length 自动调整：2 条方向无关形状(throw 靶心 / 火力覆盖 rect)
   // 全方向全原点 + sweep dir1 全原点 = 非空；sweep dir2–6 全原点 = 空集。
   // ★ 2026-12-07：方向无关形状 2→3（投掷 spread 0→1 后成为第 3 条），系数 2→3，
   //   非空组 52→76（=3×6×4+4）。公式形式不变，只更正事实性常量。
-  const expNonEmpty = 3 * DIRS.length * ORIGINS.length + ORIGINS.length
+  // ★ M50：方向无关形状回到 2 条（throw 靶心 / 火力覆盖 rect）；投掷 已并入 throw。
+  const expNonEmpty = 2 * DIRS.length * ORIGINS.length + ORIGINS.length
   const expEmpty = (DIRS.length - 1) * ORIGINS.length
   check('主网总组数 = 非空组 + 空集组', nonEmptyGroups + emptyGroups, parityGroups)
   checkTrue('至少存在非空组（防空洞）', nonEmptyGroups > 0, `非空 ${nonEmptyGroups} / 空集 ${emptyGroups}`)
   checkTrue('确实覆盖空集组（0≡0 未跳过、未判失败）', emptyGroups > 0, `空集 ${emptyGroups} 组`)
-  check('非空组数 = 3 靶心×6向×N原点 + sweep dir1×N原点', nonEmptyGroups, expNonEmpty)
+  check('非空组数 = 2 靶心×6向×N原点 + sweep dir1×N原点', nonEmptyGroups, expNonEmpty)
   check('空集组数 = sweep dir2–6(5)×N原点', emptyGroups, expEmpty)
   checkTrue('非空组累计格数 > 0', nonEmptyCells > 0, `累计 ${nonEmptyCells} 格`)
   holeChecks += 6

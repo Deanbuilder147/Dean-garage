@@ -81,14 +81,15 @@ const EXPECTED_OWNER = Object.freeze({
 /**
  * 允许 canonical_key = null 的条目登记表（**每项必须写理由**，禁止无理由豁免）。
  *
- * 2026-12-07 M49-B 起为 7 条（36 − 29 = 7）。
+ * 2026-12-07 M49-B 起为 7 条（36 − 29 = 7）；★ M50 起为 5 条（34 − 29 = 5）。
  *
  * ★ M49-B（用户裁决「遇到中英双份就删掉、以文档为准」）执行结果：
  *   - 7 组「设计档案 / 运行实现」双份已合并：中文侧的档案（说明 / 射程文案 / 结算条件 /
  *     还缺哪个引擎能力）整份收进英文条目的 `design_record.source_snapshot`，中文键随之删除。
  *     中文名改由 name 层解析回英文实现条目（见 MERGED_NAME_OWNER）。
- *   - 2 组**故意保留**（投掷 / 专注射击）：其中文侧 `roll.segments` 含 live `applies_on`，
- *     会被 /skill 真实执行，删掉即行为回退，留待 S3「双骰子模型归一」。
+ *   - M50 补完最后 2 组（投掷 / 专注射击）：按《词条设计-2026-12-07》4.2 / 6.4
+ *     取消掷骰分支、把效果写成单一状态后并入英文条目，双骰子模型问题随之消失。
+ *     投掷 → throw、专注射击（现名「专注」）→ focused_fire，见 MERGED_NAME_OWNER。
  */
 const EXEMPT_NULL_CANONICAL = Object.freeze([
   { key: 'demo_skill_x', reason: '编辑器示例占位条目，非设计词条' },
@@ -96,8 +97,6 @@ const EXEMPT_NULL_CANONICAL = Object.freeze([
   { key: 'sweep_area', reason: 'sweep 骰点 4-6 分支派生子技能，同上（绝不能删）' },
   { key: 'lucky', reason: '设计文档「幸运并入空投」：无独立英文标识，语义归 airdrop（正文待并入，见 S3）' },
   { key: '抗性', reason: '设计文档「抗性并入核心」：无独立英文标识' },
-  { key: '投掷', reason: '待 S3：中文侧 roll.segments 含 damage_taken/mobility 两条 live applies_on，/skill 真实执行；与英文 throw 是两套骰子模型，需先定模型再合并' },
-  { key: '专注射击', reason: '待 S3：中文侧 roll.segments 含 damage_dealt 两条 live applies_on，同上' },
 ]);
 
 /**
@@ -108,6 +107,9 @@ const EXEMPT_NULL_CANONICAL = Object.freeze([
  * 一旦某条 name 写错或被别名劫持，用户点「格挡」就会解析不到 —— 直接功能失效。
  */
 const MERGED_NAME_OWNER = Object.freeze({
+  投掷: 'throw',
+  专注射击: 'focused_fire',
+  专注: 'focused_fire',
   格挡: 'block',
   斩杀: 'execute',
   决斗: 'duel',
@@ -197,7 +199,7 @@ function checkCanonicalCoverage(cfg) {
   }
 
   // 34 + 29：条目总数封闭，防止「新增条目悄悄绕过映射层」
-  // ★ M49-B：43 → 36（合并 7 组双份），豁免表 14 → 7，等式随之收敛。
+  // ★ M49-B：43 → 36，豁免表 14 → 7；★ M50：36 → 34，豁免表 7 → 5，等式随之收敛。
   assert.equal(
     entries(cfg).length,
     DOC_KEYS.length + EXEMPT_NULL_CANONICAL.length,
@@ -393,10 +395,10 @@ test('e · 全库无歧义（同层多条必抛错；跨层碰撞按显式优先
 });
 
 // ───────────────────────────── 附：可读性快照（非断言，便于对账） ─────────────────────────────
-test('附 · 打印 36 条 key → canonical_key → aliases 对账表', () => {
+test('附 · 打印 34 条 key → canonical_key → aliases 对账表', () => {
   const cfg = loadConfig();
   const rows = entries(cfg).map(([key, e]) => `${key} → ${e.canonical_key === null ? '(null)' : e.canonical_key} → [${(e.aliases || []).join(', ')}]`);
   console.log(`\n[对账表] 共 ${rows.length} 条\n${rows.join('\n')}\n`);
-  // ★ M49-B：43 → 36（合并 7 组中英双份）
-  assert.equal(rows.length, 36, '条目数应为 36');
+  // ★ M49-B：43 → 36；★ M50：36 → 34（投掷 / 专注射击 并入英文条目）
+  assert.equal(rows.length, 34, '条目数应为 34');
 });

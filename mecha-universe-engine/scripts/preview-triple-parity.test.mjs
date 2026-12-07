@@ -96,10 +96,10 @@ const BOUNDS = { width: 30, height: 30 }
 const DIRS = [1, 2, 3, 4, 5, 6]
 const ORIGINS = [{ q: 15, r: 15 }, { q: 12, r: 18 }]
 const SHAPE_SKILLS = [
-  { key: 'throw', label: 'radius(throw spread2)' },
+  { key: 'throw', label: 'radius(throw spread1)' },
   { key: 'sweep_area', label: 'mapcannon(sweep_area)' },
   { key: '火力覆盖', label: 'rect(火力覆盖 5x5)' },
-  { key: '专注射击', label: 'single(专注射击)' },
+  { key: '狙击', label: 'single(狙击)' },
 ]
 
 console.log('── 服务端 预览/内核/结算 命中格逐格相等 (M14) ──')

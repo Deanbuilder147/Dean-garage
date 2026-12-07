@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "8c4d82fddb2b87ee8fb29d0ca35cbdaa01513b2da2c8bcc2c584a792de33a1f3",
-  "skillCount": 36,
+  "configFingerprint": "635d8530cc0a1486ec39ac6a2c72d072629d3d957e6725f50b81f51c3004da5c",
+  "skillCount": 34,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T07:47:09.577Z",
+  "generatedAt": "2026-12-07T07:59:33.277Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -79,7 +79,7 @@
       "n": 0,
       "tds": [],
       "st": [],
-      "msg": "专注射击 需要 1~1 格距离（当前 2 格）",
+      "msg": "专注 需要 1~1 格距离（当前 0 格）",
       "err": null,
       "urc": 0
     },
@@ -171,20 +171,6 @@
       "tds": [],
       "st": [],
       "msg": "补给（双槽）: 回复 10 HP [掷1d6=3]",
-      "err": null,
-      "urc": 0
-    },
-    "投掷": {
-      "triggered": true,
-      "dmg": 0,
-      "heal": 0,
-      "n": 2,
-      "tds": [
-        0,
-        0
-      ],
-      "st": [],
-      "msg": "受伤侧易伤：1 个目标获得状态（+5，持续 1 回合）；范围实际命中 2 个目标（覆盖 7 格）",
       "err": null,
       "urc": 0
     },
@@ -294,17 +280,6 @@
       "tds": [],
       "st": [],
       "msg": "变形 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "专注射击": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "专注射击 需要 4~6 格距离（当前 2 格）",
       "err": null,
       "urc": 0
     },

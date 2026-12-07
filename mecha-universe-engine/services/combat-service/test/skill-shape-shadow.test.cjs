@@ -8,15 +8,15 @@
  *   现行 shapeCells 降级为「逐格对照基准 + 内核异常时的兜底」。
  *
  * 覆盖：
- *   1. 36 条词条拆分（4 带形状 / 32 无形状）+ 生产配置 MD5 红线
- *      （M49-B 合并 7 组中英双份后：43 → 36，无形状 39 → 32）
+ *   1. 34 条词条拆分（3 带形状 / 31 无形状）+ 生产配置 MD5 红线
+ *      （M49-B：43 → 36；M50 合并投掷/专注射击：36 → 34，无形状 31）
  *   2. 4 条带形状词条 × 6 个显式方向：内核结果与现行逐格相等 + 通道全部入参
  *   3. 【反转·敏感度自证】篡改内核（多格/漏格/全空/无关格）→ 结算快照必须跟着变，
  *      证明 hitSet 真的消费内核结果；若不变即为「改了等于没改」的假绿
  *   4. aoe_dir 1–6 原值透传、绝不被 -1；mapBounds 从 context.map 透传（缺省 20）
  *   5. 内核不可用 / 抛错 / require 抛错 / 返回结构异常 → 回退现行算法、结算不中断、
  *      只记 { error, source:'legacy' }，结算结果与基线逐项一致
- *   6. 32 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
+ *   6. 31 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
  *   7. 【反转】静态 + 动态守卫：hitSet 必须消费 settlementCells（内核结果）、
  *      不得再消费现行 shapeCells；方向不 -1；cfg / uf / context 其他字段不变
  *   8. 【条件】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells 的 4×6 逐格相等
@@ -100,7 +100,14 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = '6cd86919adb105856630b3e064dc0385';
+const CONFIG_MD5 = 'bdd1dab60b906dd2db8d4181e55374bf';
+// ★ 受控变更 2026-12-07（M50）：6cd86919… → bdd1dab6…
+//   内容：投掷 / 专注 两条按《词条设计-2026-12-07》改造并合并中英双份。
+//     · throw：删分段表（不掷骰）与 4-6「移动 -5」分支，效果改 damage_taken/vulnerability/+5、
+//       duration 3 → 1（文档「用后即消」），tree.DO 原子同步；射程 1~3 未动。
+//     · focused_fire：改名「专注」、规范键写 focused_shot、取消掷骰、action_type attack → buff、
+//       applies_on=damage_dealt / modifier=damage_bonus / value=5；旧「定值伤害 4」「放弃移动」「-2 射程」作废。
+//     · 投掷 / 专注射击 两个中文键的设计档案并入 design_record（含导入池快照），条目数 36 → 34。
 // ★ 受控变更 2026-12-07（M49-C）：6dc4a52a… → 6cd86919…
 //   内容：给「补给_双槽」「侦察」两条加上 `tags: ['dual_slot']` 标记（用户裁决④「只加 tag」）。
 //   只加标记字段，dual_slot / cost.slots / 效果 / 射程一律未动。
@@ -162,7 +169,8 @@ test.after(() => {
 const ALL_KEYS = Object.keys(RAW.skills || {});
 // ★ 2026-12-07：投掷 aoe.spread 0→1（用户裁决「半径 2→1、减益可复数命中」）
 //   → 它成为第 4 条带形状词条；中英双份 throw / 投掷 都进带形状集合。
-const SHAPED_KEYS = ['throw', '投掷', 'sweep_area', '火力覆盖'];
+// ★ M50：中文键「投掷」已并入 throw，带形状集合回到 3 条（throw / sweep_area / 火力覆盖）
+const SHAPED_KEYS = ['throw', 'sweep_area', '火力覆盖'];
 const UNSHAPED_KEYS = ALL_KEYS.filter(k => !SHAPED_KEYS.includes(k));
 const DIRS = [1, 2, 3, 4, 5, 6];
 
@@ -326,11 +334,11 @@ function settlementSnapshot(result) {
 }
 
 // ───────────────── 测试 1：43 条拆分 + MD5 红线 + getHexKey 口径 ─────────────────
-test('T1 36 条 = 4 带形状 + 32 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
-    // ★ M49-B：43 → 36（合并 7 组中英双份），无形状 39 → 32
-    assert.equal(ALL_KEYS.length, 36, '生产词条总数 36');
-    assert.equal(SHAPED_KEYS.length, 4);
-    assert.equal(UNSHAPED_KEYS.length, 32);
+test('T1 34 条 = 3 带形状 + 31 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
+    // ★ M49-B：43 → 36；★ M50：36 → 34（投掷 / 专注射击并入英文条目），无形状 31
+    assert.equal(ALL_KEYS.length, 34, '生产词条总数 34');
+    assert.equal(SHAPED_KEYS.length, 3);
+    assert.equal(UNSHAPED_KEYS.length, 31);
     for (const k of SHAPED_KEYS) assert.ok(ALL_KEYS.includes(k), `带形状词条 ${k} 必须在配置中`);
 
     const md5 = crypto.createHash('md5').update(fs.readFileSync(CONFIG_PATH)).digest('hex');
@@ -354,7 +362,7 @@ test('T1 36 条 = 4 带形状 + 32 无形状；无形状词条现行 shapeCells 
 });
 
 // ───────────────── 测试 2：3 条 × 6 方向逐格相等 + 影子通道入参 ─────────────────
-test('T2 4 条带形状词条 × 6 方向：内核正式判定与现行逐格相等（三不变量）+ 全部入参正确', () => {
+test('T2 3 条带形状词条 × 6 方向：内核正式判定与现行逐格相等（三不变量）+ 全部入参正确', () => {
     for (const key of SHAPED_KEYS) {
         for (const dir of DIRS) {
             const sc = makeScenario(key, dir);
@@ -535,8 +543,8 @@ test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：回退现行
 });
 
 // ───────────────── 测试 6：39 条无形状词条不产格 + 主目标保底 ─────────────────
-test('T6 32 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
-    assert.equal(UNSHAPED_KEYS.length, 32);
+test('T6 31 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
+    assert.equal(UNSHAPED_KEYS.length, 31);
     for (const key of UNSHAPED_KEYS) {
         const sc = makeScenario(key, 1);
         assert.equal(sc.expected.length, 0, `${key} 现行 shapeCells 必须为空`);
@@ -605,7 +613,7 @@ test('T7 内核正式接管：hitSet 必须消费内核结果、方向不 -1、c
 });
 
 // ───────────────── 测试 8：【条件】真实内核 ≡ 现行，3 条 × 6 方向逐格相等 ─────────────────
-test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells（4×6 逐格相等）', (t) => {
+test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells（3×6 逐格相等）', (t) => {
     useRealKernel();
     let kq = null;
     try { kq = require(KQ); } catch (e) { kq = null; }

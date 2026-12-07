@@ -10,7 +10,8 @@
  *
  * 减免项：
  *   - resistance：单位配置 resistance.damage_kind_modifiers，对同 damage_kind 攻击减伤
- *   - focused_fire：持有专注射击 + 本回合放弃移动 + 远程攻击 → 分段骰 +3/+5（对抗/专注对齐）
+ *   - focused_fire（现「专注」）：M50 起文档取消掷骰分支，加成改由词条自身 status
+ *     （damage_dealt / damage_bonus / +5）承载；本文件只保留旧骰点通道的兼容壳，无骰表即不生效
  */
 const { getSkillConfig } = require('./configLoader.cjs');
 const DiceService = require('./diceService.cjs');
@@ -55,10 +56,12 @@ function unitHasSkill(unit, key) {
 }
 
 /**
- * 专注射射减免（H7）
- * 条件：持有 focused_fire + 本回合放弃移动（forfeit_move_this_turn / 未移动）+ 远程攻击
- * 行为：1d6 → 1-4:+3 / 5-6:+5，直接并入 final_damage
- * 返回 { bonus, dice }
+ * 专注（原专注射击）—— M50 已按《词条设计-2026-12-07》6.4 改为「不掷骰、固定 +5、射程 +1」，
+ * 生效通道是词条自身的 status（applies_on=damage_dealt / modifier=damage_bonus / value=5），
+ * 由本文件上方的 status 锚点消费。本函数只剩**旧骰点通道**的兼容壳：
+ * 配置里没有 dice_ranges 时直接返回 0，**绝不掷骰**（否则每次攻击白烧一个随机数，
+ * 破坏同种子可回放），也绝不与状态通道重复计伤。
+ * 返回 { pct, dice }
  */
 function applyFocusedFire(caster, attackStat, manualDice) {
     const cfg = getSkillConfig('focused_fire');
@@ -69,8 +72,11 @@ function applyFocusedFire(caster, attackStat, manualDice) {
     // 放弃移动：本回合未移动（has_moved=false/undefined）即视为专注
     if (caster.has_moved === true) return { pct: 0, dice: 0 };
 
+    const ranges = (cfg && Array.isArray(cfg.dice_ranges)) ? cfg.dice_ranges : [];
+    // ★ M50：文档已取消掷骰分支。无骰表就提前返回，不掷骰、不加伤。
+    if (!ranges.length) return { pct: 0, dice: 0 };
+
     const dice = manualDice != null ? manualDice : DiceService.roll(6);
-    const ranges = (cfg && cfg.dice_ranges) || [];
     let pct = 0;
     for (const r of ranges) {
         if (dice >= r.min && dice <= r.max) {
