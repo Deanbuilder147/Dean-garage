@@ -100,7 +100,14 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = 'bdd1dab60b906dd2db8d4181e55374bf';
+const CONFIG_MD5 = 'cf862c104fd6baa220d94d3e55fefdd9';
+// ★ 受控变更 2026-12-07（M51-A）：bdd1dab6… → cf862c10…
+//   内容：状态「寿命」按《词条设计-2026-12-07》第五章归一（只动寿命/数值字段）：
+//     · 助攻：null → consumption{duration:5}（文档 5.1「持续 5 回合」）
+//     · 守护：value 5 → 3，consumption{duration:5}（文档 5.2「五回合 -3」）
+//     · 阻碍：consumption{counter:3} + expires_after_turns:5（文档 5.3「满 3 次或 5 回合」）
+//     · throw / focused_fire：显式写 counter:1（值不变，文档 4.2 / 6.4「用后即消」）
+//   词条条数 34 未变，形状/射程/锚点未动。
 // ★ 受控变更 2026-12-07（M50）：6cd86919… → bdd1dab6…
 //   内容：投掷 / 专注 两条按《词条设计-2026-12-07》改造并合并中英双份。
 //     · throw：删分段表（不掷骰）与 4-6「移动 -5」分支，效果改 damage_taken/vulnerability/+5、

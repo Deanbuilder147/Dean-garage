@@ -190,6 +190,9 @@ class SkillExecutor {
             applies_on: cfg.applies_on || '',
             modifier: cfg.modifier || '',
             consumption: (cfg.consumption && typeof cfg.consumption === 'object') ? cfg.consumption : null,
+            // ★ M51：双约束（次数 + 回合窗）——次数制状态也要有「到期即失效」的出口，
+            //   文档 5.3 阻碍：满 3 次或 5 回合到期，先到先失效。
+            expires_after_turns: Number.isFinite(Number(cfg.expires_after_turns)) ? Number(cfg.expires_after_turns) : null,
             target_scope: cfg.target_scope || 'self',
             // ★ §8.9②：状态挂接结算相位（默认 turn_end；被动 on_turn_start Buff 建议 turn_start 避免「刚挂上就秒失效」）
             expiry_phase: cfg.expiry_phase
@@ -1232,7 +1235,35 @@ class SkillExecutor {
         }
         if (gapOps.length) result.gap_ops = gapOps;
 
+        // ★ M51：把「本轮真正被消费掉的状态」扣减掉。
+        //   `triggered_status` 早在 B1 就已收集齐全（7 个锚点），BuffManager.consumeStatus
+        //   也早就实现，但历史上**没有任何调用方** —— 于是「用后即消」「每次消耗 1 次计数」
+        //   全部空转：投掷的易伤挂上去永不消失，阻碍的 3 次永远用不完。
+        //   现在在结算尾部统一扣：攻方消费攻方自己的，守方消费守方自己的。
+        //   幂等保护：consumeStatus 找不到 id 直接返回，AOE 多目标重复调用不会多扣
+        //   （次数制 current 都只有 1；未来的多次计数由门禁 status-lifetime 守住）。
+        this._consumeTriggeredStatus(unit, [
+            ..._attackerStatus, ..._attackerDebuff, ..._mobilityBuff, ..._attackerDamageDealt,
+        ]);
+        this._consumeTriggeredStatus(target, [
+            ..._defenderStatus, ..._defenderDamageTaken, ..._defenderMobility,
+        ]);
+
         return result;
+    }
+
+    /**
+     * ★ M51：扣减「本轮被消费」的 counter 状态（duration 制不在此扣，由回合末 tick 收）。
+     * 只认 counter 模式，其余原样返回，避免把回合制状态当成次数制用掉。
+     */
+    _consumeTriggeredStatus(unit, statuses) {
+        if (!unit || !Array.isArray(statuses) || !statuses.length) return;
+        const ids = statuses
+            .filter((b) => b && b.consumption && b.consumption.mode === 'counter')
+            .map((b) => b.id)
+            .filter(Boolean);
+        if (!ids.length) return;
+        BuffManager.consumeStatuses(unit, ids);
     }
 
     /**

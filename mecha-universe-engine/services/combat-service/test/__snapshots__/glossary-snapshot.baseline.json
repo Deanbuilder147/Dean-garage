@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "635d8530cc0a1486ec39ac6a2c72d072629d3d957e6725f50b81f51c3004da5c",
+  "configFingerprint": "5d747ae4648b7ef27e56f472304c27db19c6bceaed39162c650eeb650da4d98f",
   "skillCount": 34,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T07:59:33.277Z",
+  "generatedAt": "2026-12-07T08:21:30.124Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -221,10 +221,10 @@
       "st": [
         {
           "on": "damage_taken",
-          "v": 5
+          "v": 3
         }
       ],
-      "msg": "守护: +5 [掷1d6=3]",
+      "msg": "守护: +3 [掷1d6=3]",
       "err": null,
       "urc": 0
     },

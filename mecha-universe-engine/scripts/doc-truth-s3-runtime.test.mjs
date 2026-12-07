@@ -172,7 +172,8 @@ test('[5] 真实状态实例的加/减伤方向（D17 在实盘实例上必须�
   });
 
   assert.equal(base.clean, 10, '基线应为 10');
-  assert.equal(base.guard, 5, `守护（damage_reduction 5）应减到 5，实际 ${base.guard} —— 若为 15 说明开守护反而更疼`);
+  // ★ M51：文档 5.2 把守护改为「五回合 -3」，故基线 10 → 7（原为 -5 → 5）
+  assert.equal(base.guard, 7, `守护（damage_reduction 3）应减到 7，实际 ${base.guard} —— 若为 13 说明开守护反而更疼`);
   assert.equal(base.resist, 8, `抗性（damage_reduction 2）应减到 8，实际 ${base.resist}`);
   assert.equal(base.assist, 13, `助攻（damage_bonus 3）应加到 13，实际 ${base.assist}`);
 
@@ -186,5 +187,5 @@ test('[5] 真实状态实例的加/减伤方向（D17 在实盘实例上必须�
     const d = mkUnit('dd2'); d.statusEffects.push(s);
     return exec._executeAttackSkill('dir_probe2', mkUnit('aa2'), d, uf, {}, { roll: 4 }, 0, 0, {}).final_damage;
   });
-  assert.equal(broken, 15, '方向线索被抹掉时必须退回正向（证明 5 不是恒真）');
+  assert.equal(broken, 13, '方向线索被抹掉时必须退回正向（证明 7 不是恒真）');
 });

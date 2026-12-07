@@ -820,6 +820,10 @@
           }
         },
         "import_snapshot_rule": "词条卡.xlsx 导入池里同名中文条目的整份快照，随本次合并一并退场，仅供追溯"
+      },
+      "consumption": {
+        "mode": "counter",
+        "count": 1
       }
     },
     "execute": {
@@ -1714,6 +1718,10 @@
           }
         },
         "import_snapshot_rule": "词条卡.xlsx 导入池里同名中文条目的整份快照，随本次合并一并退场，仅供追溯"
+      },
+      "consumption": {
+        "mode": "counter",
+        "count": 1
       }
     },
     "lucky": {
@@ -2559,7 +2567,11 @@
       ],
       "applies_on": "damage_dealt",
       "modifier": "damage_bonus",
-      "value": 3
+      "value": 3,
+      "consumption": {
+        "mode": "duration",
+        "duration": 5
+      }
     },
     "守护": {
       "key": "守护",
@@ -2607,7 +2619,11 @@
       ],
       "applies_on": "damage_taken",
       "modifier": "damage_reduction",
-      "value": 5
+      "value": 3,
+      "consumption": {
+        "mode": "duration",
+        "duration": 5
+      }
     },
     "阻碍": {
       "key": "阻碍",
@@ -2655,7 +2671,12 @@
       ],
       "applies_on": "mobility",
       "modifier": "mobility_debuff",
-      "value": -5
+      "value": -5,
+      "consumption": {
+        "mode": "counter",
+        "count": 3
+      },
+      "expires_after_turns": 5
     },
     "侦察": {
       "key": "侦察",

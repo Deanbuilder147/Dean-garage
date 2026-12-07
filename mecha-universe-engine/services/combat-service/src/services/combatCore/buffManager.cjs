@@ -322,6 +322,10 @@ class BuffManager {
       trigger,
       applies_on: appliesOn,
       expiry_phase,
+      // ★ M51：双约束（次数 + 回合窗）的回合窗。只在配置显式声明时出现，
+      //   单约束状态不带此字段（避免所有状态都被多递减一次）。
+      ...(Number.isFinite(Number(uf && uf.expires_after_turns)) && Number(uf.expires_after_turns) > 0
+        ? { expires_after_turns: Number(uf.expires_after_turns) } : {}),
     };
   }
 
@@ -382,7 +386,16 @@ class BuffManager {
     if (!unit || !Array.isArray(unit.statusEffects)) return;
     for (let i = unit.statusEffects.length - 1; i >= 0; i--) {
       const s = unit.statusEffects[i];
-      if (!s || !s.consumption || s.consumption.mode !== 'duration') continue;
+      if (!s) continue;
+      // ★ M51：双约束（次数 + 回合窗）。次数制状态原来只有「用完」一条出口，
+      //   文档 5.3 阻碍要求「满 3 次或 5 回合到期，先到先失效」——这里的回合窗就是另一条出口。
+      //   与 duration 互斥：配置若两个都写，会一个回合扣两次，由门禁 status-lifetime 拦住。
+      if (Number.isFinite(Number(s.expires_after_turns))) {
+        if ((s.expiry_phase || 'turn_end') !== phase) continue;
+        s.expires_after_turns = Number(s.expires_after_turns) - 1;
+        if (s.expires_after_turns <= 0) { unit.statusEffects.splice(i, 1); continue; }
+      }
+      if (!s.consumption || s.consumption.mode !== 'duration') continue;
       if ((s.expiry_phase || 'turn_end') !== phase) continue; // 仅扣减匹配相位的 status
       s.consumption.remaining = (s.consumption.remaining || 1) - 1;
       if (s.consumption.remaining <= 0) unit.statusEffects.splice(i, 1);

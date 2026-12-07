@@ -168,8 +168,9 @@ test('D17 方向断言①：抗性 damage_taken/damage_reduction/2 → −2（�
     assertDirection({ name: '抗性', skillKey: '抗性', appliesOn: 'damage_taken', side: 'defender', value: 2, expected: -2 });
 });
 
-test('D17 方向断言②：守护 damage_taken/damage_reduction/5 → −5（开守护不再更疼）', () => {
-    assertDirection({ name: '守护', skillKey: '守护', appliesOn: 'damage_taken', side: 'defender', value: 5, expected: -5 });
+test('D17 方向断言②：守护 damage_taken/damage_reduction/3 → −3（开守护不再更疼）', () => {
+    // ★ M51：文档 5.2 把守护从「三次 -5」改为「五回合 -3」，数值随文档变更，方向断言同步
+    assertDirection({ name: '守护', skillKey: '守护', appliesOn: 'damage_taken', side: 'defender', value: 3, expected: -3 });
 });
 
 test('D17 方向断言③：助攻 damage_dealt/damage_bonus/3 → +3', () => {

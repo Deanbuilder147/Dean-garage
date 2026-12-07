@@ -20,10 +20,11 @@
     "test:metaops": "node scripts/verify-resource-metaops.cjs",
     "test:ap": "node scripts/ap-economy.test.mjs",
     "test:range-rt": "node scripts/glossary-range-roundtrip.test.mjs",
-    "test:glossary": "node scripts/ap-economy.test.mjs && npm run test:s1 && node scripts/glossary-range-roundtrip.test.mjs && node scripts/range-sanity.test.mjs && node scripts/key-alias-coverage.test.mjs && node --test scripts/skill-archive-lossless.test.mjs && node --test scripts/dual-slot-tag.test.mjs && node --test scripts/doc-truth-s3-runtime.test.mjs && node scripts/verify-resource-metaops.cjs && node scripts/kernel-parity.test.mjs && node services/combat-service/test/glossary-snapshot.cjs --check && node services/combat-service/test/glossary-snapshot.cjs --verify-sensitivity && node services/combat-service/test/effect-wiring.test.cjs && node services/combat-service/test/effect-contract-loader.test.cjs && node scripts/double-fire-audit.mjs && node scripts/trigger-map-audit.mjs",
+    "test:glossary": "node scripts/ap-economy.test.mjs && npm run test:s1 && node scripts/glossary-range-roundtrip.test.mjs && node scripts/range-sanity.test.mjs && node scripts/key-alias-coverage.test.mjs && node --test scripts/skill-archive-lossless.test.mjs && node --test scripts/dual-slot-tag.test.mjs && node --test scripts/doc-truth-s3-runtime.test.mjs && node --test scripts/status-lifetime.test.mjs && node scripts/verify-resource-metaops.cjs && node scripts/kernel-parity.test.mjs && node services/combat-service/test/glossary-snapshot.cjs --check && node services/combat-service/test/glossary-snapshot.cjs --verify-sensitivity && node services/combat-service/test/effect-wiring.test.cjs && node services/combat-service/test/effect-contract-loader.test.cjs && node scripts/double-fire-audit.mjs && node scripts/trigger-map-audit.mjs",
     "test:archive": "node --test scripts/skill-archive-lossless.test.mjs",
     "test:dualslot": "node --test scripts/dual-slot-tag.test.mjs",
-    "test:doctruth": "node --test scripts/doc-truth-s3-runtime.test.mjs"
+    "test:doctruth": "node --test scripts/doc-truth-s3-runtime.test.mjs",
+    "test:lifetime": "node --test scripts/status-lifetime.test.mjs"
   },
   "engines": {
     "node": ">=18.0.0"
