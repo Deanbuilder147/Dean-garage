@@ -86,6 +86,15 @@ export {
   rotateShadowEast,
 } from './hexMath.js';
 
+// ★ M48：词条射程字段落库消毒（废止绝对字段 + 转译 + 地雷体检）。
+//   放在核心里是因为它和 getSkillRangeFields 是同一套口径的两端：
+//   一个负责「读出来算什么」，一个负责「存进去写什么」，分开就会出现这次的地雷（显示 6、存成 9）。
+export {
+  sanitizeSkillRangeFields,
+  DEPRECATED_ABSOLUTE_RANGE_FIELDS,
+  type RangeSanitizeReport,
+} from './skillRange.js';
+
 // Phase 33-Contract: 强契约（Zod 运行时校验 + 统一诊断通道）
 export * from './contracts/index.js';
 

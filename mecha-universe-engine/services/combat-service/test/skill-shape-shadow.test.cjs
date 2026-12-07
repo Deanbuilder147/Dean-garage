@@ -85,7 +85,21 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     写 1 点等于「看着有代价、实际永远不扣」，属伪配置。改 0 后语义为「被动不耗行动点」。
 //     **未改 action_type、未改射程/形状/目标**；斩杀与抢夺（中文键是 attack）不在此列，
 //     它们是可主动点击的攻击手段，改 0 会变成免费攻击，待定类型后再处理。
-const CONFIG_MD5 = '47ea5d38801b09d89359c15e3e018803';
+//   47ea5d38801b09d89359c15e3e018803 → 2026-12-07 受控变更（M48 / E-06 数据清洗）：
+//     删除 13 条词条残留的废止字段 max_range（sweep / throw / 反击 / 格挡 / 长柄 /
+//     补给_双槽 / 扫射 / 投掷 / 稳定 / 狙击 / 专注射击 / 火力覆盖 / 增援）。
+//     依据：红线规定 max_range / range_max / range 不得作为射程真相源，引擎也不读它；
+//     但 configLoader.normalizeEntry 会拿它兜底写 target.range，而 target.range 全仓无人消费，
+//     所以删除**不改变任何结算行为**。附带收益：扫射的 max_range=2 与派生射程 3 长期矛盾
+//     （2 其实是扇形宽度），删掉后库里只剩一套口径。
+//     **未改 min_range / bonus_range / category，派生结果逐条不变**（门禁
+//     scripts/glossary-range-roundtrip.test.mjs [2][3] 段逐条比对）。
+//   5d12fae4779c0f3ea4a8039bd5df89cd → 2026-12-07 受控变更（M48 续）：
+//     扫射+扫射(sweep) / 稳定 / 侦察 四条 ap_cost 与 cost.ap 由 1 改为 0。
+//     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
+//     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
+//     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
+const CONFIG_MD5 = '21e1aa223f995471b01ff71bd2079976';
 
 // ConfigLoader 会对存量词条打印大量「非已知枚举值」告警，仅静音该前缀，保持测试输出干净
 const origWarn = console.warn;

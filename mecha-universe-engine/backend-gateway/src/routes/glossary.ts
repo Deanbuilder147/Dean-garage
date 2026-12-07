@@ -25,6 +25,8 @@ import { validateGlossaryExcel } from '../services/glossary-excel-validator.js';
 import { TriggerContract } from '@mecha/shared-kernel';
 // ★ 分歧D：靶场接入真实战斗引擎结算
 import { getSkillExecutor } from '../combatBridge.js';
+// ★ M48：射程字段消毒走共享内核（与 getSkillRangeFields 同一套口径），门禁可直接调用
+import { sanitizeSkillRangeFields } from '@mecha/shared-kernel';
 
 // ★ S1 / M03：旧 cast_range 迁移兼容表（唯一一份）。
 //   只保留历史数据里出现过的 support / special 两个分类，且**不含 melee / ranged / auto**——
@@ -231,7 +233,9 @@ router.get('/config', (_req, res) => {
  */
 // ★ 射程加法模型（裁定 6.1）：maxRange = DEFAULT_RANGE_BY_CATEGORY[category] + (Number(bonus_range)||0)；
 //   分类识别统一走 shared-kernel.resolveSkillCategory，并把 category 显式落库，下游 getSkillRangeFields 无需再猜。
-function normalizeSkillForSave(key: string, raw: any): any {
+// ★ M48：导出供门禁直接调用（scripts/glossary-range-roundtrip.test.mjs），
+//   让「保存后射程是否漂移」成为可自动化断言的契约，而不是靠人工点保存验证。
+export function normalizeSkillForSave(key: string, raw: any): any {
   const skill = { ...(raw || {}) };
   // cast_range（绝对射程）转译：仅作兼容迁移，绝不保留为射程真相
   if (skill.cast_range != null) {
@@ -248,6 +252,13 @@ function normalizeSkillForSave(key: string, raw: any): any {
     } else {
       delete skill.cast_range;
     }
+  }
+  // ★ M48：废止的「绝对射程」字段收口 + 地雷体检，逻辑全在纯函数里（可被门禁直接测）。
+  //   max_range / range_max / range 是同一件事的三种历史写法，红线规定不得作为射程真相源。
+  //   此前只 delete 了 cast_range，这三个字段会原样落库，于是同一个词条库里躺着两套射程数值。
+  {
+    const rep = sanitizeSkillRangeFields(skill, key);
+    for (const w of rep.warnings) logger.warn({ msg: `[Glossary][M48] ${w}` });
   }
   // 显式标注分类（唯一真相源），消除 type/typeLabel/category 字段脱节
   skill.category = resolveSkillCategory(skill);

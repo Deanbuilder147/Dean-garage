@@ -295,6 +295,11 @@ import { phaseOfEffect, PHASE_CN } from '../battle/glossary/laneSkeleton.js'
 import { buildExclusionCandidates, exclusionsFromRaw, annotateExclusions, serializeExclusions, suggestionForUnknown } from '../battle/glossary/coverageExclusions.js'
 // ★ M6：ROLL 取代式保存期校验（与后端共用 shared-kernel 同一份规则，杜绝双端漂移）
 import { lintSkillCrystal } from '@mecha/shared-kernel';
+// ★ M48/E-01+E-02：射程口径一律走 hexUtils 的镜像函数（与 shared-kernel 逐字一致），
+//   禁止再在算「射程上限 = min_range + bonus_range」这种自造公式。
+//   历史 bug：界面把 min_range 当基准，狙击 4~6 显示成 7；保存时又写死 min_range=1，
+//   存回去变成 1~9 —— 射程盲区被抹掉、上限 +3。
+import { getSkillRangeFields, resolveSkillCategory, DEFAULT_RANGE_BY_CATEGORY, DEFAULT_MIN_RANGE_BY_CATEGORY } from '../utils/hexUtils.js';
 const router = useRouter()
 const root = ref(null)
 // ★ 词条配置抽屉：tags / checks 零代码接线运行时
@@ -548,7 +553,12 @@ function realToCrystal(skill){
     segs.push({ id:s.label||('b'+i), points:pts, color:'#a06bff', miss:!!s.miss, atoms:ats, subs })
   })
   roll.segments=segs
-  const meta={ rangeMax: Math.min(9,Math.max(1,(skill.min_range||1)+(skill.bonus_range||0))), hitMode:'none', aoeSpread:0, aoeInner:0, aoeCenter:null, mcDirections:{} }
+  // ★ M48/E-01：射程上限 = 类型基准(近战1/远程3/自动0) + bonus_range，走镜像函数，不自算。
+  //   旧写法 (min_range + bonus_range) 把「盲区」当成了「基准」：狙击 min=4 bonus=3 被显示成 7（实际 6）。
+  //   下限取 0 而非 1：自动类（auto）基准就是 0（自身格），抬到 1 会让它保存后变成「1 格自动技能」，
+  //   而加载期硬闸（AUTO_WITH_TARGET_RANGE）会直接拒绝装载。
+  const rf = getSkillRangeFields(skill)
+  const meta={ rangeMax: Math.min(9, Math.max(0, Number(rf?.maxRange) || 0)), rangeMin: Math.max(0, Number(rf?.minRange) || 0), hitMode:'none', aoeSpread:0, aoeInner:0, aoeCenter:null, mcDirections:{} }
   if(skill.aoe&&(skill.aoe.spread>0||skill.aoe.radius>0||skill.aoe.center)){ meta.hitMode='aoe'; meta.aoeSpread=skill.aoe.spread||skill.aoe.radius||0; meta.aoeInner=skill.aoe.inner_radius||0; meta.aoeCenter=skill.aoe.center||null }
   else if(skill.map_cannon&&skill.map_cannon.directions&&Object.keys(skill.map_cannon.directions).length){ meta.hitMode='map_cannon'; meta.mcDirections=JSON.parse(JSON.stringify(skill.map_cannon.directions)) }
   return { name:skill.name||skill.key||'?', atoms, roll, meta, script:skill.script||'', description:skill.description||'' }
@@ -577,7 +587,33 @@ function crystalToReal(key, sk, orig){
   base.tree=tree
   base.effects=tree.flatMap(n=>n.atoms)
   base.roll={ mode: segDefs.length?'dice':'none', dice_type:'1d'+(sk.roll.sides||6), segments: segDefs }
-  const rm=(sk.meta&&sk.meta.rangeMax)||1; base.min_range=1; base.bonus_range=Math.max(0,rm-1)
+  // ★ M48/E-02（保存地雷修复）：只写「加成」，绝不写死 min_range，也绝不写绝对射程。
+  //   旧写法 `base.min_range=1; base.bonus_range = rm-1` 把界面上的射程上限直接折成加成，
+  //   等于把类型基准当成 0：远程词条 rm=6 会存成 bonus=5（引擎算 3+5=8），
+  //   再叠加读侧漏基准（显示 7）就变成 1~9，狙击的 4 格盲区被抹掉且上限 +3。
+  //   正确口径：bonus_range = 界面射程上限 − 类型基准；min_range 保留原值（盲区是数据，不是界面的默认值）。
+  {
+    const cat = resolveSkillCategory(base)
+    const baseRange = Number(DEFAULT_RANGE_BY_CATEGORY[cat] ?? 1)
+    if (cat === 'auto') {
+      // 自动类没有「目标射程」概念（自身格，基准 0）。写任何 bonus 都会被
+      // configLoader 的 AUTO_WITH_TARGET_RANGE 硬闸拒绝装载，这里直接归零。
+      base.bonus_range = 0
+      base.min_range = 0
+    } else {
+      const rm = Number(sk.meta && sk.meta.rangeMax)
+      const targetMax = Number.isFinite(rm) && rm >= 0 ? Math.min(9, rm) : baseRange
+      // ★ 允许负加成：配置里确实存在「比同类型基准还短」的词条（如专注射击 bonus_range=-2，
+      //   远程基准 3 → 实际 1 格）。若把负值裁成 0，这类词条一保存就会从 1 格涨到 3 格。
+      base.bonus_range = targetMax - baseRange
+      const curMin = Number(base.min_range)
+      if (!Number.isFinite(curMin)) {
+        base.min_range = Number(DEFAULT_MIN_RANGE_BY_CATEGORY[cat] ?? 1)
+      }
+      // 盲区不得越过上限：min_range 只能小于等于派生后的射程上限
+      if (base.min_range > targetMax) base.min_range = targetMax
+    }
+  }
   const meta=sk.meta||{hitMode:'none'}
   base.aoe = (meta.hitMode==='aoe') ? { center: meta.aoeCenter||null, spread: meta.aoeSpread||0, radius: meta.aoeSpread||0, inner_radius: meta.aoeInner||0 } : { center:null, spread:0, radius:0 }
   base.map_cannon = (meta.hitMode==='map_cannon') ? { directions: meta.mcDirections||{} } : { directions:{} }

@@ -201,10 +201,9 @@
       ],
       "name_en": "Sweep",
       "description": "掷 1d6 分支调度：1-3 →「扫射·精准单体」；4-6 →「扫射·范围均摊」。分支的结算目标/效果/伤害分别在基础词条侧承载，增强或减弱只需改基础词条数值，不动核心与分支结构。",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "ranged",
       "min_range": 1,
-      "max_range": 3,
       "damage_kind": "kinetic",
       "attack_stat": "ranged",
       "action_type": "passive",
@@ -295,7 +294,7 @@
         "count": 1
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -393,7 +392,6 @@
       "type": "active",
       "label": "投掷",
       "deterministic": true,
-      "max_range": 3,
       "effect": "damage_amp",
       "value": 5,
       "aoe_range": 1,
@@ -1502,7 +1500,6 @@
         "reactive_counter: 被攻击事件的技能链回调与反击伤害结算"
       ],
       "bonus_range": 0,
-      "max_range": 1,
       "min_range": 1
     },
     "格挡": {
@@ -1546,7 +1543,6 @@
         "被动触发结算链路 on_attacked→effect"
       ],
       "bonus_range": 0,
-      "max_range": 1,
       "min_range": 1,
       "roll": {
         "segments": [
@@ -1615,7 +1611,6 @@
         "attack_range_extension: 按方向改写攻击可达格"
       ],
       "bonus_range": 1,
-      "max_range": 2,
       "min_range": 1
     },
     "补给_双槽": {
@@ -1661,7 +1656,6 @@
         "双槽(cost.slots=2)消耗"
       ],
       "bonus_range": 0,
-      "max_range": 1,
       "min_range": 1,
       "attack_stat": "melee",
       "dual_slot": true,
@@ -1681,7 +1675,7 @@
       "category": "ranged",
       "type": "ranged",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "扇形2格",
       "schema_version": 2,
       "tree": [],
@@ -1698,7 +1692,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -1706,7 +1700,6 @@
       "mechanic_notes": "骰子分支调度已验证可用（sweep_precise/sweep_area 在主配置）。此处 import 仅作占位覆盖，子词条仍引用主配置。",
       "needs_engine_feature": [],
       "bonus_range": 0,
-      "max_range": 2,
       "min_range": 1,
       "__segment_model__": true,
       "roll": {
@@ -1789,7 +1782,6 @@
         "status.applies_on=mobility 持续结算"
       ],
       "bonus_range": 0,
-      "max_range": 3,
       "min_range": 1,
       "roll": {
         "segments": [
@@ -1839,7 +1831,7 @@
       "category": "ranged",
       "type": "ranged",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "1~4格",
       "schema_version": 2,
       "tree": [],
@@ -1856,7 +1848,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -1871,7 +1863,6 @@
         "once_per_match 寿命管制"
       ],
       "bonus_range": 1,
-      "max_range": 4,
       "min_range": 1
     },
     "狙击": {
@@ -1916,7 +1907,6 @@
         "mobility_modifier_in_accuracy: 攻击判定的机动差减算"
       ],
       "bonus_range": 3,
-      "max_range": 6,
       "min_range": 4,
       "mobility_effect": -2
     },
@@ -2076,7 +2066,7 @@
       "category": "auto",
       "type": "auto",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "/",
       "schema_version": 2,
       "tree": [],
@@ -2093,7 +2083,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH",
         "slots": 2
@@ -2416,7 +2406,6 @@
         "requires_skip_move 接线"
       ],
       "bonus_range": 5,
-      "max_range": 6,
       "min_range": 4,
       "roll": {
         "segments": [
@@ -2779,7 +2768,6 @@
       "mechanic_notes": "整场一次，全场任选落点，以落点为中心展开 5×5 矩形；范围内所有单位（含施法者与友军）各受固定 5 点伤害。守护、全覆式装甲、抗性涂层可挡下本发免伤，但挡下后该防御本场失效且不可再次使用或部署。",
       "needs_engine_feature": [],
       "bonus_range": 5,
-      "max_range": 6,
       "min_range": 1,
       "base_damage": 5,
       "aoe_radius": 0,
@@ -2875,7 +2863,6 @@
         "damage_redirection_to_ally"
       ],
       "bonus_range": 0,
-      "max_range": 1,
       "min_range": 1
     },
     "补给": {

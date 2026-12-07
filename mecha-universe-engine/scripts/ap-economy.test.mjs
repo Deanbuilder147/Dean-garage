@@ -177,6 +177,41 @@ for (const [key, v] of Object.entries(cfg.skills || {})) {
 ok('存在主动类词条（防判定逻辑失效）', activeCount > 0, `实际 ${activeCount} 条`);
 ok('主动类词条没有「消耗 0 点」的免费动作', freeActives.length === 0, freeActives.join(' / '));
 
+// ── 「改成 passive 就绕过上面那两条」这个口子必须堵上 ──────────────
+// 背景：`ap_cost=0` 的主动词条会被上面拦住，但把 action_type 改成 passive 就能溜过去，
+// 而 passive 词条在 /skill 里走的是「只回一句 XX 触发」的假成功分支，永远不会扣点。
+// 于是「0 点的主动技能」换个类型就复活了（斩杀/抢夺 的中英双份正是这个形状）。
+// 处理：passive 且 ap>0 的条目必须在此显式登记并写明原因；未登记 → 红；登记过期（已不再 passive+AP）→ 也红。
+const PASSIVE_WITH_AP_REGISTRY = new Map([
+  // 中英双份里的英文副本：主键是中文那一条，英文键玩家点不到，AP 值不生效，等类型统一后删
+  ['execute', '英文副本（中文键「斩杀」是 attack，可主动点击，保留 1 点）'],
+  ['snatch', '英文副本（中文键「抢夺」是 attack，可主动点击，保留 1 点）'],
+  ['reactivate', '英文副本（中文键「再动」触发式，AP 由触发通道决定）'],
+  // 预置：将来会有真实入口，届时 AP 才生效（入口待做，见战斗界面改造批次）
+  ['变形', '待新增入口：形态切换属主动操作'],
+  ['再动', '触发式：被触发时给额外回合，AP 由触发通道决定'],
+  ['援助', '弹窗响应式：敌方攻击友军时介入，不占自己的行动'],
+  ['空投', '落点触发式：随机落在谁身上谁拾取'],
+  ['迷雾系统', '阵营技：待接入阵营技通道'],
+  ['增援', '阵营技：待接入阵营技通道'],
+  ['奇袭', '阵营技：由被攻击时的响应弹窗驱动'],
+  ['隐匿', '阵营技：走 /stealth 专用通道'],
+]);
+const passiveWithAp = [];
+for (const [key, v] of Object.entries(cfg.skills || {})) {
+  if (!v || typeof v !== 'object') continue;
+  if (String(v.action_type ?? '').toLowerCase() !== 'passive') continue;
+  const ap = Number(v.cost?.ap ?? v.ap_cost ?? 0);
+  if (ap > 0) passiveWithAp.push(key);
+}
+const unregistered = passiveWithAp.filter((k) => !PASSIVE_WITH_AP_REGISTRY.has(k));
+ok('「被动却写着 AP」的条目全部已登记用途（防改成 passive 绕过免费动作检查）',
+  unregistered.length === 0, unregistered.join(' / '));
+const staleRegistry = [...PASSIVE_WITH_AP_REGISTRY.keys()].filter((k) => !passiveWithAp.includes(k));
+ok('登记表没有过期项（已修好的条目要从登记表删掉）', staleRegistry.length === 0, staleRegistry.join(' / '));
+ok('被动条目里没有「零成本主动技能」的漏网之鱼（登记数 = 实际数）',
+  passiveWithAp.length === PASSIVE_WITH_AP_REGISTRY.size, `实际 ${passiveWithAp.length} 条 / 登记 ${PASSIVE_WITH_AP_REGISTRY.size} 条`);
+
 // ─────────────────────────────────────────────────────────────
 console.log(`\nAP 经济门禁：${pass} 项通过，${failures.length} 项失败`);
 if (failures.length) {
