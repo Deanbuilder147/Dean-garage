@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "1693710ae3eecebdd8e7243ca7c4bb2bfb64e96c75f882f8df0a1c2f82e93243",
-  "skillCount": 43,
+  "configFingerprint": "8e8bcf0bb4aefc76b7242fc99d33c36db93771145f1b58b8fe80a4478d2efe74",
+  "skillCount": 36,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T01:25:55.562Z",
+  "generatedAt": "2026-12-07T07:28:56.117Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -123,7 +123,7 @@
       "n": 0,
       "tds": [],
       "st": [],
-      "msg": "扫射·精准单体, 掷1d6=3<4, 伤害2",
+      "msg": "扫射·精准单体, 掷1d6=3<4, 伤害2, 受反击2",
       "err": null,
       "urc": 0
     },
@@ -152,17 +152,6 @@
       "err": null,
       "urc": 0
     },
-    "格挡": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "格挡 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
     "长柄": {
       "triggered": true,
       "dmg": 0,
@@ -182,17 +171,6 @@
       "tds": [],
       "st": [],
       "msg": "补给（双槽）: 回复 10 HP [掷1d6=3]",
-      "err": null,
-      "urc": 0
-    },
-    "扫射": {
-      "triggered": true,
-      "dmg": 2,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "扫射 触发",
       "err": null,
       "urc": 0
     },
@@ -319,39 +297,6 @@
       "err": null,
       "urc": 0
     },
-    "斩杀": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "斩杀 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "决斗": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "决斗 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "抢夺": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "抢夺 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
     "专注射击": {
       "triggered": false,
       "dmg": 0,
@@ -360,28 +305,6 @@
       "tds": [],
       "st": [],
       "msg": "专注射击 需要 4~6 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "幸运": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "幸运 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "再动": {
-      "triggered": false,
-      "dmg": 0,
-      "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "再动 需要 1~1 格距离（当前 2 格）",
       "err": null,
       "urc": 0
     },

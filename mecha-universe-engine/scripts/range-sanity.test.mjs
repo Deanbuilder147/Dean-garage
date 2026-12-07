@@ -187,9 +187,12 @@ function hasCode(result, code) {
   }
 
   const sweepFlag = !!(prod.skills.sweep && prod.skills.sweep.__segment_model__ === true)
-  const zhSweepFlag = !!(prod.skills['扫射'] && prod.skills['扫射'].__segment_model__ === true)
-  checkTrue('生产配置：sweep 与 扫射 分段模型标记一致（均 true）',
-    sweepFlag && zhSweepFlag, `sweep=${sweepFlag} 扫射=${zhSweepFlag}`)
+  // ★ M49-B：中文键「扫射」已合并进 sweep（设计档案存 design_record，两边的分段本就逐字相同），
+  //   原「sweep 与 扫射 两条标记一致」的断言对象已不存在，改为断言合并结果本身。
+  const mergedSweep = !!(prod.skills.sweep && prod.skills.sweep.design_record
+    && prod.skills.sweep.design_record.merged_from_key === '扫射')
+  checkTrue('生产配置：sweep 分段模型标记为 true，且已收编「扫射」档案',
+    sweepFlag && mergedSweep, `sweep=${sweepFlag} merged=${mergedSweep}`)
 
   const dualSlotKeys = Object.keys(prod.skills).filter((k) => prod.skills[k] && prod.skills[k].dual_slot === true)
   const slotsMissing = dualSlotKeys.filter((k) => !(prod.skills[k].cost && prod.skills[k].cost.slots === 2))

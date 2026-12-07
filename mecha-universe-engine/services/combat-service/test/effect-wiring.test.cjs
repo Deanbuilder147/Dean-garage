@@ -254,9 +254,12 @@ test('自证·探针与加载期校验器对同一坏效果同时报警', () => 
 });
 
 /* ── T-44：同名双表示清单（展示层去重的唯一依据） ────────────────── */
-test('契约清单·同名双表示 9 对且权威键有源码证据，探针仍按全库 43 条检查', () => {
+// ★ M49-B（2026-12-07）：7 组同名双份已合并（档案并入英文条目的 design_record、中文键删除），
+//   清单随之由 9 对收敛为 2 对（投掷 / 专注射击，因 roll.segments 含 live applies_on 待 S3）。
+//   全库口径同步 43 → 36。
+test('契约清单·同名双表示 2 对且权威键有源码证据，探针仍按全库 36 条检查', () => {
   const pairs = CONTRACT.duplicatePairs || [];
-  assert.strictEqual(pairs.length, 9, `同名双表示应为 9 对，实际 ${pairs.length}（清单若漂移，前端折叠会出错）`);
+  assert.strictEqual(pairs.length, 2, `同名双表示应为 2 对（待 S3），实际 ${pairs.length}（清单若漂移，前端折叠会出错）`);
   const runtimeKeys = EC.consumedSkillKeys();
   assert.ok(runtimeKeys.size >= 9, '必须能从引擎源码反向提取到运行时键，否则权威键判定不可信');
   for (const p of pairs) {
@@ -280,8 +283,8 @@ test('契约清单·同名双表示 9 对且权威键有源码证据，探针仍
   const fromContract = pairs.map(p => p.name + ':' + p.keys.join(',')).sort();
   assert.deepStrictEqual(fromContract, actual, '契约清单的重复对必须与配置实际分组逐字一致');
   // R1 红线：展示层去重不得改变探针口径，探针始终读全库 43 条
-  assert.strictEqual(Object.keys(cfg.skills || {}).length, 43,
-    '探针必须仍按全库 43 条检查，不因前端折叠设计稿副本而漏检');
+  assert.strictEqual(Object.keys(cfg.skills || {}).length, 36,
+    '探针必须仍按全库 36 条检查，不因前端折叠设计稿副本而漏检');
 
   // 反恒真自证：构造假同名对必须被识别；抹掉源码证据时必须显式标记 inferred，
   // 不得静默把「推定」伪装成「已验证」。

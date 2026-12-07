@@ -12,6 +12,9 @@
 
 const path = require('path');
 const fs = require('fs');
+// ★ M49-B：词条键名解析（中文名 / 设计文档英文标识 → 运行时主键）。
+//   该模块只吃 (input, cfg) 两个参数、不反向依赖本模块，故无循环引用。
+const { resolveSkillKey } = require('./skillKeyResolver.cjs');
 
 // ★ T-13（2026-12-01）：写入口支持环境变量隔离。
 //   生产默认路径不变；测试在 require 本模块**之前**设置 GLOSSARY_CONFIG_PATH 指向临时副本，
@@ -440,10 +443,36 @@ function saveGlossaryConfig(incomingConfig) {
     }
 }
 
+/**
+ * 取词条配置：主键直查 → 失配则经映射层翻译。
+ *
+ * ★ M49-B（2026-12-07）：7 组中英双份合并后，中文键（格挡/斩杀/扫射…）已从配置里删除，
+ *   设计档案并入对应英文条目的 design_record.source_snapshot。
+ *   而引擎与网关有大量位置是按**中文名**或**设计文档英文标识**传进来的（单位技能槽、
+ *   SURPRISE_REACTION_SKILL_KEYS、意图对账表、前端 /skill 请求…）。
+ *   如果这里只做 `skills[skillType]` 直查，那些调用会一律落空——表现为
+ *   「技能 X 未在词条库中定义」，是静默的功能失效。
+ *   故在此接上 `skillKeyResolver`：主键优先，其次 canonical_key / name / aliases。
+ *   （歧义时不猜，直接按未找到处理，与解析器的立场一致。）
+ */
+function resolveGlossaryKey(skillType, config) {
+    if (!config || !config.skills || !skillType) return null;
+    const s = String(skillType).trim();
+    if (config.skills[s]) return s;
+    try {
+        const resolved = resolveSkillKey(s, config);
+        if (resolved && config.skills[resolved]) return resolved;
+    } catch (_) {
+        // 同层命中多条 → 拒绝猜测
+    }
+    return null;
+}
+
 function getSkillConfig(skillType) {
     const config = getGlossaryConfig();
-    if (config && config.skills && config.skills[skillType]) {
-        const skill = config.skills[skillType];
+    const key = resolveGlossaryKey(skillType, config);
+    if (key) {
+        const skill = config.skills[key];
         // 合并方案 7.2（隐患1防御）：词条未带 v2 tree 时，运行时自动升维，
         // 保证 _walkPhaseTree 的 v2 路径"通电"；已带离线 tree 则原样返回（双写兼容）。
         // 注意：仅在读取视图升维，绝不写回磁盘原始 JSON（getGlossaryConfig(raw=true) 不受影响）。

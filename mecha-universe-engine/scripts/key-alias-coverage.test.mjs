@@ -81,29 +81,41 @@ const EXPECTED_OWNER = Object.freeze({
 /**
  * 允许 canonical_key = null 的条目登记表（**每项必须写理由**，禁止无理由豁免）。
  *
- * 为什么是 14 条而不是 5 条：43 − 29 = 14。设计文档只有 29 个英文标识，
- * 其余条目数学上不可能都有 canonical_key；除施工清单点名的 6 条（5 项）外，
- * 还有 8 条是「同名词条中英双份」里中文侧的展示副本（canonical 归英文可执行条目）。
+ * 2026-12-07 M49-B 起为 7 条（36 − 29 = 7）。
+ *
+ * ★ M49-B（用户裁决「遇到中英双份就删掉、以文档为准」）执行结果：
+ *   - 7 组「设计档案 / 运行实现」双份已合并：中文侧的档案（说明 / 射程文案 / 结算条件 /
+ *     还缺哪个引擎能力）整份收进英文条目的 `design_record.source_snapshot`，中文键随之删除。
+ *     中文名改由 name 层解析回英文实现条目（见 MERGED_NAME_OWNER）。
+ *   - 2 组**故意保留**（投掷 / 专注射击）：其中文侧 `roll.segments` 含 live `applies_on`，
+ *     会被 /skill 真实执行，删掉即行为回退，留待 S3「双骰子模型归一」。
  */
 const EXEMPT_NULL_CANONICAL = Object.freeze([
   { key: 'demo_skill_x', reason: '编辑器示例占位条目，非设计词条' },
   { key: 'sweep_precise', reason: 'sweep 骰点 1-3 分支派生子技能，由 trigger_entry 调度、不单独释放（绝不能删）' },
   { key: 'sweep_area', reason: 'sweep 骰点 4-6 分支派生子技能，同上（绝不能删）' },
-  { key: 'lucky', reason: '设计文档「幸运并入空投」：无独立英文标识，语义归 airdrop' },
-  { key: '幸运', reason: 'lucky 的中文侧副本，同「并入空投」' },
+  { key: 'lucky', reason: '设计文档「幸运并入空投」：无独立英文标识，语义归 airdrop（正文待并入，见 S3）' },
   { key: '抗性', reason: '设计文档「抗性并入核心」：无独立英文标识' },
-  { key: '格挡', reason: '同名词条中英双份的中文侧副本（tree 为空），canonical=block 归英文可执行条目' },
-  { key: '扫射', reason: '同名词条中英双份的中文侧副本，canonical=sweep 归英文可执行条目' },
-  { key: '投掷', reason: '同名词条中英双份的中文侧副本，canonical=throw 归英文可执行条目' },
-  { key: '斩杀', reason: '同名词条中英双份的中文侧副本，canonical=execute 归英文可执行条目' },
-  { key: '决斗', reason: '同名词条中英双份的中文侧副本，canonical=duel 归英文可执行条目' },
-  { key: '抢夺', reason: '同名词条中英双份的中文侧副本，canonical=plunder 归 snatch 条目' },
-  { key: '专注射击', reason: '同名词条中英双份的中文侧副本，canonical=focused_shot 归 focused_fire 条目' },
-  { key: '再动', reason: '同名词条中英双份的中文侧副本，canonical=reattack 归 reactivate 条目' },
+  { key: '投掷', reason: '待 S3：中文侧 roll.segments 含 damage_taken/mobility 两条 live applies_on，/skill 真实执行；与英文 throw 是两套骰子模型，需先定模型再合并' },
+  { key: '专注射击', reason: '待 S3：中文侧 roll.segments 含 damage_dealt 两条 live applies_on，同上' },
 ]);
 
-/** 已知跨层碰撞（同名字符串既是某条目的主键、又是另一条目的 name）—— 优先级已被固化 */
-const KNOWN_CROSS_TIER = Object.freeze(['格挡', '扫射', '投掷', '斩杀', '决斗', '抢夺', '专注射击', '再动', '幸运']);
+/**
+ * ★ M49-B 验收单：7 组已合并的中文名必须**唯一**解析回英文实现条目。
+ *
+ * 为什么这条必须常驻门禁：引擎与前端有大量位置按**中文名**点技能（单位技能槽、
+ * SURPRISE_REACTION_SKILL_KEYS、意图对账表）。中文键删掉后，中文名只能靠 name 层解析。
+ * 一旦某条 name 写错或被别名劫持，用户点「格挡」就会解析不到 —— 直接功能失效。
+ */
+const MERGED_NAME_OWNER = Object.freeze({
+  格挡: 'block',
+  斩杀: 'execute',
+  决斗: 'duel',
+  抢夺: 'snatch',
+  扫射: 'sweep',
+  幸运: 'lucky',
+  再动: 'reactivate',
+});
 
 // ───────────────────────────── 公共工具 ─────────────────────────────
 function loadConfig() {
@@ -184,7 +196,8 @@ function checkCanonicalCoverage(cfg) {
     );
   }
 
-  // 29 + 14 = 43：条目总数封闭，防止「新增条目悄悄绕过映射层」
+  // 34 + 29：条目总数封闭，防止「新增条目悄悄绕过映射层」
+  // ★ M49-B：43 → 36（合并 7 组双份），豁免表 14 → 7，等式随之收敛。
   assert.equal(
     entries(cfg).length,
     DOC_KEYS.length + EXEMPT_NULL_CANONICAL.length,
@@ -253,9 +266,20 @@ function checkNoAmbiguity(cfg) {
   }
   assert.deepEqual(ambiguous, [], `[e] 存在无唯一解的输入：\n  ${ambiguous.join('\n  ')}`);
 
-  // 已知跨层碰撞：中文名同时是英文条目的 name —— 必须按「主键层优先」唯一化
-  for (const zh of KNOWN_CROSS_TIER) {
-    assert.equal(resolveSkillKey(zh, cfg), zh, `[e] 同名词条「${zh}」必须解析到中文主键自身（主键层优先）`);
+  // ★ M49-B：7 组中文键已删（档案并入英文条目），跨层碰撞消失，中文名只能靠 name 层唯一解析。
+  //   逐条验收：解析不到 = 用户按中文名点技能失效；解析错 = 点错词条。两种都必须拦。
+  //   （投掷 / 专注射击 仍各自有独立中文条目待 S3，不在此表内。）
+  const skills = skillTable(cfg);
+  for (const [zh, owner] of Object.entries(MERGED_NAME_OWNER)) {
+    assert.equal(
+      resolveSkillKey(zh, cfg),
+      owner,
+      `[e] 中文名「${zh}」必须唯一解析到「${owner}」（中文键删除后，中文入口全靠 name 层）`
+    );
+    assert.ok(
+      !skills[zh],
+      `[e] 「${zh}」作为独立条目仍然存在 —— 中文键必须删除，否则同名双份复活`
+    );
   }
 
   // 「补给」一名两用：裸字符串「补给」只能归月面阵营条目，近战双槽条目必须写全称
@@ -327,10 +351,11 @@ test('d · aliases 每个字符串都解析回该条目自身', () => {
   const cfg = loadConfig();
   checkAliasesSelfResolve(cfg);
 
-  // 自证 1：把「格挡」的 aliases 塞成 block（劫持英文条目的主键）→ 必红
+  // 自证 1：造一条冒名条目，把 block（英文实现条目的主键）塞进它的 aliases → 必红
+  // ★ M49-B：原版是往「格挡」中文键里塞 block；该键已合并删除，改为现场造冒名条目，语义不变。
   const broken = clone(cfg);
-  broken.skills['格挡'].aliases = ['格挡', 'block'];
-  assert.throws(() => checkAliasesSelfResolve(broken), /别名「block」属于「格挡」，却解析到「block」/, '别名指向别人必须被拦');
+  broken.skills['冒名条目'] = { entryType: 'skill', name: '冒名条目', canonical_key: null, aliases: ['冒名条目', 'block'] };
+  assert.throws(() => checkAliasesSelfResolve(broken), /别名「block」属于「冒名条目」，却解析到「block」/, '别名指向别人必须被拦');
 
   // 自证 2：把「补给_双槽」的 aliases 塞成裸「补给」→ 必红（月面补给被劫持）
   const broken2 = clone(cfg);
@@ -368,9 +393,10 @@ test('e · 全库无歧义（同层多条必抛错；跨层碰撞按显式优先
 });
 
 // ───────────────────────────── 附：可读性快照（非断言，便于对账） ─────────────────────────────
-test('附 · 打印 43 条 key → canonical_key → aliases 对账表', () => {
+test('附 · 打印 36 条 key → canonical_key → aliases 对账表', () => {
   const cfg = loadConfig();
   const rows = entries(cfg).map(([key, e]) => `${key} → ${e.canonical_key === null ? '(null)' : e.canonical_key} → [${(e.aliases || []).join(', ')}]`);
   console.log(`\n[对账表] 共 ${rows.length} 条\n${rows.join('\n')}\n`);
-  assert.equal(rows.length, 43, '条目数应为 43');
+  // ★ M49-B：43 → 36（合并 7 组中英双份）
+  assert.equal(rows.length, 36, '条目数应为 36');
 });
