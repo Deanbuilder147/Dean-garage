@@ -193,6 +193,59 @@
             }
           }
         }
+      },
+      {
+        "key": "补给",
+        "canonical_key": "moon_supply",
+        "retired_at": "2026-12-07",
+        "retired_by": "M61",
+        "why": "文档 8.4 触发时机为「自己回合开始时」、条件门槛「所在格为月面地形」，属于地形规则而非可施放词条；挂防守席位但不主动释放、不消耗资源。2026-12-07 裁决删除。",
+        "actual_owner": "无（能力本身可留给地形系统实现，与词条库无关）",
+        "snapshot": {
+          "key": "补给",
+          "name": "补给",
+          "canonical_key": "moon_supply",
+          "aliases": [
+            "moon_supply",
+            "月面补给"
+          ],
+          "label": "补给",
+          "entryType": "skill",
+          "description": "",
+          "category": "faction_defense",
+          "type": "faction_defense",
+          "action_type": "heal",
+          "ap_cost": 1,
+          "range_text": "在本次作战中，拜隆军可以获得月面作战buff，\n处于月面地形的拜隆阵营单位在回合开始回复4点HP。",
+          "schema_version": 2,
+          "tree": [],
+          "effects": [],
+          "aoe": {
+            "center": null,
+            "spread": 0,
+            "radius": 0
+          },
+          "map_cannon": {
+            "directions": {}
+          },
+          "timing": {
+            "trigger": "manual"
+          },
+          "cost": {
+            "ap": 1,
+            "charges": null,
+            "limit_scope": "MATCH"
+          },
+          "engine_meta": {
+            "faction": "拜隆",
+            "terrain": "moon",
+            "turn_start_heal": 4
+          },
+          "mechanic_notes": "拜隆军月面buff：月面地形回合开始回4HP。引擎缺地形+阵营+回合开始治疗。",
+          "needs_engine_feature": [
+            "terrain_faction_turn_start_heal"
+          ]
+        }
       }
     ]
   },
@@ -1033,7 +1086,7 @@
         "execute"
       ],
       "description": "近战伤害结算后，目标HP<10%最大HP时直接斩杀",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "melee",
       "bonus_range": 0,
       "min_range": 1,
@@ -1156,7 +1209,7 @@
         }
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -1445,7 +1498,7 @@
         "plunder"
       ],
       "description": "伤害值>被攻击者武器攻击值时触发，伤害减半并获得武器",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "melee",
       "bonus_range": 0,
       "min_range": 1,
@@ -1572,7 +1625,7 @@
         }
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -2152,7 +2205,7 @@
         "reattack"
       ],
       "description": "击杀敌军时触发，额外一回合（不连续触发）",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "auto",
       "bonus_range": 0,
       "prerequisite": {
@@ -2274,7 +2327,7 @@
         }
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -3155,7 +3208,7 @@
       "category": "faction_attack",
       "type": "faction_attack",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "回合开始前掷点，点数=2:暴露所有隐藏单位坐标；\n点数=4:呼叫视距范围内的友方单位协同攻击一次（每个地联回合只有一个单位限协同一次）。",
       "schema_version": 2,
       "tree": [],
@@ -3172,7 +3225,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -3200,7 +3253,7 @@
       "category": "faction_defense",
       "type": "faction_defense",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "当单位受到攻击时，该单位四周1格范围内的友军可以进行增援，承受本次伤害（该伤害为80%）。\n每次受到攻击时，最多仅有一名友军可以进行增援。",
       "schema_version": 2,
       "tree": [],
@@ -3217,7 +3270,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -3233,51 +3286,6 @@
       "bonus_range": 0,
       "min_range": 1
     },
-    "补给": {
-      "key": "补给",
-      "name": "补给",
-      "canonical_key": "moon_supply",
-      "aliases": [
-        "moon_supply",
-        "月面补给"
-      ],
-      "label": "补给",
-      "entryType": "skill",
-      "description": "",
-      "category": "faction_defense",
-      "type": "faction_defense",
-      "action_type": "heal",
-      "ap_cost": 1,
-      "range_text": "在本次作战中，拜隆军可以获得月面作战buff，\n处于月面地形的拜隆阵营单位在回合开始回复4点HP。",
-      "schema_version": 2,
-      "tree": [],
-      "effects": [],
-      "aoe": {
-        "center": null,
-        "spread": 0,
-        "radius": 0
-      },
-      "map_cannon": {
-        "directions": {}
-      },
-      "timing": {
-        "trigger": "manual"
-      },
-      "cost": {
-        "ap": 1,
-        "charges": null,
-        "limit_scope": "MATCH"
-      },
-      "engine_meta": {
-        "faction": "拜隆",
-        "terrain": "moon",
-        "turn_start_heal": 4
-      },
-      "mechanic_notes": "拜隆军月面buff：月面地形回合开始回4HP。引擎缺地形+阵营+回合开始治疗。",
-      "needs_engine_feature": [
-        "terrain_faction_turn_start_heal"
-      ]
-    },
     "奇袭": {
       "key": "奇袭",
       "name": "奇袭",
@@ -3291,7 +3299,7 @@
       "category": "faction_ambush",
       "type": "faction_ambush",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "可以在敌方攻击时选择跳过自己的下个回合，并选择如下一种发动：\n1.顶替原本攻击方行动发动攻击（需要在自己的移动范围及攻击范围能覆盖到目标）\n2.先于原攻击对原攻击方进攻并掷点：\n点数为黑(2/3/5/6): 本次攻击的伤害值额外增加骰子点数的一半。（向上取整）\n点数为红(1/4): 你下次可移动的距离减少此骰子的点数值。",
       "schema_version": 2,
       "tree": [],
@@ -3308,7 +3316,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -3337,7 +3345,7 @@
       "category": "faction_ambush",
       "type": "faction_ambush",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "未攻击过的单位不可被敌军选中，除非玩家在敌方单位的扫描范围内。",
       "schema_version": 2,
       "tree": [],
@@ -3354,7 +3362,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },

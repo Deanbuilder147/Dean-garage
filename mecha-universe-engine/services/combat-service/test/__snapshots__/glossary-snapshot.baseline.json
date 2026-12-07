@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "04c504a4414c9d10b453d4aa73aead9963596c6713410524a4bc7eed29a2c48a",
-  "skillCount": 31,
+  "configFingerprint": "60f89fabe24d53836259415150257cd123952a8a5497bc78dfbd0dd538f8e077",
+  "skillCount": 30,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T10:08:06.366Z",
+  "generatedAt": "2026-12-07T14:40:46.583Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -334,17 +334,6 @@
       "tds": [],
       "st": [],
       "msg": "增援 需要 1~1 格距离（当前 2 格）",
-      "err": null,
-      "urc": 0
-    },
-    "补给": {
-      "triggered": true,
-      "dmg": 0,
-      "heal": 10,
-      "n": 0,
-      "tds": [],
-      "st": [],
-      "msg": "补给: 回复 10 HP [掷1d6=3]",
       "err": null,
       "urc": 0
     },

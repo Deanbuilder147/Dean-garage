@@ -58,10 +58,10 @@ const MERGED = Object.freeze({
 const REWRITTEN_BY_DOC = Object.freeze(['throw', 'focused_fire']);
 
 const MERGED_COUNT = Object.keys(MERGED).length;      // 9
-const DOC_KEY_COUNT = 29;
+const DOC_KEY_COUNT = 28; // ★ M61：29 → 28（月面补给退场）
 /** 无 canonical_key 且不属双份的登记条目：示例/派生/已并入设计文档的旧条 */
 const OTHER_NULL_CANONICAL = 2; // demo_skill_x / lucky（抗性 M52 退场；sweep_precise / sweep_area M57 随扫射合并退场）
-const EXPECTED_TOTAL = DOC_KEY_COUNT + OTHER_NULL_CANONICAL; // 31
+const EXPECTED_TOTAL = DOC_KEY_COUNT + OTHER_NULL_CANONICAL; // 30
 
 function loadConfig() {
   return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
@@ -94,7 +94,7 @@ function checkDualTrack(cfg) {
   assert.equal(
     Object.keys(skills).length,
     EXPECTED_TOTAL,
-    `条文数必须为 ${EXPECTED_TOTAL}（29 设计词条 + ${OTHER_NULL_CANONICAL} 登记），实际 ${Object.keys(skills).length}`
+    `条文数必须为 ${EXPECTED_TOTAL}（28 设计词条 + ${OTHER_NULL_CANONICAL} 登记），实际 ${Object.keys(skills).length}`
   );
   for (const [en, zh] of Object.entries(MERGED)) {
     const entry = skills[en];

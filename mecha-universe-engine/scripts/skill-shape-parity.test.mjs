@@ -500,9 +500,9 @@ console.log(`   主网 = ${shapedKeys.length} × ${DIRS.length} × ${ORIGINS.len
 // ★ M49-B：43 → 36（合并 7 组中英双份）；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）。
 //   ★ M57：33 → 31（扫射按文档 4.1 取消掷骰，sweep_precise / sweep_area 两个派生子词条退场，
 //     本体 sweep 直接承接 map_cannon 形状）。带形状仍 3 条（throw / sweep / 火力覆盖）。
-check('生产词条总数 = 31', skillKeys.length, 31)
+check('生产词条总数 = 30', skillKeys.length, 30)
 check('带形状词条数 = 3（throw spread=1 / sweep 扇形 / 火力覆盖 rect）', shapedKeys.length, 3)
-check('无形状词条数 = 28（31 − 3）', plainKeys.length, 28)
+check('无形状词条数 = 27（30 − 3）', plainKeys.length, 27)
 checkTrue('3 条带形状词条键符合生产事实',
   ['throw', 'sweep', '火力覆盖'].every((k) => shapedKeys.includes(k)),
   shapedKeys.join(', '))

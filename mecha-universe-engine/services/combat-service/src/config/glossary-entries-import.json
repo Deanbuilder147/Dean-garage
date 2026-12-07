@@ -769,46 +769,6 @@
       "max_range": 1,
       "min_range": 1
     },
-    "补给": {
-      "key": "补给",
-      "name": "补给",
-      "label": "补给",
-      "entryType": "skill",
-      "description": "",
-      "category": "faction_defense",
-      "type": "faction_defense",
-      "action_type": "heal",
-      "ap_cost": 1,
-      "range_text": "在本次作战中，拜隆军可以获得月面作战buff，\n处于月面地形的拜隆阵营单位在回合开始回复4点HP。",
-      "schema_version": 2,
-      "tree": [],
-      "effects": [],
-      "aoe": {
-        "center": null,
-        "spread": 0,
-        "radius": 0
-      },
-      "map_cannon": {
-        "directions": {}
-      },
-      "timing": {
-        "trigger": "manual"
-      },
-      "cost": {
-        "ap": 1,
-        "charges": null,
-        "limit_scope": "MATCH"
-      },
-      "engine_meta": {
-        "faction": "拜隆",
-        "terrain": "moon",
-        "turn_start_heal": 4
-      },
-      "mechanic_notes": "拜隆军月面buff：月面地形回合开始回4HP。引擎缺地形+阵营+回合开始治疗。",
-      "needs_engine_feature": [
-        "terrain_faction_turn_start_heal"
-      ]
-    },
     "奇袭": {
       "key": "奇袭",
       "name": "奇袭",

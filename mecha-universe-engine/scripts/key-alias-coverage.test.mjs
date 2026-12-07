@@ -33,18 +33,20 @@ const {
   KEY_RESOLUTION_PRIORITY,
 } = require(RESOLVER_PATH);
 
-/** 设计文档附录 A 的 29 个英文标识（顺序与文档一致） */
+/** 设计文档附录 A 的 28 个英文标识（顺序与文档一致）★ M61：删 moon_supply（月面补给退场） */
 const DOC_KEYS = Object.freeze([
   'counter', 'block', 'reach', 'supply', 'sweep', 'throw', 'steady', 'snipe', 'damage_assist',
   'guard', 'impede', 'recon', 'execute', 'duel', 'plunder', 'focused_shot', 'reattack', 'assist',
-  'airdrop', 'formation_defense', 'fire_cover', 'fog_system', 'reinforce', 'moon_supply',
+  'airdrop', 'formation_defense', 'fire_cover', 'fog_system', 'reinforce',
   'conceal', 'sneak_attack', 'full_armor', 'coating', 'transform',
 ]);
 
 /**
  * 设计标识 → 运行时主键 的**契约表**（固化，任何漂移都必须改这里并说明理由）。
  * 注意 3 处文档与旧配置不同名：plunder/snatch、focused_shot/focused_fire、reattack/reactivate；
- * 另有 3 处「一名两用」已按语义拆开：supply→补给_双槽（近战治疗）、moon_supply→补给（月面阵营）。
+ * 另有 1 处「一名两用」已按语义拆开：supply→补给_双槽（近战治疗）。
+ * ★ M61：moon_supply→补给（月面阵营）一对随月面补给退场而删除——它触发于「自己回合开始时、
+ *   所在格为月面地形」，属地形规则而非可施放词条。裸「补给」自此不再指向任何条目。
  */
 const EXPECTED_OWNER = Object.freeze({
   counter: '反击',
@@ -70,7 +72,6 @@ const EXPECTED_OWNER = Object.freeze({
   fire_cover: '火力覆盖',
   fog_system: '迷雾系统',
   reinforce: '增援',
-  moon_supply: '补给',
   conceal: '隐匿',
   sneak_attack: '奇袭',
   full_armor: '全覆式装甲',
@@ -137,7 +138,7 @@ function entries(cfg) {
 function checkDocKeysResolve(cfg) {
   const skills = skillTable(cfg);
   assert.deepEqual(DOC_KEYS.slice().sort(), [...new Set(DOC_KEYS)].sort(), 'DOC_KEYS 自身不得有重复');
-  assert.equal(DOC_KEYS.length, 29, 'DOC_KEYS 必须正好 29 条');
+  assert.equal(DOC_KEYS.length, 28, 'DOC_KEYS 必须正好 28 条');
   for (const docKey of DOC_KEYS) {
     const key = resolveSkillKey(docKey, cfg);
     assert.ok(key, `[a] 设计标识「${docKey}」解析不到任何条目（配置里既无该 canonical_key，也无同名条目）`);
@@ -200,10 +201,11 @@ function checkCanonicalCoverage(cfg) {
   // 34 + 29：条目总数封闭，防止「新增条目悄悄绕过映射层」
   // ★ M49-B：43 → 36，豁免表 14 → 7；★ M50：36 → 34，7 → 5；★ M52：34 → 33，5 → 4；
   // ★ M57：33 → 31，豁免表 4 → 2（sweep_precise / sweep_area 退场，仅余 demo_skill_x / lucky）。
+  // ★ M61：31 → 30，设计词条 29 → 28（月面补给退场）；豁免表仍 2 条不变。
   assert.equal(
     entries(cfg).length,
     DOC_KEYS.length + EXEMPT_NULL_CANONICAL.length,
-    `[c] 条目数必须 = 29（设计词条）+ ${EXEMPT_NULL_CANONICAL.length}（登记豁免），实际 ${entries(cfg).length}`
+    `[c] 条目数必须 = 28（设计词条）+ ${EXEMPT_NULL_CANONICAL.length}（登记豁免），实际 ${entries(cfg).length}`
   );
 }
 
@@ -284,16 +286,18 @@ function checkNoAmbiguity(cfg) {
     );
   }
 
-  // 「补给」一名两用：裸字符串「补给」只能归月面阵营条目，近战双槽条目必须写全称
-  assert.equal(resolveSkillKey('补给', cfg), '补给', '[e] 裸「补给」必须唯一归 faction_defense 的「补给」（moon_supply）');
+  // ★ M61：月面补给（moon_supply，运行时键名曾为「补给」）已退场，裸「补给」自此**不指向任何条目**。
+  //   这里从「必须唯一归月面阵营」翻转为「必须解析不到」——否则说明退场没退干净，
+  //   或者近战那条把裸名劫持走了（两者都是错，但错法不同，所以分开断言）。
+  assert.ok(!resolveSkillKey('补给', cfg), '[e] 月面补给已退场，裸「补给」不得再解析到任何条目');
   assert.equal(resolveSkillKey('补给（双槽）', cfg), '补给_双槽', '[e] 「补给（双槽）」必须唯一归近战治疗条目');
-  assert.equal(getCanonicalKey('补给', cfg), 'moon_supply', '[e] 「补给」的 canonical 必须是 moon_supply');
   assert.equal(getCanonicalKey('补给_双槽', cfg), 'supply', '[e] 「补给_双槽」的 canonical 必须是 supply');
+  assert.ok(!resolveSkillKey('moon_supply', cfg), '[e] moon_supply 已退场，英文标识不得再解析到条目');
   for (const [key, entry] of entries(cfg)) {
     if (key === '补给_双槽') continue;
     assert.ok(
       !(Array.isArray(entry.aliases) && entry.aliases.includes('补给')),
-      `[e] 「${key}」的 aliases 劫持了裸字符串「补给」（会把月面补给解析错）`
+      `[e] 「${key}」的 aliases 劫持了裸字符串「补给」（月面补给已退场，裸名不该属于任何人）`
     );
   }
 }
@@ -359,10 +363,13 @@ test('d · aliases 每个字符串都解析回该条目自身', () => {
   broken.skills['冒名条目'] = { entryType: 'skill', name: '冒名条目', canonical_key: null, aliases: ['冒名条目', 'block'] };
   assert.throws(() => checkAliasesSelfResolve(broken), /别名「block」属于「冒名条目」，却解析到「block」/, '别名指向别人必须被拦');
 
-  // 自证 2：把「补给_双槽」的 aliases 塞成裸「补给」→ 必红（月面补给被劫持）
+  // 自证 2：把别人真实的主键名塞进本条 aliases → 必红（别名指向别人）
+  // ★ M61：原样本是「把裸『补给』塞进补给_双槽的 aliases」。月面补给退场后裸「补给」无主，
+  //   补给_双槽加上它只会解析到自己，构不成「指向别人」，自证随之失效。
+  //   改用「增援」这个真实条目名——它仍被别人占着，塞进来必须被拦。
   const broken2 = clone(cfg);
-  broken2.skills['补给_双槽'].aliases = ['补给（双槽）', 'supply', '补给'];
-  assert.throws(() => checkAliasesSelfResolve(broken2), /别名「补给」属于「补给_双槽」，却解析到「补给」/, '劫持裸「补给」必须被拦');
+  broken2.skills['补给_双槽'].aliases = ['补给（双槽）', 'supply', '增援'];
+  assert.throws(() => checkAliasesSelfResolve(broken2), /别名「增援」属于「补给_双槽」，却解析到「增援」/, '别名指向别人必须被拦（真实条目名样本）');
 
   // 自证 3：canonical 与主键不同名却没写进 aliases → 必红
   const broken3 = clone(cfg);
@@ -388,18 +395,22 @@ test('e · 全库无歧义（同层多条必抛错；跨层碰撞按显式优先
   broken2.skills['狙击'].name = '稳定测试撞名';
   assert.throws(() => checkNoAmbiguity(broken2), /无唯一解/, 'name 同层撞车必须被门禁拦下');
 
-  // 自证 3：把裸「补给」写进别人 aliases → 必红
+  // 自证 3：裸中文名被两条条目同时霸占 → 必红
+  // ★ M61：原样本是「把裸『补给』塞进增援的 aliases」。月面补给退场后裸「补给」不再指向任何人，
+  //   单方写入已无歧义（那是允许的），所以换成「两条同时写」——守的仍是同一条底线：
+  //   裸名要么无主，要么唯一，绝不能被多方分掉。
   const broken3 = clone(cfg);
   broken3.skills['增援'].aliases = ['增援', '补给'];
-  assert.throws(() => checkNoAmbiguity(broken3), /劫持了裸字符串「补给」/, '劫持裸「补给」必须被拦');
+  broken3.skills['联防'].aliases = ['联防', '补给'];
+  assert.throws(() => checkNoAmbiguity(broken3), /无唯一解|命中 2 条/, '裸名被两条同时霸占必须被拦');
 });
 
 // ───────────────────────────── 附：可读性快照（非断言，便于对账） ─────────────────────────────
-test('附 · 打印 31 条 key → canonical_key → aliases 对账表', () => {
+test('附 · 打印 30 条 key → canonical_key → aliases 对账表', () => {
   const cfg = loadConfig();
   const rows = entries(cfg).map(([key, e]) => `${key} → ${e.canonical_key === null ? '(null)' : e.canonical_key} → [${(e.aliases || []).join(', ')}]`);
   console.log(`\n[对账表] 共 ${rows.length} 条\n${rows.join('\n')}\n`);
   // ★ M49-B：43 → 36；★ M50：36 → 34；★ M52：34 → 33（抗性按文档 7.4 退场）；
   // ★ M57：33 → 31（扫射按文档 4.1 取消掷骰，sweep_precise / sweep_area 退场）。
-  assert.equal(rows.length, 31, '条目数应为 31');
+  assert.equal(rows.length, 30, '条目数应为 30');
 });
