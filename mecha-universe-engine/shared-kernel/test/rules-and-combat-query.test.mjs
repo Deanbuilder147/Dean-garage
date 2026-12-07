@@ -85,7 +85,15 @@ test('getRules() 快照不可 mutate（无法绕过覆盖）', () => {
 
 test('默认值 = 现行行为值（13 类逐条，D14/D15/D10）', () => {
   const r = getRules();
-  assert.deepEqual({ ...r.range_base_by_category }, { melee: 1, ranged: 3, auto: 0 });
+  // ★ M49 受控变更（用户裁决 2026-12-07）：range_base_by_category 由「基础三层」扩为「四层九值」。
+  //   原因：配置里 synergy / chassis / faction_* 六类一直在，但旧表不认 → 落回 melee(1)。
+  //   现显式声明。**数值一行未变**（六类原本就落 melee=1，现在仍为 1），只是不再是兜底副作用。
+  assert.deepEqual({ ...r.range_base_by_category }, {
+    melee: 1, ranged: 3, auto: 0,
+    attack: 1, synergy: 1,
+    faction_attack: 1, faction_defense: 1, faction_ambush: 1,
+    chassis: 1,
+  });
   assert.equal(r.mobility_diff_cap, 5);
   assert.equal(r.crit_enabled, false);             // D15 默认关
   assert.equal(r.crit_probability, 1 / 3);
@@ -203,14 +211,23 @@ test('deriveRangeFields 复用射程加法模型 / 分类归一 / 动态叠加',
     { category: 'melee', minRange: 1, maxRange: 1 });
   assert.deepEqual(deriveRangeFields({ category: 'auto' }),
     { category: 'auto', minRange: 0, maxRange: 0 });
+  // ★ M49 受控变更：兜底分类由 melee 改为 attack（用户裁决「统一成 attack」）。
+  //   attack 与 melee 的射程基准同为 1，故 maxRange/minRange 一格未变，只是标签不再谎称近战。
   assert.deepEqual(deriveRangeFields(null),
-    { category: 'melee', minRange: 1, maxRange: 1 });
+    { category: 'attack', minRange: 1, maxRange: 1 });
   assert.deepEqual(deriveRangeFields({ category: 'ranged', min_range: 3, bonus_range: 3 }),
     { category: 'ranged', minRange: 3, maxRange: 6 });
   assert.deepEqual(deriveRangeFields({ category: 'ranged', bonus_range: 1 },
     { passiveBonusRange: 1, envModifier: -1 }),
     { category: 'ranged', minRange: 1, maxRange: 4 });
-  assert.equal(deriveRangeFields({ category: 'support' }).category, 'melee'); // 非法分类兜底
+  // ★ M49：非法分类兜底改为 attack（原 melee）；射程仍为 1~1，数值零变化
+  assert.equal(deriveRangeFields({ category: 'support' }).category, 'attack');
+  // ★ M49：九层全部被承认，保存不再被静默改写（逐层断言，防止有人把白名单改回三条）
+  for (const layer of ['melee', 'ranged', 'auto', 'attack', 'synergy',
+    'faction_attack', 'faction_defense', 'faction_ambush', 'chassis']) {
+    assert.equal(deriveRangeFields({ category: layer }).category, layer,
+      `分类「${layer}」被归化掉了 —— 白名单必须包含四层九值，否则保存会静默改写数据`);
+  }
 });
 
 test('parseDirection 1–6 合法 / 非法值显式报错', () => {

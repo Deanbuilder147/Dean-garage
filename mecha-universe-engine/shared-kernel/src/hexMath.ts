@@ -331,25 +331,92 @@ export function isTargetInRangeCoord(
 // ============================================================
 
 /**
+ * ★ 词条分层（唯一真相源）——四层九值，直接对应《词条设计-2026-12-07》的归类总表。
+ *
+ *   ┌ 基础层   melee（近战）/ ranged（远程）/ auto（自动化）
+ *   ├ 特殊层   attack（特殊·攻击）/ synergy（特殊·协同）
+ *   ├ 阵营层   faction_attack（进攻）/ faction_defense（防守）/ faction_ambush（偷袭）
+ *   └ 加成层   chassis（特殊加成，机体自带、不占槽）
+ *
+ * ★ M49（用户裁决 2026-12-07）为什么要有这张表：
+ *   配置里**本来就已经**是这九个值，一个不多一个不少；但代码白名单只认三条（melee/ranged/auto），
+ *   于是 synergy / chassis / faction_* 每次保存都被兜底改写成 melee —— 数据被静默改写，
+ *   而这六个值恰恰是设计文档四层归类的原文。修法不是把九层拍平，而是**把九层收编为合法值**，
+ *   让「文档写什么、库里就存什么、保存后还是什么」。
+ *   （曾有一批 category='attack' 的记录，经查全部是同名中英双份里的中文空壳，M49-B 已随空壳删除。）
+ *
+ * ★ 兜底（用户裁决「统一成 attack」）：识别不出来的分类一律归 attack，**不再谎称 melee**。
+ *   attack 的射程基准与 melee 同为 1，所以兜底值换名**不改变任何一格射程**。
+ */
+export const SKILL_LAYERS = Object.freeze([
+  'melee',
+  'ranged',
+  'auto',
+  'attack',
+  'synergy',
+  'faction_attack',
+  'faction_defense',
+  'faction_ambush',
+  'chassis',
+]) as readonly string[];
+
+/** 分类兜底值：无法识别时归此值（用户裁决 2026-12-07「统一成 attack」） */
+export const SKILL_CATEGORY_FALLBACK = 'attack';
+
+/** 九层的中文名（界面标签唯一来源；阵营层按战术席位命名，不按三个国家） */
+export const SKILL_LAYER_LABELS: Record<string, string> = {
+  melee: '近战',
+  ranged: '远程',
+  auto: '自动化',
+  attack: '特殊·攻击',
+  synergy: '特殊·协同',
+  faction_attack: '阵营·进攻',
+  faction_defense: '阵营·防守',
+  faction_ambush: '阵营·偷袭',
+  chassis: '特殊加成',
+};
+
+/**
  * ★ 技能分类 → 默认最大射程（唯一真相源）。
- * 类型仅三种：melee（近战，1）/ ranged（远程，3）/ auto（自动化/辅助，0=自身格）。
- * "爆炸/范围伤害"等不再作为类型，一律由技能【词条】设定（见 getSkillRangeFields 的词条优先）。
+ * 基础层三条有各自的基准：melee=1 / ranged=3 / auto=0（自身格）。
+ * 其余六层（特殊/阵营/加成）**一律基准 1**——它们本来就不靠基准射程表达距离，
+ * 距离写在词条自己的 min_range / bonus_range 里（如火力覆盖全场 5×5、援助按视距）。
+ *
+ * ★ 为什么给六层也写 1 而不是留空：过去它们不在表里 → 落回 melee=1，数值一样。
+ *   显式写出来，是为了让「基准 1」成为**声明**而不是**兜底副作用**，
+ *   今后任何人改 melee 的基准都不会顺手改掉阵营技的射程。
+ * "爆炸/范围伤害"不再作为类型，一律由词条设定（见 getSkillRangeFields 的词条优先）。
  * automation 仅是 auto 的录入别名（resolveSkillCategory 已归一为 auto），不在此占用条目。
  */
 export const DEFAULT_RANGE_BY_CATEGORY: Record<string, number> = {
   melee: 1,
   ranged: 3, // ★ 唯一真相值（2026-08-02 裁定，曾误为 6 导致与技能表打架）
   auto: 0,
+  // ── 特殊层 ──
+  attack: 1,
+  synergy: 1,
+  // ── 阵营层 ──
+  faction_attack: 1,
+  faction_defense: 1,
+  faction_ambush: 1,
+  // ── 加成层 ──
+  chassis: 1,
 };
 
 /**
  * ★ 技能分类 → 默认最小射程（唯一真相源）。
- * auto 允许自身格=0；近战排除自身=1；远程最小=1（可由词条下调到 0）。
+ * auto 允许自身格=0；其余八层最小=1（远程可由词条下调到 0）。
  */
 export const DEFAULT_MIN_RANGE_BY_CATEGORY: Record<string, number> = {
   melee: 1,
   ranged: 1,
   auto: 0,
+  attack: 1,
+  synergy: 1,
+  faction_attack: 1,
+  faction_defense: 1,
+  faction_ambush: 1,
+  chassis: 1,
 };
 
 /**
@@ -364,7 +431,7 @@ export function resolveSkillCategory(skill: {
   attack_type?: string | string[];
   action_type?: string | string[];
 } | null | undefined): string {
-  if (!skill) return 'melee';
+  if (!skill) return SKILL_CATEGORY_FALLBACK;
   const type = (skill.type || '').toString().toLowerCase();
   const typeLabel = (skill.typeLabel || '').toString().toLowerCase();
   // ★ 2026-12-07 修正：别名值域曾漏「自动」「近战」两词。
@@ -384,10 +451,16 @@ export function resolveSkillCategory(skill: {
   pushAt(skill.action_type);
   if (atList.includes('ranged')) return 'ranged';
   if (atList.includes('auto') || atList.includes('automation') || atList.includes('support')) return 'auto';
-  // 类型仅 melee/ranged/auto 三种；special/support 等非法/旧类型一律不承认，
-  // 仅在 skill.category 命中合法三类型时采用，否则兜底 melee（绝不引入第四种）。
-  if (skill.category === 'ranged' || skill.category === 'auto' || skill.category === 'melee') return skill.category;
-  return 'melee';
+  // ★ M49（用户裁决 2026-12-07）：分类白名单由 3 条扩容到**四层九值**（SKILL_LAYERS）。
+  //   旧实现只认 melee/ranged/auto，导致 synergy / chassis / faction_* 六类每次保存都被
+  //   兜底改写成 melee —— 数据被静默改写，而这六类正是《词条设计》归类总表的原文。
+  //   现在：命中九层就原样返回（标签不再被偷偷换掉）；识别不出来的归 attack（用户裁决），
+  //   不再谎称 melee。attack 与 melee 射程基准同为 1，因此**兜底换名不改变任何一格射程**。
+  // ★ 刻意不为 category 设别名（automation/support→auto）：那会让基准 1 变 0，
+  //   属于借「归一」偷偷改数值。别名只用于 type/action_type（历史上就是那么写的）。
+  const cat = typeof skill.category === 'string' ? skill.category.trim() : '';
+  if (cat && SKILL_LAYERS.includes(cat)) return cat;
+  return SKILL_CATEGORY_FALLBACK;
 }
 
 /**

@@ -3,7 +3,13 @@
  * 与 skillContract.js 运行时模块字段名严格对齐，供编辑器类型提示（不进入打包）。
  */
 
-export type Category = 'melee' | 'ranged' | 'auto';
+// ★ M49：分类为四层九值，对应《词条设计-2026-12-07》归类总表
+//   基础 melee/ranged/auto · 特殊 attack/synergy · 阵营 faction_* · 加成 chassis
+export type Category =
+  | 'melee' | 'ranged' | 'auto'
+  | 'attack' | 'synergy'
+  | 'faction_attack' | 'faction_defense' | 'faction_ambush'
+  | 'chassis';
 export type TargetScope = 'enemy' | 'ally' | 'enemy_equipment' | 'ally_equipment';
 export type SkillShape = 'single' | 'fan' | 'linear' | 'concentric';
 export type DamageKind = 'kinetic' | 'beam' | 'explosive' | 'corrosive' | 'thermal';
@@ -76,6 +82,7 @@ export interface EditorSkill extends SkillContract {
 }
 
 export const SKILL_CATEGORIES: Category[];
+export const SKILL_CATEGORY_FALLBACK: Category;
 export const CATEGORY_LABELS: Record<Category, string>;
 export const TARGET_SCOPES: TargetScope[];
 export const TARGET_SCOPE_LABELS: Record<TargetScope, string>;

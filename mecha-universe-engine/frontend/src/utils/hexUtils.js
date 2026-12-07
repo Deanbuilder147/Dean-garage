@@ -382,17 +382,40 @@ export function isTargetInRange(sq, sr, tq, tr, fields) {
 // 本地默认表或硬编码数字（陷阱2；2026-12-03 曾因硬编码 ranged=6 产生 B9 缺陷）。
 // 远程唯一真相值 = 3（2026-08-02 裁定）。
 // ============================================================
-// 类型仅三种：melee（近战，1）/ ranged（远程，3）/ auto（自动化/辅助，0=自身格）。
-// special/support 不应作为类型（爆炸/范围伤害由词条设定）；automation 仅是 auto 录入别名。
+// 基础层 melee（近战，1）/ ranged（远程，3）/ auto（自动化/辅助，0=自身格）。
+// ★ M49（与 shared-kernel/src/hexMath.ts 逐字镜像）：分类白名单由 3 条扩容到四层九值。
+//   配置里本来就是这九个值（正好是《词条设计-2026-12-07》归类总表），但代码只认三条，
+//   导致 synergy / chassis / faction_* 每次保存被静默改写成 melee。现全部收编为合法值。
+export const SKILL_LAYERS = Object.freeze([
+  'melee', 'ranged', 'auto',
+  'attack', 'synergy',
+  'faction_attack', 'faction_defense', 'faction_ambush',
+  'chassis',
+]);
+/** 分类兜底值：识别不出来归此值（用户裁决 2026-12-07「统一成 attack」） */
+export const SKILL_CATEGORY_FALLBACK = 'attack';
+/** 九层中文名（界面标签；阵营层按战术席位命名，不按三个国家） */
+export const SKILL_LAYER_LABELS = {
+  melee: '近战', ranged: '远程', auto: '自动化',
+  attack: '特殊·攻击', synergy: '特殊·协同',
+  faction_attack: '阵营·进攻', faction_defense: '阵营·防守', faction_ambush: '阵营·偷袭',
+  chassis: '特殊加成',
+};
 export const DEFAULT_RANGE_BY_CATEGORY = {
   melee: 1, ranged: 3, auto: 0,
+  attack: 1, synergy: 1,
+  faction_attack: 1, faction_defense: 1, faction_ambush: 1,
+  chassis: 1,
 };
 export const DEFAULT_MIN_RANGE_BY_CATEGORY = {
   melee: 1, ranged: 1, auto: 0,
+  attack: 1, synergy: 1,
+  faction_attack: 1, faction_defense: 1, faction_ambush: 1,
+  chassis: 1,
 };
 
 export function resolveSkillCategory(skill) {
-  if (!skill) return 'melee';
+  if (!skill) return SKILL_CATEGORY_FALLBACK;
   const type = (skill.type || '').toString().toLowerCase();
   const typeLabel = (skill.typeLabel || '').toString().toLowerCase();
   // ★ 2026-12-07 修正（与 shared-kernel/src/hexMath.ts 逐字镜像）：
@@ -406,8 +429,12 @@ export function resolveSkillCategory(skill) {
   pushAt(skill.attack_type); pushAt(skill.action_type);
   if (atList.includes('ranged')) return 'ranged';
   if (atList.includes('auto') || atList.includes('automation') || atList.includes('support')) return 'auto';
-  if (skill.category === 'ranged' || skill.category === 'auto' || skill.category === 'melee') return skill.category;
-  return 'melee';
+  // ★ M49（与 shared-kernel 逐字镜像）：命中四层九值原样返回，标签不再被偷偷换掉；
+  //   识别不出来归 attack（用户裁决），不再谎称 melee。attack 与 melee 基准同为 1，射程零漂移。
+  //   刻意不为 category 设别名（automation/support→auto）：那会把基准 1 偷改成 0。
+  const cat = typeof skill.category === 'string' ? skill.category.trim() : '';
+  if (cat && SKILL_LAYERS.includes(cat)) return cat;
+  return SKILL_CATEGORY_FALLBACK;
 }
 
 // 由技能对象推导归一化射程字段（与 shared-kernel.getSkillRangeFields 逐字镜像）

@@ -17,13 +17,29 @@
  */
 
 // ───────────────────────── 枚举常量 ─────────────────────────
-// 类型真相仅三种：melee（近战）/ ranged（远程）/ auto（自动化，含辅助/随动）。
+// 分类真相：四层九值（与 shared-kernel/src/hexMath.ts 的 SKILL_LAYERS 逐项一致）
+//   基础层 melee/ranged/auto · 特殊层 attack/synergy · 阵营层 faction_attack/faction_defense/faction_ambush · 加成层 chassis
 // automation/support 为 auto 的录入别名，special 已废除（爆炸/范围伤害由词条设定）。
-export const SKILL_CATEGORIES = ['melee', 'ranged', 'auto'];
+// ★ M49（用户裁决 2026-12-07）：旧词表只认三条，synergy/chassis/faction_* 六类每次保存被静默改写成 melee。
+//   现全部收编；识别不出来归 attack（「统一成 attack」），不再谎称 melee。
+export const SKILL_CATEGORIES = [
+  'melee', 'ranged', 'auto',
+  'attack', 'synergy',
+  'faction_attack', 'faction_defense', 'faction_ambush',
+  'chassis',
+];
+/** 分类兜底值（用户裁决 2026-12-07「统一成 attack」） */
+export const SKILL_CATEGORY_FALLBACK = 'attack';
 export const CATEGORY_LABELS = {
   melee: '近战',
   ranged: '远程',
-  auto: '自动化'
+  auto: '自动化',
+  attack: '特殊·攻击',
+  synergy: '特殊·协同',
+  faction_attack: '阵营·进攻',
+  faction_defense: '阵营·防守',
+  faction_ambush: '阵营·偷袭',
+  chassis: '特殊加成'
 };
 
 export const TARGET_SCOPES = ['enemy', 'ally', 'enemy_equipment', 'ally_equipment'];
@@ -184,8 +200,10 @@ export function normalizeSkill(raw = {}) {
   const key = src.key || src.id || '';
   const name = src.name || src.label || '';
 
-  let category = src.category;
-  if (!SKILL_CATEGORIES.includes(category)) category = 'melee';
+  // ★ M49：命中四层九值原样保留；识别不出来归 attack，不再改写 melee。
+  //   刻意不设 automation/support→auto 别名：那会把基准 1 偷改成 0。
+  let category = typeof src.category === 'string' ? src.category.trim() : '';
+  if (!SKILL_CATEGORIES.includes(category)) category = SKILL_CATEGORY_FALLBACK;
 
   let target_scope = src.target_scope;
   let target_filter = src.target_filter;
@@ -260,6 +278,7 @@ export function validateSkill(raw = {}) {
     errors.push('缺少唯一标识 key（或旧字段 id）');
   }
   if (!raw.name && !raw.label) errors.push('缺少展示名 name（或旧字段 label）');
+  // ★ M49：九层合法值放行（与 normalizeSkill 白名单同一份）
   if (raw.category && !SKILL_CATEGORIES.includes(raw.category)) {
     errors.push(`category 非法: ${raw.category}`);
   }
@@ -485,7 +504,7 @@ export function serializeSkillToContract(editorShape = {}) {
 }
 
 export const SkillContract = {
-  SKILL_CATEGORIES, CATEGORY_LABELS, TARGET_SCOPES, TARGET_SCOPE_LABELS,
+  SKILL_CATEGORIES, SKILL_CATEGORY_FALLBACK, CATEGORY_LABELS, TARGET_SCOPES, TARGET_SCOPE_LABELS,
   SKILL_SHAPES, SKILL_SHAPE_LABELS, BRANCH_ACTIONS, BRANCH_ACTION_LABELS,
   DAMAGE_KINDS, DAMAGE_KIND_LABELS, DICE_TYPES, ACTION_TYPES, ACTION_TYPE_LABELS,
   DAMAGE_KIND_ALIASES, LEGACY_FILTER_TO_SCOPE, SCOPE_TO_LEGACY_FILTER,

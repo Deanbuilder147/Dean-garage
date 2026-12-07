@@ -23,13 +23,34 @@
  */
 
 // ───────────────────────── 枚举常量 ─────────────────────────
-// 类型真相仅三种：melee（近战）/ ranged（远程）/ auto（自动化，含辅助/随动）。
+// 分类真相：四层九值（与 shared-kernel/src/hexMath.ts 的 SKILL_LAYERS 逐项一致）
+//   基础层   melee（近战）/ ranged（远程）/ auto（自动化，含辅助/随动）
+//   特殊层   attack（特殊·攻击）/ synergy（特殊·协同）
+//   阵营层   faction_attack（进攻）/ faction_defense（防守）/ faction_ambush（偷袭）
+//   加成层   chassis（特殊加成，机体自带、不占槽）
 // automation/support 为 auto 的录入别名，special 已废除（爆炸/范围伤害由词条设定）。
-const SKILL_CATEGORIES = ['melee', 'ranged', 'auto'];
+// ★ M49（用户裁决 2026-12-07）：旧词表只认三条，于是 synergy / chassis / faction_* 六类
+//   每次保存都被兜底改写成 melee —— 数据被静默改写，而这六类正是《词条设计-2026-12-07》
+//   归类总表的原文。现全部收编为合法值；识别不出来归 attack（用户裁决「统一成 attack」）。
+//   attack 与 melee 射程基准同为 1，故兜底换名不改变任何一格射程。
+const SKILL_CATEGORIES = [
+  'melee', 'ranged', 'auto',
+  'attack', 'synergy',
+  'faction_attack', 'faction_defense', 'faction_ambush',
+  'chassis',
+];
+/** 分类兜底值（用户裁决 2026-12-07「统一成 attack」） */
+const SKILL_CATEGORY_FALLBACK = 'attack';
 const CATEGORY_LABELS = {
   melee: '近战',
   ranged: '远程',
-  auto: '自动化'
+  auto: '自动化',
+  attack: '特殊·攻击',
+  synergy: '特殊·协同',
+  faction_attack: '阵营·进攻',
+  faction_defense: '阵营·防守',
+  faction_ambush: '阵营·偷袭',
+  chassis: '特殊加成'
 };
 
 const TARGET_SCOPES = ['enemy', 'ally', 'enemy_equipment', 'ally_equipment'];
@@ -207,8 +228,10 @@ function normalizeSkill(raw = {}) {
   const key = src.key || src.id || '';
   const name = src.name || src.label || '';
 
-  let category = src.category;
-  if (!SKILL_CATEGORIES.includes(category)) category = 'melee';
+  // ★ M49：命中四层九值原样保留；识别不出来归 attack（用户裁决「统一成 attack」），
+  //   不再静默改写成 melee。刻意不设 automation/support→auto 别名：那会把基准 1 偷改成 0。
+  let category = typeof src.category === 'string' ? src.category.trim() : '';
+  if (!SKILL_CATEGORIES.includes(category)) category = SKILL_CATEGORY_FALLBACK;
 
   // 目标维度：优先新契约 src.target.type（前端编辑器输出 {type, filter}），
   // 回退旧的 src.target_scope / src.target_filter，最后回退 enemy。
@@ -327,6 +350,7 @@ function validateSkill(raw = {}) {
     errors.push('缺少唯一标识 key（或旧字段 id）');
   }
   if (!raw.name && !raw.label) errors.push('缺少展示名 name（或旧字段 label）');
+  // ★ M49：九层合法值放行（与本模块 normalizeSkill 的归一白名单严格同一份）。
   if (raw.category && !SKILL_CATEGORIES.includes(raw.category)) {
     errors.push(`category 非法: ${raw.category}`);
   }
@@ -408,6 +432,7 @@ function toContract(skill = {}) {
 
 module.exports = {
   SKILL_CATEGORIES,
+  SKILL_CATEGORY_FALLBACK,
   CATEGORY_LABELS,
   TARGET_SCOPES,
   TARGET_SCOPE_LABELS,
