@@ -285,6 +285,12 @@ class SkillExecutor {
             evasion_mod: cfg.evasion_mod ?? 0,
             // ★ 2026-09-23：固定伤害豁免骰点倍率（供分支调度类词条的定值伤害使用）
             no_roll_mult: cfg.no_roll_mult ?? false,
+            // ★ M54：跳过机动值差额（文档 4.1/4.2「伤害计算不做机动值判定」，
+            //   11.2 阶段⑥「扫射、投掷跳过本阶段」）。
+            //   配置侧早有 tree COST 原子 skip_mobility（effectExecutor.handleSkipMobility 只写
+            //   _meta.flags.skip_mobility），但**全库无人读取**，属典型的「配置写了没人读」。
+            //   现补消费端：词条顶层写 skip_mobility:true 即生效，与原子并存不冲突。
+            skip_mobility: asBoolField(cfg.skip_mobility ?? cfg.engine_meta?.skip_mobility),
             // ★ 2026-09-23 G6：opt-in 接入 damagePipe 防御口径（护甲/护盾/守护/装备减伤）。
             //   默认 false —— 保持既有数值不变；显式开启的词条才消费护甲，避免全局平衡被静默改动。
             use_main_pipe: cfg.use_main_pipe ?? false,
@@ -292,7 +298,16 @@ class SkillExecutor {
             aoe_origin: cfg.aoe_origin || 'self',              // 'self'(默认) | 'target'：形状以谁为基准
             aoe_target_filter: cfg.aoe_target_filter || 'enemy', // 'enemy'(默认) | 'ally' | 'all'
             aoe_split: (cfg.aoe_split && typeof cfg.aoe_split === 'object')
-                ? { mode: cfg.aoe_split.mode || 'equally', total: Number(cfg.aoe_split.total ?? cfg.aoe_split.total_damage ?? 0), min_per_target: Number(cfg.aoe_split.min_per_target || 0) }
+                ? {
+                    mode: cfg.aoe_split.mode || 'equally',
+                    // total 缺省 0 表示「伤害池取本词条的 base_damage」（M54 投掷用此口径，
+                    // 避免 total 与 base_damage 双写后静默分叉）。
+                    total: Number(cfg.aoe_split.total ?? cfg.aoe_split.total_damage ?? 0),
+                    min_per_target: Number(cfg.aoe_split.min_per_target ?? 1),
+                    // 文档 4.1「均摊取整（已定）：向上取整，最小 1」——默认 ceil，
+                    // 仅显式写 'floor' 才回退旧口径。
+                    rounding: String(cfg.aoe_split.rounding || 'ceil').toLowerCase() === 'floor' ? 'floor' : 'ceil',
+                }
                 : null,
 
             // 状语 Adverbial（环境与随机干预）
@@ -1032,6 +1047,16 @@ class SkillExecutor {
         // 上限封顶：攻击方机动优势带来的增伤最高 +4；防御方机动优势（减伤）无上限。
         let mobilityCapped = false;
         if (mobilityMod > 4) { mobilityMod = 4; mobilityCapped = true; }
+        // ★ M54（2026-12-07，文档 4.1/4.2 + 11.2 阶段⑥）：扫射 / 投掷「跳过机动值差额计算，
+        //   直接进入额外值阶段」。此前 MobilityMod 无条件并入，投掷的伤害会被机动差整体带偏，
+        //   与文档「不做机动值判定」相悖。现按词条 skip_mobility 归零，并在公式明细里如实标注，
+        //   避免前端看到一条「机动差 0」却不知为何。
+        let mobilitySkipped = false;
+        if (uf.skip_mobility) {
+            mobilityMod = 0;
+            mobilityCapped = false;
+            mobilitySkipped = true;
+        }
 
         const subtotal = baseScaled + mobilityMod + diceBonus + heightBonus;
         let finalDamage = subtotal;
@@ -1122,7 +1147,10 @@ class SkillExecutor {
         // ── 反击结算：受击方在反击射程内自动反击（仅当 glossary 配置 'counter' 技能时启用）──
         let counterTriggered = false;
         let counterDamage = 0;
-        if (target && target.hp > 0 && getSkillConfig('counter')) {
+        // ★ M54：suppress_counter —— 范围均摊（投掷）逐目标复用本管道，若每个命中目标都触发反击，
+        //   一次投掷会被反击 N 次，且当前没有「范围伤害由谁承受反击」的规则依据。
+        //   故范围均摊内部结算显式关掉反击，单体攻击路径行为不变。范围反击的归属待阶段⑨统一时再定。
+        if (target && target.hp > 0 && !uf.suppress_counter && getSkillConfig('counter')) {
             const counterRes = this.executeCounter(target, unit, uf.maxRange || 1); // ★ Phase 31-RangeNormalize：读归一化字段
             if (counterRes && counterRes.triggered) {
                 counterTriggered = true;
@@ -1134,7 +1162,9 @@ class SkillExecutor {
         const formula = [
             { label: '基础伤害值', value: baseDamage, desc: `${attackType === 'ranged' ? '射击' : '格斗'}属性（机体+装备携带值）` },
             { label: '投骰倍率', value: baseScaled - baseDamage, desc: `1d6=${_roll} → ×${(rollMult * 100).toFixed(0)}% 基础 ${baseDamage}×${rollMult}=${baseScaled}` },
-            { label: '机动差修正', value: mobilityMod, desc: `攻方机动 ${attMob}${weaponMobRaw > 0 ? `(机体${attMobBase}+武器${weaponMobRaw})` : ''} - 守方机动 ${defMob} = ${mobilityMod}${mobilityCapped ? '（攻击方优势封顶 +4）' : ''}${mobilityMod < 0 ? '（防御方优势减伤无上限）' : ''}` },
+            { label: '机动差修正', value: mobilityMod, desc: mobilitySkipped
+                ? `攻方机动 ${attMob} / 守方机动 ${defMob} —— 本词条跳过机动差（文档 4.1/4.2）`
+                : `攻方机动 ${attMob}${weaponMobRaw > 0 ? `(机体${attMobBase}+武器${weaponMobRaw})` : ''} - 守方机动 ${defMob} = ${mobilityMod}${mobilityCapped ? '（攻击方优势封顶 +4）' : ''}${mobilityMod < 0 ? '（防御方优势减伤无上限）' : ''}` },
             { label: '骰子加成', value: diceBonus, desc: `成功加成 ${uf.success_bonus_damage || 0}` },
             { label: '高地加成', value: heightBonus, desc: heightDiff > 0 ? `高度差 ${heightDiff}` : '无高度差' },
             { label: '小计', value: subtotal, isSubtotal: true },
@@ -1692,7 +1722,7 @@ class SkillExecutor {
         if (aoeRadius > 0) {
             const aoe = this._resolveDebuffAoeTargets(skillType, unit, target, uf, cfg, aoeRadius, context);
             if (aoe) {
-                const aoeTargets = this._applyDebuffToAoeTargets(skillType, unit, uf, cfg, dice, aoe.targets);
+                const aoeTargets = this._applyDebuffToAoeTargets(skillType, unit, uf, cfg, dice, aoe.targets, context);
                 result.targets = aoeTargets;
                 result.hit_count = aoeTargets.length;
                 result.aoe = {
@@ -1705,6 +1735,19 @@ class SkillExecutor {
                 result.log = (result.log || []).concat(
                     `[范围] ${uf.label} 半径 ${aoeRadius} / 过滤 ${aoe.filter} → 覆盖 ${aoe.cells.length} 格、命中 ${aoeTargets.length} 个目标（格来源 ${aoe.source}）`,
                 );
+                // ★ M54：均摊伤害汇总（文档 4.2）。此前本路径 finalDamage 恒 0，
+                //   投掷只有减益没有伤害；现已补上，汇总值仅作展示/战报，
+                //   真实扣血由网关逐目标读 t.finalDamage 完成。
+                const dmgSum = aoeTargets.reduce((s, t) => s + (Number(t.finalDamage) || 0), 0);
+                const share = aoeTargets.length ? aoeTargets[0].split_share : null;
+                if (share != null) {
+                    result.final_damage = dmgSum;
+                    result.split_share = share;
+                    result.log.push(
+                        `[均摊] 伤害池 ${aoeTargets[0].split_pool} ÷ ${aoeTargets.length} 个命中 → 每人 ${share}（向上取整、最小 1），合计 ${dmgSum}`,
+                    );
+                    result.message = `${uf.label}: 命中 ${aoeTargets.length} 个目标，各受 ${share} 点均摊伤害，并各挂「下次受伤 +5」`;
+                }
             }
         }
 
@@ -1816,7 +1859,27 @@ class SkillExecutor {
      * 用 _refreshOrAddStatus 写入：同 source+action_type+applies_on 只刷新不叠层，
      * 故主目标即使已由骰分支结算过一次，也不会出现双份状态。
      */
-    _applyDebuffToAoeTargets(skillType, unit, uf, cfg, dice, targets) {
+    /**
+     * ★ M54（2026-12-07）：范围均摊的「每人拿多少」——文档 4.1 已定口径
+     *   「总伤害 ÷ 命中单位数，**向上取整**，最小 1。命中 1 个单位时全额。」
+     * 伤害池来源优先级：aoe_split.total > 词条 base_damage（避免 total 与 base_damage 双写分叉）。
+     * 只处理 mode='equally'；weighted 仍走 _executeAreaSkill 的既有加权分支（未改）。
+     * @returns {number|null} null = 本词条不做均摊，调用方保持原行为
+     */
+    _aoeSplitShare(uf, count) {
+        const split = uf && uf.aoe_split;
+        if (!split || !(Number(count) > 0)) return null;
+        if (String(split.mode || 'equally') !== 'equally') return null;
+        const declared = Number(split.total);
+        const pool = declared > 0 ? declared : (Number(uf.base_damage) || 0);
+        if (!(pool > 0)) return null;
+        const raw = pool / Number(count);
+        const rounded = split.rounding === 'floor' ? Math.floor(raw) : Math.ceil(raw);
+        const min = Number.isFinite(Number(split.min_per_target)) ? Number(split.min_per_target) : 1;
+        return Math.max(min, rounded);
+    }
+
+    _applyDebuffToAoeTargets(skillType, unit, uf, cfg, dice, targets, context) {
         const params = [];
         const pushParam = (e) => {
             if (!e || typeof e !== 'object') return;
@@ -1840,7 +1903,38 @@ class SkillExecutor {
         }
 
         const out = [];
+        // ★ M54（2026-12-07）：范围均摊伤害——此前本函数 `finalDamage` 恒写 0，
+        //   投掷实际是「纯减益技」，文档 4.2「对命中区域内敌我双方均摊伤害」中
+        //   **伤害这一半从未落地**。现在若词条声明 aoe_split，则按命中数算出每人份额，
+        //   逐目标复用 _executeAttackSkill 走正常伤害管道（助攻 / 守护 / 抗性照常，
+        //   机动差因 skip_mobility 跳过），再把 finalDamage 写进 targets[]，
+        //   由网关的多目标写回真实扣血。状态原子仍由下面的 params 单独施加，互不重复。
+        const share = this._aoeSplitShare(uf, targets.length);
         targets.forEach((tu) => {
+            // ★ M54 顺序铁律（文档 11.2 阶段⑤伤害值 → 阶段⑨伤害落地 → 后效）：
+            //   **必须先算伤害、后挂状态**。若先挂易伤，目标会把自己刚拿到的
+            //   「下次受伤 +5」计入本次伤害（实测 5÷3=2 变成 2+5=7），
+            //   等于每一发投掷自己给自己加伤。这里踩过一次，别再调回去。
+            let finalDamage = 0;
+            let damageFormula = null;
+            if (share != null) {
+                const dmgUf = Object.assign({}, uf, {
+                    // 状态原子稍后单独施加，伤害路径不得再挂一遍（否则易伤翻倍）
+                    effects: [],
+                    base_damage: share,
+                    no_roll_mult: true,      // 均摊份额是定值，不吃骰点倍率抖动
+                    skip_mobility: true,     // 文档 4.2：不做机动值判定
+                    suppress_counter: true,  // 范围结算不逐目标反击（见 _executeAttackSkill 注释）
+                    label: `${uf.label}（均摊）`,
+                });
+                const r = this._executeAttackSkill(
+                    skillType, unit, tu, dmgUf, cfg,
+                    { roll: 0, isSuccess: false, diceType: 6 }, 0, 0, context || {},
+                );
+                finalDamage = Number(r && r.final_damage) || 0;
+                damageFormula = (r && r.formula) || null;
+            }
+
             const applied = [];
             params.forEach((p) => {
                 const dur = Number(p.duration);
@@ -1857,18 +1951,25 @@ class SkillExecutor {
                     label: inst.label,
                 });
             });
+
+            const statusMsg = applied.length
+                ? applied.map((a) => `${a.label}${a.value > 0 ? '+' : ''}${a.value}`).join(' / ')
+                : '无状态原子可施加';
             out.push({
                 unitId: (tu.id ?? tu.unitId),
                 q: tu.q,
                 r: tu.r,
-                finalDamage: 0,
+                finalDamage,
+                // M54：份额一并下发，前端可显示「均摊 5÷3→2」
+                split_share: share,
+                split_pool: share != null ? (Number(Number(uf.aoe_split && uf.aoe_split.total) > 0 ? uf.aoe_split.total : uf.base_damage) || 0) : null,
+                hit_count: targets.length,
+                damageFormula,
                 // 网关多目标写回读 t.statusEffects（shape: {status,value,stacks,duration}）
                 statusEffects: applied.map((a) => ({ status: a.status, value: a.value, stacks: a.stacks, duration: a.duration })),
                 applied_effects: applied,
                 applied_count: applied.length,
-                message: applied.length
-                    ? applied.map((a) => `${a.label}${a.value > 0 ? '+' : ''}${a.value}`).join(' / ')
-                    : '无状态原子可施加',
+                message: finalDamage > 0 ? `伤害 ${finalDamage} / ${statusMsg}` : statusMsg,
             });
         });
         return out;

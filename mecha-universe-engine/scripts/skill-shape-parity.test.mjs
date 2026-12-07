@@ -475,7 +475,11 @@ let selfChecks = 0
   const ufThrow = translateUniversalFields(skills.throw)
   const ufCover = translateUniversalFields(skills['火力覆盖'])
   const ufSweep = translateUniversalFields(skills.sweep_area)
-  check('throw.center−9,9 = {-1,-1}', ufThrow.aoe_center, { q: -1, r: -1 }, 'center={8,8}'); selfChecks++
+  // ★ M54 更正：throw.aoe.center 由画布绝对格 {8,8} 改为画布中心 {9,9} → 相对偏移 {0,0}。
+  //   旧值 {-1,-1} 让落点覆盖整体偏一格，真实落点格反而没被覆盖（实测 3 个邻格只命中 1 个）。
+  //   历史上中文键「投掷」center=null 不受影响，但 M49-B 合并后 throw 成为唯一存活条目，
+  //   这个偏移就从「另一份的欠账」变成了线上的真缺陷。
+  check('throw.center−9,9 = {0,0}', ufThrow.aoe_center, { q: 0, r: 0 }, 'center={9,9}'); selfChecks++
   check('throw.aoe_mode = aoe', ufThrow.aoe_mode, 'aoe'); selfChecks++
   // ★ 2026-12-07 期望值变更：throw aoe.spread 2→1、aoe_radius 2→1（用户裁决「投掷命中半径 2→1」）。
   check('throw.aoe_radius = 1（2026-12-07 由 2 收到 1）', ufThrow.aoe_radius, 1); selfChecks++

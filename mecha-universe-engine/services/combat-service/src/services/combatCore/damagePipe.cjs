@@ -175,8 +175,14 @@ class DamagePipe {
         // ★ 2026-12-01：守方 mobility 状态（如投掷「目标下回移动值-5」）计入有效机动。
         const effectiveDefMobility = Math.max(0, defMobility + defenderMobilityMod - sniperReduction - blockadeMob);
         // 机动值差额 = 攻方有效机动 - 守方有效机动；上限封顶 +5，下限不设限制（允许负数无限放大）。
-        const mobilityDiff = Math.min(5, attMobility - effectiveDefMobility);
+        // ★ M54：config.skip_mobility（文档 4.1/4.2 + 11.2 阶段⑥「扫射、投掷跳过本阶段」）。
+        //   与 skillExecutor._executeAttackSkill 的 uf.skip_mobility 逐行等价，S3 合并单通道时
+        //   只需搬一份；线上 /attack 走的是内联公式那条，本处供 /damage 与对照测试使用。
+        const mobilityDiff = config.skip_mobility
+            ? 0
+            : Math.min(5, attMobility - effectiveDefMobility);
         result.stages.mobility_diff = mobilityDiff;
+        if (config.skip_mobility) result.stages.mobility_skipped = true;
         if (defenderMobilityMod) result.stages.defender_mobility_mod = defenderMobilityMod;
         if (sniperReduction > 0) {
             result.stages.sniper_mobility_reduction = sniperReduction;
