@@ -481,7 +481,8 @@ class SkillExecutor {
      * ★ P1-2 双槽收口：装配槽位数（唯一判定入口，前端 SkillsEditor.skillSlots 与之一致）。
      *   「双槽是装配规则，不是执行次数」——本函数只回答「占几个槽」，
      *   **任何执行路径都不得用它去乘效果次数**（执行恒 1 次）。
-     * 判定顺序：① cost.slots 优先 → ② dual_slot === true ? 2 : 1 → ③ 否则 1。
+     * 判定顺序：① cost.slots 优先 → ② meta_ops.dual_slot === true ? 2 : 1
+     *          → ③ tags 含 'dual_slot' ? 2 : 1（M49-C 标记兜底）→ ④ 否则 1。
      * 绝不按名称字符串（如「（双槽）」）判断。
      * @returns {number} 1 或 2（配置显式给其它正整数时按配置）
      */
@@ -492,7 +493,12 @@ class SkillExecutor {
         if (Number.isFinite(n) && n > 0) return Math.floor(n);
         const meta = (uf.meta_ops || (uf.skill && uf.skill.meta_ops)) || {};
         const dual = meta.dual_slot === true || meta.dual_slot === 'true' || meta.dual_slot === 1;
-        return dual ? 2 : 1;
+        if (dual) return 2;
+        // ★ M49-C（用户裁决 2026-12-07）：双槽在词条侧只挂一个 tags:['dual_slot'] 标记，
+        //   槽位判定属于装配/引擎侧。此处读标记仅作**历史数据兜底**（老条目只有 tag、没写数值时仍判 2 槽），
+        //   数值永远以 cost.slots 为准。
+        const tags = Array.isArray(uf.tags) ? uf.tags : null;
+        return tags && tags.includes('dual_slot') ? 2 : 1;
     }
 
     /**

@@ -100,7 +100,10 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = '6dc4a52a7dbf22fb37f56efae4c5cba5';
+const CONFIG_MD5 = '6cd86919adb105856630b3e064dc0385';
+// ★ 受控变更 2026-12-07（M49-C）：6dc4a52a… → 6cd86919…
+//   内容：给「补给_双槽」「侦察」两条加上 `tags: ['dual_slot']` 标记（用户裁决④「只加 tag」）。
+//   只加标记字段，dual_slot / cost.slots / 效果 / 射程一律未动。
 // ★ 受控变更 2026-12-07（M49-B）：21e1aa22… → 6dc4a52a…
 //   内容：7 组中英双份合并 —— 中文侧设计档案整份收进对应英文条目的
 //   `design_record.source_snapshot`（含 description / range_text / engine_meta /

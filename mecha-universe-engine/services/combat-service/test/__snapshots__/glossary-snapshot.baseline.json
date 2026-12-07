@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "8e8bcf0bb4aefc76b7242fc99d33c36db93771145f1b58b8fe80a4478d2efe74",
+  "configFingerprint": "8c4d82fddb2b87ee8fb29d0ca35cbdaa01513b2da2c8bcc2c584a792de33a1f3",
   "skillCount": 36,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T07:28:56.117Z",
+  "generatedAt": "2026-12-07T07:47:09.577Z",
   "entries": {
     "block": {
       "triggered": true,

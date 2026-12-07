@@ -128,11 +128,13 @@ const CATEGORY_TO_CN = { melee: '近战', ranged: '远程', auto: '自动化' }
 const glossarySkills = ref([])        // [{key, name, category}]
 const glossaryMap = ref({})           // key -> entry 便于回查
 
-// 词条配置 → 装配槽位数（与 skillSlots 同一判定顺序，配置侧只认 cost.slots / dual_slot）
+// 词条配置 → 装配槽位数（与 skillSlots 同一判定顺序：cost.slots → dual_slot → tags 标记 → 1）
+// ★ M49-C：tag 只作标记与历史数据兜底，槽位数值仍以 cost.slots 为准。
 const glossarySlotsOf = (s) => {
   const n = Number(s && s.cost && s.cost.slots)
   if (Number.isFinite(n) && n > 0) return Math.floor(n)
   if (s && s.dual_slot === true) return 2
+  if (s && Array.isArray(s.tags) && s.tags.includes('dual_slot')) return 2
   return 1
 }
 
@@ -240,14 +242,19 @@ const effectDescriptions = {
 const getEffectDescription = (skill) => effectDescriptions[skill.effect] || ''
 
 // ★ P1-2 双槽收口：槽位只读结构化字段，**绝不按名称字符串**（如「（双槽）」）判断。
-//   判定顺序：① cost.slots 优先 → ② dual_slot === true ? 2 : 1 → ③ 否则 1。
+//   判定顺序：① cost.slots 优先 → ② dual_slot === true → ③ tags 含 'dual_slot' → ④ 否则 1。
 //   双槽是装配规则，不是执行次数（引擎执行恒 1 次）。
+// ★ M49-C（用户裁决 2026-12-07）：词条库那边**不给双槽任何逻辑**，只挂一个 `tags: ['dual_slot']` 标记；
+//   「占几个槽、放不放得下」由装配界面（本组件）判定。③ 这一层就是读那个标记，
+//   用途仅限于**历史存档兜底**（老数据只有 tag、没有 cost.slots / dual_slot 时仍能判成 2 槽）。
+//   注意：tag 只是标记，数值仍以 cost.slots 为准；不要在词条库里长槽位逻辑。
 const skillSlots = (skill) => {
   if (!skill) return 1
   const n = Number(skill.cost && skill.cost.slots)
   // cost.slots 为 0 / 缺省 / 非法 时视为「未声明」，走结构化布尔回退
   if (Number.isFinite(n) && n > 0) return Math.floor(n)
   if (skill.dual_slot === true) return 2
+  if (Array.isArray(skill.tags) && skill.tags.includes('dual_slot')) return 2
   return 1
 }
 

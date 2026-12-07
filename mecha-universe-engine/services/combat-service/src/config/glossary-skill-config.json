@@ -2123,7 +2123,10 @@
       "attack_stat": "melee",
       "dual_slot": true,
       "target_filter": "ally",
-      "requires_skip_move": true
+      "requires_skip_move": true,
+      "tags": [
+        "dual_slot"
+      ]
     },
     "投掷": {
       "key": "投掷",
@@ -2484,7 +2487,10 @@
       "needs_engine_feature": [
         "fog_of_war / reveal 系统"
       ],
-      "dual_slot": true
+      "dual_slot": true,
+      "tags": [
+        "dual_slot"
+      ]
     },
     "全覆式装甲": {
       "key": "全覆式装甲",
