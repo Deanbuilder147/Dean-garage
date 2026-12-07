@@ -62,7 +62,7 @@
         "block"
       ],
       "description": "受攻击时伤害-2",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "melee",
       "bonus_range": 0,
       "min_range": 1,
@@ -185,7 +185,7 @@
         }
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -399,7 +399,6 @@
       "aoe_range": 1,
       "target_filter": "enemy",
       "aoe_radius": 1,
-      "aoe_origin": "target",
       "base_damage": 5,
       "status_effects": [],
       "damage_kind": "kinetic",
@@ -613,7 +612,7 @@
         "duel"
       ],
       "description": "双方在攻击范围内且HP<对方max(格斗,射击)时触发，攻击力高者胜",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "melee",
       "bonus_range": 0,
       "min_range": 1,
@@ -736,7 +735,7 @@
         }
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -1046,7 +1045,7 @@
         "lucky"
       ],
       "description": "获得空投时可再次移动并攻击",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "category": "auto",
       "bonus_range": 0,
       "prerequisite": {
@@ -1168,7 +1167,7 @@
         }
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "durability": null,
         "cooldown": null,
@@ -1473,7 +1472,7 @@
       "category": "melee",
       "type": "melee",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "周围一圈",
       "schema_version": 2,
       "tree": [],
@@ -1490,7 +1489,7 @@
         "trigger": "on_attacked"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -1519,7 +1518,7 @@
       "category": "melee",
       "type": "melee",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "周围一圈",
       "schema_version": 2,
       "tree": [],
@@ -1536,7 +1535,7 @@
         "trigger": "on_attacked"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -1586,7 +1585,7 @@
       "category": "melee",
       "type": "melee",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "周围两圈",
       "schema_version": 2,
       "tree": [],
@@ -1603,7 +1602,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -2123,7 +2122,7 @@
       "category": "chassis",
       "type": "chassis",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "全身80%以上有额外可脱装甲",
       "schema_version": 2,
       "tree": [],
@@ -2140,7 +2139,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -2166,7 +2165,7 @@
       "category": "chassis",
       "type": "chassis",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "全身80%以上有涂装",
       "schema_version": 2,
       "tree": [],
@@ -2183,7 +2182,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -2298,7 +2297,7 @@
       "category": "attack",
       "type": "attack",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "当攻击开始时，若双方均处于对方的攻击射程之内，且HP均低于对方对应格斗值或射击值中的最高值，则双方掷骰：\n1.点数大者获胜。\n2.点数相同视为同归于尽",
       "schema_version": 2,
       "tree": [],
@@ -2315,7 +2314,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -2467,7 +2466,7 @@
       "category": "attack",
       "type": "attack",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "当玩家获得空投时掷骰，根据结果获得：\n1-2:跳过攻击，3-4：可以攻击，5-6：再次移动并攻击。",
       "schema_version": 2,
       "tree": [],
@@ -2484,7 +2483,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
@@ -2649,7 +2648,7 @@
       "category": "synergy",
       "type": "synergy",
       "action_type": "passive",
-      "ap_cost": 1,
+      "ap_cost": 0,
       "range_text": "当三个同一阵营单位并列时，\n非同一阵营单位不得直接穿越并列单位，需要绕行",
       "schema_version": 2,
       "tree": [],
@@ -2666,7 +2665,7 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 1,
+        "ap": 0,
         "charges": null,
         "limit_scope": "MATCH"
       },
