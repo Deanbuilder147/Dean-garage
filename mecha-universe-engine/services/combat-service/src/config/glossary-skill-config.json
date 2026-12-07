@@ -697,8 +697,7 @@
       "mechanic_notes": "不掷骰；落点周围1格内敌我双方均摊伤害并跳过机动差；每个被命中目标各挂一层「下次受伤+5」，用后即消。《词条设计-2026-12-07》4.2 已删除原 4-6「移动值-5」分支（与阻碍重复且无射程支撑）。",
       "needs_engine_feature": [
         "aoe_damage_sharing: 落点范围内敌我双方均摊伤害（含友伤、跳过机动差）",
-        "aoe_target_include_allies: 落点覆盖集合需含友军单位（当前只取敌方）",
-        "use_once_consumption: 「用后即消」需 consumeStatus 有生产调用点（当前 counter 模式无调用者）"
+        "aoe_target_include_allies: 落点覆盖集合需含友军单位（当前只取敌方）"
       ],
       "design_record": {
         "merged_from_key": "投掷",
@@ -1548,7 +1547,18 @@
       "map_cannon": {
         "directions": []
       },
-      "effects": [],
+      "effects": [
+        {
+          "_id": "ef_doc_focus_range",
+          "type": "status",
+          "polarity": "buff",
+          "applies_on": "range",
+          "modifier": "range_bonus",
+          "value": 1,
+          "duration": 1,
+          "target": "self"
+        }
+      ],
       "engine_meta": {
         "trigger": "on_attack_declare",
         "applies_to_next_attack": true
@@ -1591,10 +1601,7 @@
       "value": 5,
       "range_text": "/",
       "mechanic_notes": "不掷骰，固定 +5 并加射程（随机加成在战棋里是坏设计，玩家无法据此决策）。射程 +1 是本条真正的价值：能把 4 格射程够到 5 格，改变站位格局。《词条设计-2026-12-07》6.4 改名「专注」，原名「专注射击」作废。",
-      "needs_engine_feature": [
-        "next_attack_range_bonus: 「下一次攻击射程 +1」需攻击可达格读取状态（射程不是状态锚点）",
-        "use_once_consumption: 「用后消除」需 consumeStatus 有生产调用点（当前 counter 模式无调用者）"
-      ],
+      "needs_engine_feature": [],
       "design_record": {
         "merged_from_key": "专注射击",
         "merged_at": "2026-12-07",

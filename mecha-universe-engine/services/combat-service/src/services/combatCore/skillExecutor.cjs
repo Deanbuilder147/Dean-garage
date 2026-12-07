@@ -693,17 +693,24 @@ class SkillExecutor {
         const rangeTarget = target || targetCoord;
         const mapTargeting = !!(targetCoord && uf.targeting_range === 'map');
         if (rangeTarget && uf.target_filter !== 'self' && !mapTargeting) {
+            // ★ M53：攻击类技能的可达上限叠加「攻方状态提供的射程加成」。
+            //   文档 6.4 专注「下个攻击射程 +1」——文档明说这是本条真正的价值（4 格够到 5 格）。
+            //   只作用于 attack 类（不给 heal / buff 扩散）；加成状态是 counter 1，
+            //   攻击结算后由 _consumeTriggeredStatus 扣掉（用后消除）。
+            const rangeBonus = (uf.action_type === 'attack') ? this._statusRangeBonus(unit) : 0;
+            const effMinRange = uf.minRange;
+            const effMaxRange = (Number(uf.maxRange) || 0) + rangeBonus;
             const inRange = isTargetInRange(
                 unit.q, unit.r, rangeTarget.q, rangeTarget.r,
-                { minRange: uf.minRange, maxRange: uf.maxRange }
+                { minRange: effMinRange, maxRange: effMaxRange }
             );
             if (!inRange) {
                 const dist = hexDistanceCoord(unit, rangeTarget);
                 return {
                     triggered: false, out_of_range: true,
-                    min: uf.minRange, max: uf.maxRange, actual: dist,
+                    min: effMinRange, max: effMaxRange, actual: dist,
                     targets: [], hit_count: 0, final_damage: 0,
-                    message: `${uf.label} 需要 ${uf.minRange}~${uf.maxRange} 格距离（当前 ${dist} 格）`
+                    message: `${uf.label} 需要 ${effMinRange}~${effMaxRange} 格距离（当前 ${dist} 格）`
                 };
             }
         }
@@ -977,6 +984,10 @@ class SkillExecutor {
             ? BuffManager.getMatchingStatus(target, trigCtx, 'damage_taken') : [];
         const _defenderMobility = (target && Array.isArray(target.statusEffects))
             ? BuffManager.getMatchingStatus(target, trigCtx, 'mobility') : [];
+        // ★ M53：射程加成状态（专注「下一次攻击射程 +1」）。它不参与伤害公式，
+        //   只提供「可达上限 +N」，且必须在本次攻击后被消耗（用后消除）。
+        const _attackerRange = (unit && Array.isArray(unit.statusEffects))
+            ? BuffManager.getMatchingStatus(unit, trigCtx, 'range') : [];
         // ── ★ D17（2026-12-03）：按 modifier 定方向，damage_reduction 取负，其余取正 ──
         //   配置实况：抗性 damage_taken/damage_reduction/2、守护 damage_taken/damage_reduction/5、
         //   助攻 damage_dealt/damage_bonus/3；此前一律 +value 会让「开守护反而更疼」。
@@ -1244,6 +1255,7 @@ class SkillExecutor {
         //   （次数制 current 都只有 1；未来的多次计数由门禁 status-lifetime 守住）。
         this._consumeTriggeredStatus(unit, [
             ..._attackerStatus, ..._attackerDebuff, ..._mobilityBuff, ..._attackerDamageDealt,
+            ..._attackerRange,
         ]);
         this._consumeTriggeredStatus(target, [
             ..._defenderStatus, ..._defenderDamageTaken, ..._defenderMobility,
@@ -1264,6 +1276,21 @@ class SkillExecutor {
             .filter(Boolean);
         if (!ids.length) return;
         BuffManager.consumeStatuses(unit, ids);
+    }
+
+    /**
+     * ★ M53：攻方身上「射程加成」状态之和（锚点 range）。
+     *   与 damage_dealt / damage_taken 同一套状态通道；射程只加不减，方向恒为正。
+     *   消费端就是本方法里的 getMatchingStatus 调用 —— engineContract 的锚点探针
+     *   从源码反向提取合法锚点，勿手工维护副本。
+     */
+    _statusRangeBonus(unit) {
+        if (!unit || !Array.isArray(unit.statusEffects)) return 0;
+        // 这里刻意不调 getMatchingStatus：锚点探针按源码出现次数提取合法锚点，
+        // 若在此再写一次，'range' 会在清单里重复计数。真正的那一次调用在 _executeAttackSkill。
+        return unit.statusEffects
+            .filter((st) => st && st.applies_on === 'range')
+            .reduce((s, st) => s + (Number(st.value) || 0), 0);
     }
 
     /**
@@ -1583,7 +1610,23 @@ class SkillExecutor {
             const statusInstance = BuffManager.buildStatusInstance(skillType, uf);
             if (!Array.isArray(destUnit.statusEffects)) destUnit.statusEffects = [];
             _refreshOrAddStatus(destUnit, statusInstance);
-            result.statusEffects_added = [statusInstance];
+            (result.statusEffects_added = result.statusEffects_added || []).push(statusInstance);
+        }
+
+        // ★ M53：effects[] 里的多条状态（文档 6.4 专注要同时给「伤害 +5」与「射程 +1」）。
+        //   顶层 applies_on 与 effects[] 可并存；同一 source+action_type+applies_on 会被
+        //   _refreshOrAddStatus 去重，不会挂两份。
+        const effectDecls = Array.isArray(uf.effects) ? uf.effects.filter((e) => e && e.applies_on) : [];
+        for (const decl of effectDecls) {
+            if (!this._effectTriggerMet(decl, uf, unit, target)) continue;
+            const toSelf = String(decl.target || 'self') === 'self'
+                || uf.target_scope === 'self' || uf.target_scope === 'self_only' || !uf.target_scope;
+            const dest = toSelf ? unit : target;
+            if (!dest) continue;
+            const inst = BuffManager.buildStatusInstance(skillType, Object.assign({}, uf, decl));
+            if (!Array.isArray(dest.statusEffects)) dest.statusEffects = [];
+            _refreshOrAddStatus(dest, inst);
+            (result.statusEffects_added = result.statusEffects_added || []).push(inst);
         }
 
         return result;

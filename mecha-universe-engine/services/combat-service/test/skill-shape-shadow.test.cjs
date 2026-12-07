@@ -100,7 +100,11 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = '86409eb947facc0ab1caf0208346481f';
+const CONFIG_MD5 = '76879cd7fc5254bc20ca60c422e1e58c';
+// ★ 受控变更 2026-12-07（M53）：86409eb9… → 76879cd7…
+//   内容：专注补上文档 6.4 的「下个攻击射程 +1」——effects[] 增一条
+//   applies_on=range / modifier=range_bonus / value=1 / target=self；
+//   同时摘掉两条词条里已落地的 use_once_consumption 待办。条目数 33 未变。
 // ★ 受控变更 2026-12-07（M52）：cf862c10… → 86409eb9…
 //   内容：按文档 7.4 清退「抗性」词条（已并入核心，不再作为可选词条），
 //   整份快照存入 `_meta.retired_skills`；导入桥同名条目同步删除。条目数 34 → 33。

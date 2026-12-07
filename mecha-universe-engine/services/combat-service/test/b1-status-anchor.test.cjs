@@ -29,7 +29,9 @@ const DP_SRC = fs.readFileSync(path.join(CORE, 'damagePipe.cjs'), 'utf8');
 // 只读生产配置（MD5 红线），用于证明方向断言取自真实词条声明，而非测试里手写副本
 const RAW_CFG = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../src/config/glossary-skill-config.json'), 'utf8'));
 const ANCHOR_RE = /getMatchingStatus\([^,]+,\s*[^,]+,\s*'([^']+)'\)/g;
-const EXPECTED = ['attack', 'attack_debuff_target', 'defense', 'mobility', 'damage_dealt', 'damage_taken', 'mobility'];
+// ★ M53：前 7 个是伤害公式的锚点；第 8 个 'range' 是射程校验的锚点
+//   （专注「下一次攻击射程 +1」），它不参与伤害公式，但同样必须由源码真实消费。
+const EXPECTED = ['attack', 'attack_debuff_target', 'defense', 'mobility', 'damage_dealt', 'damage_taken', 'mobility', 'range'];
 
 const _warn = console.warn;
 console.warn = () => {}; // 装载期防御校验告警与本测试无关，静默
@@ -63,7 +65,7 @@ function runAttack(attacker, defender) {
 test('B1 源码层：skillExecutor.cjs 本文件 7 个 getMatchingStatus 锚点齐全', () => {
     const found = [...SRC.matchAll(ANCHOR_RE)].map(m => m[1]);
     assert.deepStrictEqual(found, EXPECTED,
-        '线上内联公式必须与 damagePipe 一样消费 7 个锚点（mobility 攻/守各一次）');
+        '线上必须消费 7 个伤害锚点（mobility 攻/守各一次）+ 1 个射程锚点 range');
     for (const a of ['mobility', 'damage_dealt', 'damage_taken']) {
         assert.ok(found.includes(a), `缺失锚点 ${a} 会让 declares applies_on 的词条线上失效`);
     }

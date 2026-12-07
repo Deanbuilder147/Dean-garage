@@ -49,7 +49,15 @@ const mkUnit = (id) => ({
 function instanceOf(key) {
   return quiet(() => {
     const exec = new SkillExecutor();
-    return BuffManager.buildStatusInstance(key, exec._getUniversalFields(key));
+    // 复合键「key#range」= 该词条 effects[] 里 applies_on==='range' 的那条声明
+    const [base, anchor] = String(key).split('#');
+    if (anchor) {
+      const uf = exec._getUniversalFields(base);
+      const decl = (uf && Array.isArray(uf.effects) ? uf.effects : []).find((e) => e && e.applies_on === anchor);
+      assert.ok(decl, `「${base}」没有声明 ${anchor} 状态`);
+      return BuffManager.buildStatusInstance(base, Object.assign({}, uf, decl));
+    }
+    return BuffManager.buildStatusInstance(base, exec._getUniversalFields(base));
   });
 }
 
@@ -63,6 +71,8 @@ const LIFETIME = Object.freeze({
   '阻碍': { mode: 'counter', count: 3, expires: 5, why: '文档 5.3「满 3 次或 5 回合到期，先到先失效」' },
   'throw': { mode: 'counter', count: 1, why: '文档 4.2「用后即消」' },
   'focused_fire': { mode: 'counter', count: 1, why: '文档 6.4「仅作用于下一次攻击，用后消除」' },
+  // ★ M53：专注的第二条状态（射程 +1），与伤害 +5 同源同寿命
+  'focused_fire#range': { mode: 'counter', count: 1, why: '文档 6.4「下个攻击射程 +1」，同样用后消除' },
 });
 
 /**
@@ -78,7 +88,8 @@ test('[0] 封闭性：凡是声明了 applies_on 的词条都必须登记寿命�
     for (const e of (s && s.effects) || []) if (e && e.applies_on) { declared.push(k); break; }
   }
   const uniq = [...new Set(declared)].sort();
-  const registered = Object.keys(LIFETIME).sort();
+  // 复合键「key#anchor」是同一个词条的第二条状态声明 → 归并到 base 再做封闭性比对
+  const registered = [...new Set(Object.keys(LIFETIME).map((k) => String(k).split('#')[0]))].sort();
   const retire = Object.keys(DEFERRED_RETIRE);
   for (const k of retire) {
     assert.ok(!registered.includes(k), `「${k}」同时出现在寿命表与待退场表，口径矛盾`);
@@ -91,6 +102,9 @@ test('[1] 配置层：每条状态的寿命与文档一致', () => {
   for (const [key, want] of Object.entries(LIFETIME)) {
     const inst = instanceOf(key);
     assert.ok(inst, `「${key}」构造不出状态实例`);
+    if (key.includes('#')) {
+      assert.equal(String(inst.applies_on), key.split('#')[1], `「${key}」锚点不符`);
+    }
     assert.equal(inst.consumption && inst.consumption.mode, want.mode,
       `「${key}」寿命模式应为 ${want.mode}（${want.why}）`);
     if (want.mode === 'duration') {
@@ -200,4 +214,33 @@ test('[7] 造错自证：扣减必须只认 counter 模式', () => {
   });
   assert.ok(!out.includes('fake_counter'), 'counter 状态必须被扣掉');
   assert.ok(out.includes(instanceOf('助攻').id), 'duration 状态不该被这次扣减动到（回合末才 tick）');
+});
+
+test('[8] 行为层·射程 +1：专注把 3 格词条推到 4 格，且射程状态一并用掉', () => {
+  const out = quiet(() => {
+    const exec = new SkillExecutor();
+    const mk = (id, q, r) => ({
+      id, unit_id: id, q, r, hp: 60, mobility: 0,
+      melee: 10, ranged: 10, attack: 10, defense: 0, size: 'medium',
+      statusEffects: [], skills: [], _meta: {}, faction: 'earth',
+    });
+    const atk = mk('a', 0, 0);
+    const def = mk('d', 4, 0);   // 扫射·精准单体基准射程 3，4 格本打不到
+    const shoot = () => exec.executeUniversalSkill('sweep_precise', atk, def, {}, null, {});
+
+    const before = shoot();
+    const uf = exec._getUniversalFields('focused_fire');
+    exec._executeBuffSkill('focused_fire', atk, atk, uf, {}, { roll: 0, isSuccess: false, diceType: 6 }, {});
+    const bonus = exec._statusRangeBonus(atk);
+    const withFocus = shoot();
+    const leftAfter = atk.statusEffects.length;
+    const after = shoot();
+    return { before, bonus, withFocus, leftAfter, after };
+  });
+
+  assert.equal(out.before.out_of_range, true, '无专注时 4 格必须超距（基准射程 3）');
+  assert.equal(out.bonus, 1, '专注应提供 +1 射程');
+  assert.equal(out.withFocus.triggered, true, '有专注时 4 格必须打得到（文档「4 格够到 5 格」）');
+  assert.equal(out.leftAfter, 0, '攻击后射程状态与伤害状态必须一并用掉');
+  assert.equal(out.after.out_of_range, true, '再用一次必须回到超距（射程 +1 是一次性的）');
 });
