@@ -59,6 +59,7 @@ import {
   getNeighbors,
   getHexesInRange,
   getHexKey,
+  assertSectorLength,
   type AoeShape,
   type SkillRangeFields,
 } from './hexMath.js';
@@ -66,6 +67,14 @@ import type { HexCoord } from './types.js';
 
 // 直接消费本模块的调用方可一并拿到这些类型
 export type { AoeShape, SkillRangeFields, HexCoord };
+// 扇形与方向量化的实现留在 hexMath（唯一真相源），此处只做转发，
+// 免得调用方为了一个方向值再去 import 第二个模块。
+export {
+  enumerateSectorCells,
+  assertSectorLength,
+  assertDirectionNumber,
+  directionBetween,
+} from './hexMath.js';
 
 // ============================================================
 // 类型
@@ -410,6 +419,8 @@ export interface SkillShapeConfig {
   aoe_mode?: string;
   /** 通用矩形（S1 火力覆盖 B）：仅 aoe_mode==='rect' 时消费；宽高运行时严格校验为 number 正整数 */
   aoe_rect?: { width?: unknown; height?: unknown } | null;
+  /** 扇形（扇式候选 A 案）：仅 aoe_mode==='sector' 时消费；length 为沿轴长度，运行时严格校验 */
+  aoe_sector?: { length?: unknown } | null;
   aoe_center?: { q: number; r: number } | null;
   aoe_origin?: string;
   [key: string]: unknown;
@@ -417,10 +428,10 @@ export interface SkillShapeConfig {
 
 /** 形状解析结果：内核形状 + 形状原点相对施法者的偏移 + 方向原值 + 数据来源 */
 export interface ResolvedSkillShape {
-  shape: AoeShape;                    // handDrawn / radius / rect（本模块不产出 mapcannon 形状）
+  shape: AoeShape;                    // handDrawn / radius / rect / sector（本模块不产出 mapcannon 形状）
   originOffset: HexCoord;             // 形状原点相对施法者的偏移（rect 恒 {0,0}，落点即中心）
   direction: number | null;           // 1–6 原值，绝不 -1
-  source: 'map_cannon' | 'range.mcShapes' | 'aoe' | 'rect' | 'none';
+  source: 'map_cannon' | 'range.mcShapes' | 'aoe' | 'rect' | 'sector' | 'none';
 }
 
 type StoredOffsetCell = [number, number] | { q: number; r: number };
@@ -559,6 +570,26 @@ export function resolveSkillShape(
       originOffset: { q: 0, r: 0 },
       direction: returnedDirection,
       source: 'rect',
+    };
+  }
+
+  // ⓪′ 扇形（《扇式候选对比-2026-12-05》A 案）：与矩形同级，压过残留的 map_cannon /
+  //   range.mcShapes / aoe.radius。origin 恒为扇心（施法者，aoe_origin='self'），
+  //   方向由调用方按 1–6 原值传入（缺省取 1，与「按正右取形状」的旧契约一致）。
+  //   aoe_sector 缺失 / 非对象 / length 非法一律显式抛错，绝不静默回退成圆形或空集。
+  if (skill.aoe_mode === 'sector') {
+    const secCfg = skill.aoe_sector;
+    if (!secCfg || typeof secCfg !== 'object' || Array.isArray(secCfg)) {
+      throw new TypeError(
+        `[combatQuery.resolveSkillShape] aoe_mode='sector' 但 aoe_sector 缺失或不是对象：${String(secCfg)}`,
+      );
+    }
+    const length = assertSectorLength(secCfg.length, 'combatQuery.resolveSkillShape');
+    return {
+      shape: { kind: 'sector', length, direction: shapeDirection },
+      originOffset: { q: 0, r: 0 },
+      direction: returnedDirection,
+      source: 'sector',
     };
   }
 

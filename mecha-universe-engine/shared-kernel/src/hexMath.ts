@@ -130,12 +130,20 @@ export function getHexKey(q: number, r: number): string {
  * - rect      : 通用矩形（S1 火力覆盖 B，任务书 §4 裁定 1）。以 targetCoord 为原点，
  *               width 列 × height 行；奇数宽高以目标格为中心，偶数宽高向负方向多一格。
  *               5×5 只是配置特例，不是写死分支。宽高必须是正整数（见 assertRectSize）。
+ * - sector    : 扇形（《扇式候选对比-2026-12-05》定案 A 案，开口 ±60°）。
+ *               以 targetCoord 为扇心（施法者），direction 为 1–6 方向编号，
+ *               length 为沿轴长度 L。判定是**纯整数**的：把格差拆成两条侧邻射线
+ *               各走 a / b 步，0 <= a,b <= L 且非原点即落在扇内。格数 (L+1)² − 1，
+ *               每圈 2k+1（L=2 → 3+5 = 8 格；L=3 → 3+5+7 = 15 格，与 A 案样张一致）。
+ *               ★ 与 mapcannon 的根本差别：sector 在**轴向**空间展开，与原点所在行的
+ *                 奇偶无关；mapcannon 的偏移列表是「offset 相加」，只对偶行正确。
  */
 export type AoeShape =
   | { kind: 'handDrawn'; cells: Array<{ dq: number; dr: number }> }
   | { kind: 'radius'; radius: number }
   | { kind: 'mapcannon'; baseShadowEast: Array<{ dq: number; dr: number }>; dir: number }
-  | { kind: 'rect'; width: number; height: number };
+  | { kind: 'rect'; width: number; height: number }
+  | { kind: 'sector'; length: number; direction: number };
 
 /**
  * S1 火力覆盖 B 通用化：矩形宽高校验（唯一真相源，纯函数）。
@@ -185,6 +193,169 @@ export function enumerateRectOffsets(
 }
 
 /**
+ * 六个方向编号（1–6）的轴向单位向量。顺序与项目全局口径一致：
+ * 1 正右 / 2 右下 / 3 左下 / 4 正左 / 5 左上 / 6 右上（顺时针，屏幕 Y 向下）。
+ * ★ 方向编号 → 向量的映射**只在这里定义一次**，其他任何地方不得自行推算。
+ */
+const SECTOR_AXIS_BY_DIR: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],   // 1 正右
+  [0, 1],   // 2 右下
+  [-1, 1],  // 3 左下
+  [-1, 0],  // 4 正左
+  [0, -1],  // 5 左上
+  [1, -1],  // 6 右上
+];
+
+/**
+ * 扇形两条侧邻射线的基向量：U 为轴向逆时针一侧、V 为顺时针一侧。
+ * 约束 **U + V === 轴向量**（扇式的整数判定全靠这条恒等式）。
+ * 第 i 项与 SECTOR_AXIS_BY_DIR[i] 配对，不得单独改动。
+ */
+const SECTOR_SIDE_U_BY_DIR: ReadonlyArray<readonly [number, number]> = [
+  [1, -1],  // 1 正右 → 逆时针侧 = 右上
+  [1, 0],   // 2 右下 → 逆时针侧 = 正右
+  [0, 1],   // 3 左下 → 逆时针侧 = 右下
+  [-1, 1],  // 4 正左 → 逆时针侧 = 左下
+  [-1, 0],  // 5 左上 → 逆时针侧 = 正左
+  [0, -1],  // 6 右上 → 逆时针侧 = 左上
+];
+
+const SECTOR_SIDE_V_BY_DIR: ReadonlyArray<readonly [number, number]> = [
+  [0, 1],   // 1 正右 → 顺时针侧 = 右下
+  [-1, 1],  // 2 右下 → 顺时针侧 = 左下
+  [-1, 0],  // 3 左下 → 顺时针侧 = 正左
+  [0, -1],  // 4 正左 → 顺时针侧 = 左上
+  [1, -1],  // 5 左上 → 顺时针侧 = 右上
+  [1, 0],   // 6 右上 → 顺时针侧 = 正右
+];
+
+/**
+ * 扇式沿轴长度校验（唯一真相源，纯函数）。
+ * 必须是 number 类型的正整数（有限、>=1、无小数）；非法值显式抛 RangeError，
+ * 绝不静默回退成 0 格或半径形状。
+ */
+export function assertSectorLength(
+  length: unknown,
+  where = 'hexMath.assertSectorLength',
+): number {
+  if (typeof length !== 'number' || !Number.isInteger(length) || length < 1) {
+    throw new RangeError(
+      `[${where}] 非法扇形沿轴长度 ${String(length)}：必须是 >= 1 的正整数（number 类型）`,
+    );
+  }
+  return length;
+}
+
+/** 方向值 1–6 校验（纯函数）：非法一律抛 RangeError，不猜、不夹取、不默认成 1 */
+export function assertDirectionNumber(
+  direction: unknown,
+  where = 'hexMath.assertDirectionNumber',
+): number {
+  const n = typeof direction === 'string' && direction.trim() !== ''
+    ? Number(direction)
+    : direction;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 6) {
+    throw new RangeError(
+      `[${where}] 非法方向值 ${String(direction)}：必须是 1–6 的整数` +
+      '（1 正右 / 2 右下 / 3 左下 / 4 正左 / 5 左上 / 6 右上）',
+    );
+  }
+  return n;
+}
+
+/**
+ * 扇形覆盖格（绝对坐标，纯整数、零三角函数、与原点所在行奇偶无关）。
+ *
+ * 判定（《扇式候选对比-2026-12-05》A 案）：
+ *   把「扇心 → 目标格」的轴向位移拆成两条侧邻射线的整数组合
+ *       disp = a * U + b * V
+ *   **0 <= a <= L 且 0 <= b <= L** 即落在扇内（U、V 为方向的两条侧邻射线，
+ *   L 为沿轴长度）。扇心自身不算命中格。
+ *
+ * 为什么必须在轴向里算：offset 空间里「相邻」的位移随行奇偶变化
+ * （偶行向 NE 是 (+1,−1)，奇行向 NE 是 (0,−1)），把偏移列表直接相加
+ * 只有偶行是对的 —— 这正是旧 mapcannon 六向补不齐的根因。轴向是坐标不变量空间，
+ * 换算成绝对格时才转回 offset，故与扇心所在行无关。
+ *
+ * 返回顺序稳定：a 外层升序、b 内层升序；已剔除扇心；不裁剪地图边界
+ * （与 handDrawn 同口径，越界格原样保留，由调用方按 mapBounds 自行决定）。
+ */
+export function enumerateSectorCells(
+  centerQ: number,
+  centerR: number,
+  length: unknown,
+  direction: unknown,
+): HexCoord[] {
+  const L = assertSectorLength(length, 'hexMath.enumerateSectorCells');
+  const dir = assertDirectionNumber(direction, 'hexMath.enumerateSectorCells');
+  const [uq, ur] = SECTOR_SIDE_U_BY_DIR[dir - 1];
+  const [vq, vr] = SECTOR_SIDE_V_BY_DIR[dir - 1];
+
+  const center = offsetToAxial(centerQ, centerR);
+  const out: HexCoord[] = [];
+  for (let a = 0; a <= L; a++) {
+    for (let b = 0; b <= L; b++) {
+      if (a === 0 && b === 0) continue;
+      const aq = center.q + a * uq + b * vq;
+      const ar = center.r + a * ur + b * vr;
+      const off = axialToOffset(aq, ar);
+      out.push({ q: off.q, r: off.r });
+    }
+  }
+  return out;
+}
+
+/**
+ * 两格之间的方向编号（1–6），同格返回 null。**方向量化的唯一真相源。**
+ *
+ * 历史坑一：前端旧实现直接 `atan2(Δr, Δq)` 拿 offset 差值当正交坐标，
+ *   于是竖邻 (0,−1)（应判左上=5）被判成右上=6；后端另写了一套近似公式，两端各错一半。
+ * 历史坑二：改成同一个 atan2 公式后两端仍会分叉 —— `(a*180)/π` 与 `a*(180/π)`
+ *   在浮点结合律上差最后一位，正好把「30° / 210°」这类**扇区边界**上的格判到两边去
+ *   （实测 (0,0)→(−1,−1) 内核判 4、前端判 5）。
+ *
+ * 现行做法：**完全不用三角函数**。把轴向位移与六个轴向单位向量做立方内积
+ *   取最大者即为最近方向；边界打平时取编号较小的一侧（与旧 atan2 + floor 的
+ *   取向一致）。内积公式 `2·aq·bq + aq·br + ar·bq + 2·ar·br` 是整数运算，
+ *   两端各算一遍必得同一个整数，不存在浮点误差。
+ *
+ * 返回值与 SECTOR_AXIS_BY_DIR 严格对齐：轴向 (1,0)→1、(0,1)→2、(−1,1)→3、
+ * (−1,0)→4、(0,−1)→5、(1,−1)→6。
+ */
+export function directionBetween(
+  fromQ: number,
+  fromR: number,
+  toQ: number,
+  toR: number,
+): number | null {
+  if (fromQ === toQ && fromR === toR) return null;
+  const a = offsetToAxial(fromQ, fromR);
+  const b = offsetToAxial(toQ, toR);
+  return axialDeltaToDirection(b.q - a.q, b.r - a.r);
+}
+
+/**
+ * 轴向位移 → 方向编号（1–6）。纯整数，零浮点。
+ * 六个轴向单位向量的立方内积取最大；并列时取编号较小者。
+ * 位移为 (0,0) 时返回 null（没有方向）。
+ */
+export function axialDeltaToDirection(dq: number, dr: number): number | null {
+  if (dq === 0 && dr === 0) return null;
+  let bestDot = -Infinity;
+  let bestDir = 1;
+  for (let i = 0; i < 6; i++) {
+    const [aq, ar] = SECTOR_AXIS_BY_DIR[i];
+    // 立方内积：cube(q,r) = (q, −q−r, r)，两向量的点积展开后即为下式（整数）
+    const dot = 2 * dq * aq + dq * ar + dr * aq + 2 * dr * ar;
+    if (dot > bestDot) {
+      bestDot = dot;
+      bestDir = i + 1;
+    }
+  }
+  return bestDir;
+}
+
+/**
  * 计算 AOE 最终命中的六角格集合（绝对坐标）。
  * @param casterCoord 施法者坐标（用于校验目标点是否在射程内，由调用方决定，本函数不强制）
  * @param targetCoord AOE 原点（玩家在射程环带内点的目标格）
@@ -206,6 +377,9 @@ export function computeAOECells(
   } else if (aoeShape.kind === 'rect') {
     // 矩形：以 targetCoord 为原点展开 width×height 方块；宽高非法由 enumerateRectOffsets 显式抛错
     rel = enumerateRectOffsets(aoeShape.width, aoeShape.height);
+  } else if (aoeShape.kind === 'sector') {
+    // 扇形：在轴向空间展开，直接返回绝对格（不经 offset 相加，故与行奇偶无关）
+    return enumerateSectorCells(tQ, tR, aoeShape.length, aoeShape.direction);
   } else if (aoeShape.kind === 'handDrawn') {
     rel = aoeShape.cells || [];
   } else {

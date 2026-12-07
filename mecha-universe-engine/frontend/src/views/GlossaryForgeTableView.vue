@@ -174,8 +174,12 @@
                   <div class="gt-edit-row gt-edit-nr" style="flex-wrap:wrap">
                     <span>范围形状</span>
                     <select class="gt-in" :value="row.raw.aoe_mode || ''" @change="setCoverageMode(row, $event)">
-                      <option value="">沿用圆形 / 旧配置</option><option value="rect">矩形范围</option>
+                      <option value="">沿用圆形 / 旧配置</option><option value="rect">矩形范围</option><option value="sector">扇形范围</option>
                     </select>
+                    <template v-if="row.raw.aoe_mode === 'sector'">
+                      <span>沿轴</span><input class="gt-in gt-num" type="number" min="1" step="1" :value="row.raw.aoe_sector?.length ?? 2" @change="setCoverageSector(row, $event)" />
+                      <span class="dim">格（±60°，{{ sectorCellCount(row.raw.aoe_sector?.length ?? 2) }} 格；沿轴 2 → 8 格 / 3 → 15 格）</span>
+                    </template>
                     <template v-if="row.raw.aoe_mode === 'rect'">
                       <span>宽</span><input class="gt-in gt-num" type="number" min="1" step="1" :value="row.raw.aoe_rect?.width ?? 1" @change="setCoverageRect(row, 'width', $event)" />
                       <span>高</span><input class="gt-in gt-num" type="number" min="1" step="1" :value="row.raw.aoe_rect?.height ?? 1" @change="setCoverageRect(row, 'height', $event)" />
@@ -627,7 +631,25 @@ function setCoverageMode(row, ev) {
   if (row.raw.aoe_mode === 'rect') {
     row.raw.aoe_rect = { width: positiveInt(row.raw.aoe_rect?.width ?? 1, '矩形宽'), height: positiveInt(row.raw.aoe_rect?.height ?? 1, '矩形高') }
   }
+  // ★ M58：扇形（《扇式候选对比-2026-12-05》A 案）——沿轴长度是必填项，
+  //   缺省给 2（与《词条设计》4.1「扇形 2 格」一致）
+  if (row.raw.aoe_mode === 'sector') {
+    row.raw.aoe_sector = { length: positiveInt(row.raw.aoe_sector?.length ?? 2, '扇形沿轴长度') }
+  }
   editOf(row.key).dirty = true
+}
+/** 扇形格数 = (L+1)² − 1，与内核 enumerateSectorCells 同口径（仅用于界面提示） */
+function sectorCellCount(length) {
+  const L = Number(length)
+  if (!Number.isInteger(L) || L < 1) return '?'
+  return (L + 1) * (L + 1) - 1
+}
+function setCoverageSector(row, ev) {
+  try {
+    const value = positiveInt(ev.target.value, '扇形沿轴长度')
+    row.raw.aoe_sector = { ...(row.raw.aoe_sector || {}), length: value }
+    editOf(row.key).dirty = true
+  } catch (e) { ev.target.value = row.raw.aoe_sector?.length ?? 2; notify(e.message) }
 }
 function setCoverageRect(row, field, ev) {
   try {
@@ -705,6 +727,10 @@ function validateCoverageConfigs() {
     if (!dirtyKeys.has(r.key)) return
     if (r.raw.aoe_mode === 'rect') {
       positiveInt(r.raw.aoe_rect?.width, '矩形宽'); positiveInt(r.raw.aoe_rect?.height, '矩形高')
+    }
+    // ★ M58：扇形长度不合法时内核会显式抛 RangeError，保存前先拦，免得存进一份跑不起来的配置
+    if (r.raw.aoe_mode === 'sector') {
+      positiveInt(r.raw.aoe_sector?.length, '扇形沿轴长度')
     }
     const dmg = Number(r.raw.base_damage ?? 0)
     if (!Number.isFinite(dmg) || dmg < 0) throw new Error('固定伤害必须为不小于零的数值')

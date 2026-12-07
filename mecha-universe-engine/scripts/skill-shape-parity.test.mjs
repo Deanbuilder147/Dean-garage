@@ -291,7 +291,13 @@ function hasShape(skill) {
   const rectCfg = skill.aoe_rect
   const rectExplicit = skill.aoe_mode === 'rect' && !!rectCfg &&
     typeof rectCfg === 'object' && !Array.isArray(rectCfg)
-  return !!(mcNonEmpty || rmcNonEmpty || aoeNonZero || rectExplicit)
+  // ★ M58 扇形：aoe_mode==='sector' 且 aoe_sector.length 为正整数才算带形状
+  //   （与内核 resolveSkillShape ⓪′ 完全一致，不误认残留字段）
+  const secCfg = skill.aoe_sector
+  const sectorExplicit = skill.aoe_mode === 'sector' && !!secCfg &&
+    typeof secCfg === 'object' && !Array.isArray(secCfg) &&
+    Number.isInteger(Number(secCfg.length)) && Number(secCfg.length) >= 1
+  return !!(mcNonEmpty || rmcNonEmpty || aoeNonZero || rectExplicit || sectorExplicit)
 }
 const shapedKeys = skillKeys.filter((k) => hasShape(skills[k]))
 const plainKeys = skillKeys.filter((k) => !hasShape(skills[k]))
@@ -346,7 +352,12 @@ function translateUniversalFields(skill) {
   const aoe_rect = (rectCfg && typeof rectCfg === 'object' && !Array.isArray(rectCfg))
     ? { width: rectCfg.width, height: rectCfg.height }
     : null
-  return { aoe_mode, mcShapes, aoe_radius, aoe_center, aoe_rect }
+  // ★ M58：扇形参数原样透传（不推断、不改写长度）
+  const secCfg = skill.aoe_sector
+  const aoe_sector = (secCfg && typeof secCfg === 'object' && !Array.isArray(secCfg))
+    ? { length: secCfg.length }
+    : null
+  return { aoe_mode, mcShapes, aoe_radius, aoe_center, aoe_rect, aoe_sector }
 }
 
 /**
@@ -397,6 +408,35 @@ function currentShapeCells(skill, originCoord, dir, bounds, tamper = {}) {
           const q = Number(originUnit.q || 0) + dq
           const r = Number(originUnit.r || 0) + dr
           if (q < 0 || r < 0 || q >= mapW || r >= mapH) continue
+          shapeCells.push({ q, r })
+        }
+      }
+    }
+  // ★ M58 扇形：本文件用「基向量展开」（逐格 = 扇心 + a·U + b·V），
+  //   与后端 skillExecutor 的「反解 + 成员判定」是两种不同算法，互为交叉验证。
+  //   全程轴向运算：offset 空间的相邻位移随行奇偶变化，偏移直接相加只对偶行成立。
+  } else if (uf.aoe_mode === 'sector' && uf.aoe_sector) {
+    const L = Number(uf.aoe_sector.length) + (tamper.sectorLengthDelta || 0)
+    const SIDE_U = [[1, -1], [1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1]]
+    const SIDE_V = [[0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1], [1, 0]]
+    shapeCells = []
+    if (Number.isInteger(L) && L >= 1 && fireDir >= 1 && fireDir <= 6) {
+      const [uq, ur] = SIDE_U[fireDir - 1]
+      const [vq, vr] = SIDE_V[fireDir - 1]
+      const oq = Number(originUnit.q || 0), or = Number(originUnit.r || 0)
+      const ax = oq - (or + (or & 1)) / 2
+      const ar = or
+      const seen = new Set()
+      for (let a = 0; a <= L; a++) {
+        for (let b = 0; b <= L; b++) {
+          if (a === 0 && b === 0) continue
+          const cq = ax + a * uq + b * vq
+          const cr = ar + a * ur + b * vr
+          const q = cq + (cr + (cr & 1)) / 2
+          const r = cr
+          const k = q + ',' + r
+          if (seen.has(k)) continue
+          seen.add(k)
           shapeCells.push({ q, r })
         }
       }
@@ -501,9 +541,10 @@ let selfChecks = 0
       [Number(COVERAGE.aoe?.radius ?? 0), Number(COVERAGE.aoe?.spread ?? 0)], [0, 0]); selfChecks++
     check('火力覆盖 hasShape 识别显式 rect（旧 radius 为 0 仍算带形状）',
       hasShape(COVERAGE), true); selfChecks++
-    check('throw / sweep 无落库 aoe_mode，火力覆盖显式 rect',
+    // ★ M58：sweep 落库 aoe_mode='sector'，不再是「靠翻译层推断」的形态
+    check('throw 无落库 aoe_mode / sweep 显式 sector / 火力覆盖显式 rect',
       [skills.throw, skills.sweep, COVERAGE].map((s) => s.aoe_mode || ''),
-      ['', '', 'rect']); selfChecks++
+      ['', 'sector', 'rect']); selfChecks++
   } else {
     // 数据层未切：仍完整断言旧态并显式标注「待数据层」，绝不静默假绿
     check('火力覆盖（数据层未切）沿用旧 radius 态 aoe_mode=aoe', ufCover.aoe_mode, 'aoe'); selfChecks++
@@ -519,10 +560,11 @@ let selfChecks = 0
   // 本网 4 个原点对火力覆盖而言就是 4 个落点坐标（对齐后端 L1271），保持覆盖不删。
   check('火力覆盖.aoe_origin = target（形状原点=落点坐标）',
     COVERAGE.aoe_origin, 'target'); selfChecks++
-  check('sweep.aoe_mode = map_cannon（M57 起由本体承接）', ufSweep.aoe_mode, 'map_cannon'); selfChecks++
-  check('sweep.mcShapes 仅 right(键 1)', Object.keys(ufSweep.mcShapes).sort(), ['1']); selfChecks++
-  check('sweep.right 偏移 [[1,0],[2,0],[3,0]]',
-    ufSweep.mcShapes['1'].map((c) => [c.q, c.r]), [[1, 0], [2, 0], [3, 0]]); selfChecks++
+  // ★ M58：扫射换真扇形 —— map_cannon（right 单组、offset 相加只对偶行成立）整体退场。
+  check('sweep.aoe_mode = sector（M58 真扇形）', ufSweep.aoe_mode, 'sector'); selfChecks++
+  check('sweep.aoe_sector.length = 2', Number(ufSweep.aoe_sector && ufSweep.aoe_sector.length), 2); selfChecks++
+  check('sweep 已无 map_cannon 残留（不得靠旧字段兜底）',
+    ufSweep.mcShapes && Object.keys(ufSweep.mcShapes).length, 0); selfChecks++
 
   // hexDistanceCoord ≡ hexDistance 口径自证（抽样，坐实复刻用 hexDistance 忠实）
   if (typeof K.hexDistanceCoord === 'function') {
@@ -550,18 +592,28 @@ let selfChecks = 0
     }
   }
 
-  // 地图炮：dir=1 命中 right 3 格（证明按 1–6 原值查表、未被 -1）；dir=2..6 现行结算空集
+  // ★ M58 扇形：六个方向各 8 格（环 3 + 环 5），无一方向空集。
+  //   旧地图炮只有 right 一组（dir 2–6 空集），换成 sector 后必须六个方向都成立，
+  //   否则说明方向没进形状、或基向量表错位。
   for (const o of ORIGINS) {
-    const cur1 = currentShapeCells(skills.sweep, o, 1, BOUNDS)
-    check(`sweep dir=1 = origin+{1,0},{2,0},{3,0} @(${o.q},${o.r})`,
-      sortedKeys(cur1),
-      [keyOf(o.q + 1, o.r), keyOf(o.q + 2, o.r), keyOf(o.q + 3, o.r)].sort())
-    selfChecks++
-    for (const d of [2, 3, 4, 5, 6]) {
-      check(`sweep dir=${d} 现行结算空集 @(${o.q},${o.r})`,
-        sortedKeys(currentShapeCells(skills.sweep, o, d, BOUNDS)), [])
+    for (const d of [1, 2, 3, 4, 5, 6]) {
+      const cur = currentShapeCells(skills.sweep, o, d, BOUNDS)
+      check(`sweep dir=${d} = 8 格 @(${o.q},${o.r})`, cur.length, 8)
+      selfChecks++
+      // 每格都必须落在扇心 2 格内（沿轴 2 → 最远 2 格）
+      const far = cur.filter((c) => K.hexDistance(o.q, o.r, c.q, c.r) > 2)
+      check(`sweep dir=${d} 无超出 2 格的格 @(${o.q},${o.r})`, far.length, 0)
       selfChecks++
     }
+    // 方向 1（正右）的环 1 必须恰好是「右上 / 正右 / 右下」三格 —— 位置级验证基向量
+    const ring1 = currentShapeCells(skills.sweep, o, 1, BOUNDS)
+      .filter((c) => K.hexDistance(o.q, o.r, c.q, c.r) === 1)
+      .map((c) => keyOf(c.q, c.r)).sort()
+    check(`sweep dir=1 环 1 = 正右三邻 @(${o.q},${o.r})`, ring1,
+      K.getNeighbors(o.q, o.r)
+        .filter((n) => [1, 2, 6].includes(K.directionBetween(o.q, o.r, n.q, n.r)))
+        .map((n) => keyOf(n.q, n.r)).sort())
+    selfChecks++
   }
 }
 
@@ -596,6 +648,7 @@ if (!HAS_PARSE) {
 let parityGroups = 0
 let nonEmptyGroups = 0   // 内核输出非空的主网组数（防空洞：证明确有格在逐格比较）
 let emptyGroups = 0      // 内核输出空集的主网组数（0≡0 仍完整断言、不跳过、不判失败）
+const dirHitSet = new Set()   // 真正产出过格的方向编号（防「只有 1 向能用」）
 let nonEmptyCells = 0    // 非空组累计格数（观测）
 let holeChecks = 0       // 防空洞断言条数
 let nullDirChecks = 0    // direction=null 前端真实调用路径断言条数
@@ -619,7 +672,7 @@ for (const k of shapedKeys) {
       // 防空洞统计：用未污染的内核原始输出计数。空集组仍完整参与下面所有
       // 逐格相等 / 三不变量断言（0≡0 是与后端一致的正确行为，不跳过、不判失败）。
       const rawCount = (res.cells || []).length
-      if (rawCount > 0) { nonEmptyGroups++; nonEmptyCells += rawCount } else emptyGroups++
+      if (rawCount > 0) { nonEmptyGroups++; nonEmptyCells += rawCount; dirHitSet.add(dir) } else emptyGroups++
       // 敏感度注入：故意把内核输出单格偏移，验证逐格相等/三不变量必须变红
       const shadow = MUTATE
         ? mutateOneCell(res.cells, curSet)
@@ -653,16 +706,21 @@ if (HAS_ENUM) {
   // ★ 2026-12-07：方向无关形状 2→3（投掷 spread 0→1 后成为第 3 条），系数 2→3，
   //   非空组 52→76（=3×6×4+4）。公式形式不变，只更正事实性常量。
   // ★ M50：方向无关形状回到 2 条（throw 靶心 / 火力覆盖 rect）；投掷 已并入 throw。
-  const expNonEmpty = 2 * DIRS.length * ORIGINS.length + ORIGINS.length
-  const expEmpty = (DIRS.length - 1) * ORIGINS.length
+  // ★ M58：sweep 换真扇形后六个方向都有形状，于是**空集组归零**。
+  //   旧口径靠「sweep dir2–6 空集」制造 0≡0 组来证明「空集也被逐格断言」；
+  //   现在没有空集组了，防空洞的方向反过来：必须证明「每条带形状词条 × 每个方向都非空」，
+  //   否则说明某方向的形状压根没取到（这正是旧地图炮的老毛病）。
+  const expNonEmpty = shapedKeys.length * DIRS.length * ORIGINS.length
+  const expEmpty = 0
   check('主网总组数 = 非空组 + 空集组', nonEmptyGroups + emptyGroups, parityGroups)
   checkTrue('至少存在非空组（防空洞）', nonEmptyGroups > 0, `非空 ${nonEmptyGroups} / 空集 ${emptyGroups}`)
-  checkTrue('确实覆盖空集组（0≡0 未跳过、未判失败）', emptyGroups > 0, `空集 ${emptyGroups} 组`)
-  check('非空组数 = 2 靶心×6向×N原点 + sweep dir1×N原点', nonEmptyGroups, expNonEmpty)
-  check('空集组数 = sweep dir2–6(5)×N原点', emptyGroups, expEmpty)
+  check('每条带形状词条 × 每方向 × 每原点都必须非空（无一方向空集）', emptyGroups, expEmpty)
+  check('非空组数 = 带形状词条数 × 6 向 × N 原点', nonEmptyGroups, expNonEmpty)
+  checkTrue('六个方向都产生过格（非 1 向独大）',
+    dirHitSet.size === DIRS.length, `命中方向 ${[...dirHitSet].sort().join(',')}`)
   checkTrue('非空组累计格数 > 0', nonEmptyCells > 0, `累计 ${nonEmptyCells} 格`)
   holeChecks += 6
-  console.log(`   主网非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格） / 空集组 ${emptyGroups} 组（0≡0 均逐格断言、未跳过未判失败）`)
+  console.log(`   主网非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格） / 空集组 ${emptyGroups} 组（M58 起扇形六向全非空）/ 命中方向 ${[...dirHitSet].sort().join(',')}`)
 }
 
 // ---------------------------------------------------------------
@@ -712,10 +770,12 @@ let sensChecks = 0
   checkTrue('敏感度·半径 +1 篡改应被逐格比较抓到', !sameSet(clean, radBad),
     `干净 ${es.size} 格 / 篡改 ${new Set(cellKeys(radBad)).size} 格`)
   sensChecks++
-  // 偏移篡改：sweep 地图炮首格 q +1
-  const mcClean = currentShapeCells(skills.sweep, o, 1, BOUNDS)
-  const mcBad = currentShapeCells(skills.sweep, o, 1, BOUNDS, { offsetDelta: 1 })
-  checkTrue('敏感度·偏移 +1 篡改应被逐格比较抓到', !sameSet(mcClean, mcBad))
+  // 长度篡改：sweep 扇形沿轴 2 → 3（8 格 → 15 格）。旧样本篡改的是地图炮首格偏移，
+  //   M58 换 sector 后偏移概念不存在，改篡改沿轴长度——一样要求逐格比较必须变红。
+  const seClean = currentShapeCells(skills.sweep, o, 1, BOUNDS)
+  const seBad = currentShapeCells(skills.sweep, o, 1, BOUNDS, { sectorLengthDelta: 1 })
+  checkTrue('敏感度·扇形沿轴 +1 篡改应被逐格比较抓到', !sameSet(seClean, seBad),
+    `干净 ${new Set(cellKeys(seClean)).size} 格 / 篡改 ${new Set(cellKeys(seBad)).size} 格`)
   sensChecks++
 }
 
@@ -778,13 +838,13 @@ if (!HAS_ENUM) {
   const boundaryGroups = shapedKeys.length * DIRS.length
   // ★ M57：带形状回到 3 条、总数 31，边界组 18（3 词条 × 6 方向）；组数由 shapedKeys 计算，此处只更正文案。
   console.log(`   边界原点 (${bo.q},${bo.r})：主网含 ${boundaryGroups} 组边界组（${shapedKeys.length} 词条 × 6 方向），不再靠安全区规避 mapBounds 差异`)
-  // ① handDrawn 不裁剪：sweep dir=1 = origin+{1,0},{2,0},{3,0} = 3 格，含越界格
+  // ① 扇形与手绘同档：不裁剪。boundary origin (19,19) + 沿轴 2 → 8 格，多数越界
   const curMc = currentShapeCells(skills.sweep, bo, 1, BOUNDS)
   const resMc = Q.enumerateSkillHitCells(bo, skills.sweep, 1, 0, BOUNDS)
-  check('边界·sweep handDrawn 现行结算 = 3 格（不裁剪）', curMc.length, 3)
-  check('边界·sweep handDrawn 内核 = 3 格（不裁剪）', (resMc.cells || []).length, 3)
-  check('边界·sweep handDrawn 内核 ≡ 现行（3 格不裁剪）', sortedKeys(resMc.cells), sortedKeys(curMc))
-  checkTrue('边界·sweep handDrawn 含 q>=20 越界格（证零裁剪）',
+  check('边界·sweep sector 现行结算 = 8 格（不裁剪）', curMc.length, 8)
+  check('边界·sweep sector 内核 = 8 格（不裁剪）', (resMc.cells || []).length, 8)
+  check('边界·sweep sector 内核 ≡ 现行（8 格不裁剪）', sortedKeys(resMc.cells), sortedKeys(curMc))
+  checkTrue('边界·sweep sector 含 q>=20 越界格（证零裁剪）',
     (resMc.cells || []).some((c) => c.q >= BOUNDS.width || c.r >= BOUNDS.height),
     JSON.stringify(sortedKeys(resMc.cells)))
   boundaryChecks += 4
@@ -999,7 +1059,7 @@ console.log(
   ` / SKIP ${skipped} 段（主网 ${mainSkipped} 组）`,
 )
 if (HAS_ENUM) {
-  console.log(`  防空洞：非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格）/ 空集组 ${emptyGroups} 组（0≡0 均逐格断言、未跳过未判失败）—— 非空组存在，逐格比较非恒真`)
+  console.log(`  防空洞：非空组 ${nonEmptyGroups} 组（累计 ${nonEmptyCells} 格）/ 空集组 ${emptyGroups} 组 / 六向全部产格 —— 逐格比较非恒真`)
   console.log(`  边界：主网含 ${shapedKeys.length * DIRS.length} 组边界原点 (${BOUNDARY_ORIGIN.q},${BOUNDARY_ORIGIN.r})；sweep handDrawn 3 格零裁剪 / throw(radius)·火力覆盖(${COVERAGE_RECT ? 'rect' : 'radius'}) 裁剪到 [0,20)² —— 不再靠安全区规避差异`)
   console.log(`  rect：${COVERAGE_RECT ? '生产配置已切 aoe_mode=rect / aoe_rect=5×5 / 旧 radius=0' : '生产配置待数据层切换（F 段用内存样本真验）'}；独立真值 -floor(n/2)..n-1-floor(n/2)，偶数向负方向多一格`)
 }

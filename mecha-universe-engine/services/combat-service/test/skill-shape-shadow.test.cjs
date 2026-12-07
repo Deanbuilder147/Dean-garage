@@ -100,13 +100,16 @@ const KQ = '@mecha/shared-kernel/combatQuery';
 //     依据（用户裁决）：「扫射/稳定/侦查作为武器/装备携带词条，应该是随相应技能触发的」——
 //     既然是随武器攻击触发，费用由那次攻击承担，词条本身不该再挂一笔。
 //     **只改这 4 个键的 AP 字段**，未改类型、未改射程。
-const CONFIG_MD5 = '1da08a1ce1ce555ab5756ad940709244';
+const CONFIG_MD5 = '1d292dbc873874d0fc05b411511d7fb1';
 // ★ 受控变更 2026-12-07（M56）：278a9437… → c2aca42d…
 //   内容：投掷开启友伤（文档 4.2「对命中区域内敌我双方均摊伤害」）——
 //     aoe_target_filter: 'all'（engine_meta 同步），needs_engine_feature 清空。
 // ★ 受控变更 2026-12-07（M57）：c2aca42d… → 1da08a1c…
 //   内容：扫射按文档 4.1 取消掷骰合并成单条 —— sweep 承接 map_cannon 形状 + 均摊 + 跳过机动差 +
 //     aoe_target_filter:'all'；sweep_precise / sweep_area 退场（快照存 _meta.retired_skills）。
+// ★ 受控变更 2026-12-07（M58）：1da08a1c… → 1d292dbc…
+//   内容：扫射换真扇形 —— aoe_mode='sector' + aoe_sector{length:2}；删 map_cannon（right 单组，
+//     offset 相加只对偶行成立）；bonus_range -1 使射程 3→2（形状与射程同批改）。
 //   只动 throw 一条，其余 32 条零字段变化。
 // ★ 受控变更 2026-12-07（M53）：86409eb9… → 76879cd7…
 //   内容：专注补上文档 6.4 的「下个攻击射程 +1」——effects[] 增一条
@@ -226,6 +229,31 @@ function currentShapeCells(uf, originUnit, fireDir, mapW, mapH) {
                 for (let r = startR; r < startR + height; r++) {
                     if (q < 0 || r < 0 || q >= mapW || r >= mapH) continue;
                     cells.push({ q, r });
+                }
+            }
+        }
+    } else if (uf.aoe_mode === 'sector' && uf.aoe_sector) {
+        // ★ M58 扇形：与内核「基向量展开」相对的另一种算法（反解 + 成员判定），
+        //   两条路独立实现，任何符号/转置/边界口径偏差都会让 parity 变红。
+        const L = Number(uf.aoe_sector.length);
+        const d = fireDir != null ? fireDir : 1;
+        const SIDE_U = [[1, -1], [1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1]];
+        const SIDE_V = [[0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1], [1, 0]];
+        cells = [];
+        if (Number.isInteger(L) && L >= 1 && d >= 1 && d <= 6) {
+            const [uq, ur] = SIDE_U[d - 1];
+            const [vq, vr] = SIDE_V[d - 1];
+            const oq = Number(originUnit.q || 0), or = Number(originUnit.r || 0);
+            const ax = oq - (or + (or & 1)) / 2;
+            const ar = or;
+            for (let q = oq - 2 * L; q <= oq + 2 * L; q++) {
+                for (let r = or - 2 * L; r <= or + 2 * L; r++) {
+                    const cx = q - (r + (r & 1)) / 2;
+                    const dq = cx - ax, dr = r - ar;
+                    const a = dq * vr - dr * vq;
+                    const b = uq * dr - ur * dq;
+                    if (a === 0 && b === 0) continue;   // 扇心自身不算命中格
+                    if (a >= 0 && b >= 0 && a <= L && b <= L) cells.push({ q, r });
                 }
             }
         }
@@ -667,25 +695,30 @@ test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行
     }
 });
 
-// ───────────────── 测试 9：贴边原点（主代理裁定 mapBounds 仅 radius 生效） ─────────────────
-test('T9 贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 格，hitUnits 由内核产生', (t) => {
+// ───────────────── 测试 9：贴边原点（mapBounds 只裁 radius / rect，扇形与手绘一律不裁） ─────────────────
+// ★ M58：样本从 handDrawn（map_cannon right 三格）换成 sector 扇形（沿轴 2 → 8 格）。
+//   判据不变，仍是「贴边原点时内核不裁剪边界，且内核 ≡ 现行」；只是格数从 3 变 8、
+//   越界格从 2 个变 1 个。任何「顺手给 sector 加 mapBounds 过滤」的改动都会让本测变红。
+test('T9 贴边原点 (18,17)：扇形不裁剪，内核 8 格 ≡ 现行 8 格，hitUnits 由内核产生', (t) => {
     const map = { width: 20, height: 20 };
     const coords = { unit: { q: 18, r: 17 } };   // sweep 为 self 基准 → originUnit = unit
     const sc = makeScenario('sweep', 1, map, coords);
 
-    // 现行 L1156-1161 handDrawn 不做边界裁剪：right 三格含 2 个越界格，仍进 hitSet
-    assert.deepEqual(sc.expected.map(c => `${c.q},${c.r}`), ['19,17', '20,17', '21,17']);
-    assert.equal(sc.expectKeys.size, 3);
+    // 贴边原点 + 沿轴 2 的扇形：8 格，其中 (20,17) 已越出 20×20 地图
+    assert.equal(sc.expected.length, 8, '扇形 L=2 应为 8 格（环 3 + 环 5）');
+    assert.equal(sc.expectKeys.size, 8);
     assert.equal(sc.originUnit.q, 18);
     assert.equal(sc.originUnit.r, 17);
+    const outOfBounds = sc.expected.filter(c => c.q < 0 || c.r < 0 || c.q >= 20 || c.r >= 20);
+    assert.ok(outOfBounds.length >= 1, `贴边扇形必须含越界格（否则本测证明不了「不裁剪」）：${JSON.stringify(sc.expected)}`);
 
-    // 按裁定（内核过滤仅对 radius 生效）后的影子口径：handDrawn 三格全保留
+    // 影子口径：扇形与手绘同档，一律不裁剪
     installKernel(() => sc.expected.map(c => ({ q: c.q, r: c.r })));
     const { result, parity, calls } = runArea(sc);
     assert.equal(parity.equal, true, '贴边场景内核与现行须逐格相等');
     assert.equal(parity.source, 'kernel', '本次结算走内核');
-    assert.equal(parity.current, 3, '现行 shapeCells 3 格（对照基准，含 2 个越界格）');
-    assert.equal(parity.shadow, 3, '内核 3 格（handDrawn 不受 mapBounds 裁剪）');
+    assert.equal(parity.current, 8, '现行 shapeCells 8 格（对照基准，含越界格）');
+    assert.equal(parity.shadow, 8, '内核 8 格（扇形不受 mapBounds 裁剪）');
     assert.deepEqual(parity.onlyCurrent, [], '无漏格');
     assert.deepEqual(parity.onlyShadow, [], '无多格');
     assert.equal(parity.direction, 1);
@@ -693,48 +726,41 @@ test('T9 贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 
     assert.equal(calls[0][0].r, 17);
     assert.deepEqual(calls[0][4], map, '内核通道仍固定传 mapBounds = context.map');
 
-    // hitUnits 由内核 3 格产生（越界格上的单位照常结算），且与现行基准逐项一致
+    // hitUnits 由内核格产生，且与现行基准逐项一致
     assert.deepEqual(result.targets.map(x => x.unitId), sc.expectedHitIds);
-    assert.deepEqual(sc.expectedHitIds, ['in0', 'in1', 'in2'],
-        '越界格 (20,17)(21,17) 上的单位仍按内核结果被结算');
     const baseline = settlementSnapshot(result);
 
     // ★ 反转：内核若被裁成 1 格 → 结算必须跟着变（第一类里「不变」，第二类里「变」）
     const scBad = makeScenario('sweep', 1, map, coords);
-    installKernel(() => [{ q: 19, r: 17 }]);
+    // 反转样本必须落在「真有单位」的格上，否则 hitUnits 会走主目标保底，
+    // 断言变成在测保底而不是在测「内核裁剪 → 结算跟着变」。
+    const in0 = scBad.context.allUnits.find(u => u.id === 'in0');
+    installKernel(() => [{ q: in0.q, r: in0.r }]);
     const bad = runArea(scBad);
     assert.equal(bad.parity.equal, false, '被裁剪的内核应被检出不等');
     assert.equal(bad.parity.shadow, 1);
-    assert.equal(bad.parity.onlyCurrent.length, 2);
+    assert.equal(bad.parity.onlyCurrent.length, 7, '裁剪后现行 8 格里有 7 格成了「漏格」');
     assert.equal(bad.parity.source, 'kernel', '裁剪后仍走内核');
     assert.notDeepEqual(settlementSnapshot(bad.result), baseline,
         '内核裁剪后 hitUnits / targets / finalDamage / hit_count 必须跟着变（否则切换是假绿）');
     assert.deepEqual(bad.result.targets.map(x => x.unitId), ['in0'],
         '内核只剩 1 格 → 只结算该格上的单位');
 
-    // 真内核守卫：A 组按裁定把过滤限定为仅 radius 后，此段自动转强断言；
-    // 修正未落地时只登记 PENDING 诊断，不因并行施工期误报封版红。
+    // 真内核守卫：扇形落地后此段应为强断言（真内核同样不裁剪，给出 8 格）
     useRealKernel();
     let kq = null;
     try { kq = require(KQ); } catch (e) { kq = null; }
     if (kq && typeof kq.enumerateSkillHitCells === 'function') {
         const realCells = kq.enumerateSkillHitCells(sc.originUnit, sc.cfg, 1, 0, map).cells;
-        if (realCells.length === 3) {
-            const scReal = makeScenario('sweep', 1, map, coords);
-            const rr = runArea(scReal);
-            assert.equal(rr.parity.equal, true, 'A 组修正落地后真内核贴边也应逐格相等');
-            assert.equal(rr.parity.shadow, 3);
-            assert.equal(rr.parity.source, 'kernel', '真内核路径同样标记 kernel');
-            assert.deepEqual(rr.parity.onlyCurrent, []);
-            assert.deepEqual(rr.parity.onlyShadow, []);
-            assert.deepEqual(rr.result.targets.map(x => x.unitId), scReal.expectedHitIds);
-        } else {
-            const msg = 'A 组 mapBounds 口径修正尚未落地：真内核对贴边 (18,17) 返回 '
-                + realCells.length + ' 格（裁定后应为 3 格，handDrawn 不裁剪）。'
-                + 'stub 段已验证通道与结算；修正 + 重编译 dist 后此段自动转强断言。';
-            if (typeof t.diagnostic === 'function') t.diagnostic(msg);
-            else console.log('[PENDING] ' + msg);
-        }
+        assert.equal(realCells.length, 8, '真内核对贴边扇形应给出 8 格（不裁剪）');
+        const scReal = makeScenario('sweep', 1, map, coords);
+        const rr = runArea(scReal);
+        assert.equal(rr.parity.equal, true, '真内核贴边也应逐格相等');
+        assert.equal(rr.parity.shadow, 8);
+        assert.equal(rr.parity.source, 'kernel', '真内核路径同样标记 kernel');
+        assert.deepEqual(rr.parity.onlyCurrent, []);
+        assert.deepEqual(rr.parity.onlyShadow, []);
+        assert.deepEqual(rr.result.targets.map(x => x.unitId), scReal.expectedHitIds);
     }
 });
 

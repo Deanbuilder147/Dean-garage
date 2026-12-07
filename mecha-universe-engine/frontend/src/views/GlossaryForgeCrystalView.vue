@@ -320,7 +320,7 @@ const aoeInner = ref(0)
 const mcDirections = ref({ right: [] })
 const activeDir = ref('right')
 const rangeOpen = ref(true)
-const coverageDraft = reactive({ mode: '', width: 1, height: 1, baseDamage: 0, fixedDamage: false, targetingRange: '', targetFilter: 'all', includeCaster: false, oncePerMatch: false, excludedSkills: [] })
+const coverageDraft = reactive({ mode: '', width: 1, height: 1, sectorLength: 2, baseDamage: 0, fixedDamage: false, targetingRange: '', targetFilter: 'all', includeCaster: false, oncePerMatch: false, excludedSkills: [] })
 
 // ---- 免伤技能多选：唯一真相源 = exclusionEntries（值仍是中文 name，形状不变）----
 const exclusionCandidates = ref([])   // [{key,name,keys,engineConsumed}]，来自 glossaryAPI.getConfig().glossary.skills
@@ -382,6 +382,7 @@ function coverageFromRaw(skill) {
   const s = skill || {}
   Object.assign(coverageDraft, {
     mode: s.aoe_mode || '', width: Number(s.aoe_rect?.width) || 1, height: Number(s.aoe_rect?.height) || 1,
+    sectorLength: Number(s.aoe_sector?.length) || 2,
     baseDamage: Number(s.base_damage) || 0, fixedDamage: !!s.engine_meta?.fixed_damage,
     targetingRange: s.engine_meta?.targeting_range || '', targetFilter: s.aoe_target_filter || 'all',
     includeCaster: !!s.engine_meta?.include_caster, oncePerMatch: !!s.engine_meta?.once_per_match
@@ -624,8 +625,14 @@ function crystalToReal(key, sk, orig){
     if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) throw new Error('矩形宽高必须为正整数')
     if (!Number.isFinite(damage) || damage < 0) throw new Error('固定伤害必须为不小于零的数值')
     if (!['all','enemy','ally'].includes(coverage.targetFilter || 'all')) throw new Error('请选择有效的目标过滤方式')
+    // ★ M58：扇形沿轴长度——非法值内核会显式抛 RangeError，保存前先拦
+    const sectorLength = Number(coverage.sectorLength)
+    if (coverage.mode === 'sector' && (!Number.isInteger(sectorLength) || sectorLength < 1)) {
+      throw new Error('扇形沿轴长度必须为不小于 1 的整数')
+    }
     base.aoe_mode = coverage.mode || undefined
     base.aoe_rect = { width, height }
+    if (coverage.mode === 'sector') base.aoe_sector = { length: sectorLength }
     base.base_damage = damage
     base.aoe_target_filter = coverage.targetFilter || 'all'
     base.engine_meta = {

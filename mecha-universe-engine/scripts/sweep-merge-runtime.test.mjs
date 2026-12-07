@@ -47,8 +47,10 @@ const mk = (id, q, r, faction = 'maxion', extra = {}) => ({
 });
 
 /**
- * 扫射是「以施法者为原点、朝目标方向」的形状，形状组是 map_cannon 的 right（[1,0][2,0][3,0]）。
- * 所以施法者放 (5,5)，正右三格 (6,5)(7,5)(8,5) 必命中。
+ * M58 起扫射是**真扇形**（sector，沿轴 2 → 8 格，射程 2），不再是 map_cannon 的正右三格直线。
+ * 施法者放 (5,5)，主目标放正右邻格 (6,5) → 方向自动量化为 1（正右），扇形覆盖
+ * 右上 / 正右 / 右下三方共 8 格。环 1 的三格恰是 (6,5) 正右、(5,4) 右上、(5,6) 右下，
+ * 用例把目标放在这三格上，命中数可控、算术可手算。
  */
 function sweepAt(positions, { ufPatch = null } = {}) {
   return quiet(() => {
@@ -78,6 +80,12 @@ test('[1] 配置层：无骰表、子词条已退场、均摊走攻击通道', (
   assert.equal(s.aoe_target_filter, 'all', '文档 4.1：友军同样作为目标');
   assert.equal(s.no_roll_mult, true, '不掷骰就不该吃骰点倍率');
   assert.equal(s.ap_cost, 0, '文档 4.1 代价「无」→ 0 AP（随武器攻击触发，不另收费）');
+  // ★ M58：真扇形落库 + 射程同批收 2（《词条设计》4.1「扇形 2 格」）
+  assert.equal(s.aoe_mode, 'sector', '扫射形状必须是内核 sector（真扇形），不是 map_cannon 的正右单组');
+  assert.equal(s.aoe_sector && s.aoe_sector.length, 2, '沿轴长度 2 → 8 格（环 3 + 环 5）');
+  assert.equal(s.map_cannon, undefined, '旧 map_cannon（right 单组）必须删除，不得留作兜底');
+  assert.equal(s.bonus_range, -1, 'ranged 基准 3 + (−1) = 射程 2，与形状同批改');
+  assert.equal(s.min_range, 1);
 
   for (const k of ['sweep_precise', 'sweep_area']) {
     assert.equal(cfg.skills[k], undefined, `${k} 应已退场`);
@@ -87,11 +95,11 @@ test('[1] 配置层：无骰表、子词条已退场、均摊走攻击通道', (
   }
 });
 
-test('[2] 行为：正右 3 格命中 3 个单位，均摊 6÷3=2', () => {
+test('[2] 行为：扇形环 1 三格命中 3 个单位，均摊 6÷3=2', () => {
   const { res } = sweepAt([
-    { id: 'n1', q: 6, r: 5 },
-    { id: 'n2', q: 7, r: 5 },
-    { id: 'n3', q: 8, r: 5 },
+    { id: 'n1', q: 6, r: 5 },   // 正右（= 方向 1）
+    { id: 'n2', q: 5, r: 4 },   // 右上（方向 6，扇式边界射线）
+    { id: 'n3', q: 5, r: 6 },   // 右下（方向 2，扇式边界射线）
   ]);
   assert.ok(res.triggered, '扫射应成功触发');
   assert.deepEqual(res.targets.map((t) => t.unitId), ['n1', 'n2', 'n3'], `三个正右目标都应命中`);
@@ -132,8 +140,8 @@ test('[3] 跳过机动差：守方机动远高时伤害不塌；关掉开关必�
 test('[4] 友伤：友军进命中集合、参与均摊、被标记', () => {
   const { res } = sweepAt([
     { id: 'e1', q: 6, r: 5, faction: 'maxion' },
-    { id: 'a1', q: 7, r: 5, faction: 'earth' },
-    { id: 'e2', q: 8, r: 5, faction: 'maxion' },
+    { id: 'a1', q: 5, r: 6, faction: 'earth' },
+    { id: 'e2', q: 5, r: 4, faction: 'maxion' },
   ]);
   assert.deepEqual(res.targets.map((t) => t.unitId), ['e1', 'a1', 'e2'], '友军必须进命中集合');
   assert.deepEqual(res.targets.map((t) => t.friendly), [false, true, false], '友军要被标记');
@@ -145,8 +153,8 @@ test('[4] 友伤：友军进命中集合、参与均摊、被标记', () => {
 test('[5] 造错自证：过滤退回 enemy → 友军消失、分母变小', () => {
   const { res } = sweepAt([
     { id: 'e1', q: 6, r: 5, faction: 'maxion' },
-    { id: 'a1', q: 7, r: 5, faction: 'earth' },
-    { id: 'e2', q: 8, r: 5, faction: 'maxion' },
+    { id: 'a1', q: 5, r: 6, faction: 'earth' },
+    { id: 'e2', q: 5, r: 4, faction: 'maxion' },
   ], { ufPatch: (uf) => Object.assign(uf, { aoe_target_filter: 'enemy' }) });
 
   assert.deepEqual(res.targets.map((t) => t.unitId), ['e1', 'e2'], 'enemy 过滤下友军不该出现');

@@ -216,7 +216,7 @@ test('[7] 造错自证：扣减必须只认 counter 模式', () => {
   assert.ok(out.includes(instanceOf('助攻').id), 'duration 状态不该被这次扣减动到（回合末才 tick）');
 });
 
-test('[8] 行为层·射程 +1：专注把 3 格词条推到 4 格，且射程状态一并用掉', () => {
+test('[8] 行为层·射程 +1：专注把 2 格词条推到 3 格，且射程状态一并用掉', () => {
   const out = quiet(() => {
     const exec = new SkillExecutor();
     const mk = (id, q, r) => ({
@@ -225,9 +225,9 @@ test('[8] 行为层·射程 +1：专注把 3 格词条推到 4 格，且射程�
       statusEffects: [], skills: [], _meta: {}, faction: 'earth',
     });
     const atk = mk('a', 0, 0);
-    const def = mk('d', 4, 0);   // 扫射（ranged 基准射程 3），4 格本打不到
-    // ★ M57：原样本 sweep_precise 已随「扫射取消掷骰」退场，改用本体 sweep ——
-    //   同为 ranged 类、基准射程同为 3，射程判定语义一致，无需改断言语义。
+    // ★ M58：扫射射程随真扇形同批收到 2，于是「3 格」正好落在「够不到 / +1 刚够到」的
+    //   边界上——比原来的 4 格更能证明 +1 真的进了射程判定，而不是被别的路径兜住。
+    const def = mk('d', 3, 0);
     const shoot = () => exec.executeUniversalSkill('sweep', atk, def, {}, null, {});
 
     const before = shoot();
@@ -240,9 +240,9 @@ test('[8] 行为层·射程 +1：专注把 3 格词条推到 4 格，且射程�
     return { before, bonus, withFocus, leftAfter, after };
   });
 
-  assert.equal(out.before.out_of_range, true, '无专注时 4 格必须超距（基准射程 3）');
+  assert.equal(out.before.out_of_range, true, '无专注时 3 格必须超距（基准射程 2）');
   assert.equal(out.bonus, 1, '专注应提供 +1 射程');
-  assert.equal(out.withFocus.triggered, true, '有专注时 4 格必须打得到（文档「4 格够到 5 格」）');
+  assert.equal(out.withFocus.triggered, true, '有专注时 3 格必须打得到（文档「4 格够到 5 格」同理）');
   assert.equal(out.leftAfter, 0, '攻击后射程状态与伤害状态必须一并用掉');
   assert.equal(out.after.out_of_range, true, '再用一次必须回到超距（射程 +1 是一次性的）');
 });

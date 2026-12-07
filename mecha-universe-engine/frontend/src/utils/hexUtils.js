@@ -838,21 +838,51 @@ export const DIRECTION_COUNT = 7
  * @param {number} toR   - 目标行
  * @returns {number|null} direction (1-6)，同格返回 null
  */
+/**
+ * 方向量化：offset 坐标 → 最近的方向编号 1–6。
+ * 与 shared-kernel/src/hexMath.ts 的 directionBetween 逐字一致（改一处须同步另一处）。
+ * 返回 null 表示同格（无方向）。
+ */
+function offsetToAxial(q, r) {
+  // Even-R：奇行相对偶行左移半格，故先减掉行偏移再用轴向数学
+  return { q: q - (r + (r & 1)) / 2, r }
+}
+
 export function computeDirection(fromQ, fromR, toQ, toR) {
   if (fromQ === toQ && fromR === toR) return null
 
-  const dx = toQ - fromQ
-  const dy = toR - fromR
+  // ★ M58 修正（两次）：旧实现直接拿 offset 差值当正交坐标 `atan2(Δr, Δq)`，
+  //   而 Even-R 的相邻位移随行奇偶变化（偶行向 NE 是 (+1,−1)，奇行是 (0,−1)），
+  //   于是竖邻 (0,−1)（应判左上=5）被判成右上=6、半个方向圈整体错位。
+  //   第一次修成与内核同一个 atan2 公式，结果两端仍在「30° / 210°」这类扇区边界上
+  //   差一格（`(a*180)/π` 与 `a*(180/π)` 浮点结合律不同）。
+  //   现在彻底不用三角函数：轴向位移与六向量做**整数**立方内积取最大，
+  //   与 shared-kernel/src/hexMath.ts 的 directionBetween 逐字一致，两端必得同一整数。
+  const a = offsetToAxial(fromQ, fromR)
+  const b = offsetToAxial(toQ, toR)
+  return axialDeltaToDirection(b.q - a.q, b.r - a.r)
+}
 
-  // atan2 返回弧度，转为度数。屏幕坐标系 Y 向下。
-  let angle = Math.atan2(dy, dx) * (180 / Math.PI)
-  if (angle < 0) angle += 360
-
-  // 6 扇区量化 (每个扇区 60°，偏移 +30° 使扇区边界对齐)
-  // 公式: sector = floor((angle + 30) % 360 / 60)
-  // direction = sector + 1 (输出 1-6)
-  const sector = Math.floor(((angle + 30) % 360) / 60)
-  return sector + 1
+/**
+ * 轴向位移 → 方向编号 1–6（整数，零浮点）。并列时取编号较小者。
+ * 与 shared-kernel/src/hexMath.ts 的 axialDeltaToDirection 逐字一致。
+ */
+function axialDeltaToDirection(dq, dr) {
+  if (dq === 0 && dr === 0) return null
+  // 六个轴向单位向量，顺序 = 方向编号 1–6（正右 / 右下 / 左下 / 正左 / 左上 / 右上）
+  const AXIS = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+  let bestDot = -Infinity
+  let bestDir = 1
+  for (let i = 0; i < 6; i++) {
+    const [aq, ar] = AXIS[i]
+    // 立方内积：cube(q,r) = (q, −q−r, r)，展开后即为下式（整数）
+    const dot = 2 * dq * aq + dq * ar + dr * aq + 2 * dr * ar
+    if (dot > bestDot) {
+      bestDot = dot
+      bestDir = i + 1
+    }
+  }
+  return bestDir
 }
 
 /**

@@ -37,7 +37,7 @@ const atomRegistry = require('./atomRegistry.cjs'); // 语义原子 → 引擎 h
 // ★ 2026-08-09 修复：hexDistance 为 (q1,r1,q2,r2) 四参签名；本文件全部以单位对象调用，
 //   旧写法 hexDistance(unit, target) 恒返回 NaN —— 导致 AOE 方向量化、治疗/反击/狙击射程、
 //   决斗距离等 16 处判定静默失效。统一改用对象签名版 hexDistanceCoord。
-const { getHexKey, hexDistanceCoord, isTargetInRange, getHexesInRange, DEFAULT_RANGE_BY_CATEGORY, resolveSkillCategory, getSkillRangeFields } = require('./hexKey.cjs');
+const { getHexKey, hexDistanceCoord, isTargetInRange, getHexesInRange, DEFAULT_RANGE_BY_CATEGORY, resolveSkillCategory, getSkillRangeFields, directionBetween } = require('./hexKey.cjs');
 const BuffManager = require('./buffManager.cjs');
 const { consumeCoverageDefense, findCoverageDefense } = require('./coverageDefense.cjs');
 
@@ -270,6 +270,9 @@ class SkillExecutor {
                     aoe_mode,
                     // 显式矩形配置必须原样保留，不能被旧 aoe.radius/spread 推断覆盖。
                     aoe_rect: cfg.aoe_rect && typeof cfg.aoe_rect === 'object' ? cfg.aoe_rect : null,
+                    // ★ M58：扇形参数原样透传（{length}）。内核读 cfg 本身，此处只供
+                    //   「现行算法对照基准」与内核不可用时的兜底使用。
+                    aoe_sector: cfg.aoe_sector && typeof cfg.aoe_sector === 'object' ? cfg.aoe_sector : null,
                     range: { mcShapes },
                     aoe_radius: aoeRadius || cfg.aoe_radius || 0,
                     // ★ 编辑器 aoe.center 是画布绝对格（画布中心=施法者 9,9），落库即写死。
@@ -404,7 +407,7 @@ class SkillExecutor {
             deterministic: true, trigger: '', mode: '',
             engine_meta: null, fixed_damage: false, include_caster: false,
             excluded_skills: [], once_per_match: false, targeting_range: '',
-            aoe_mode: '', aoe_rect: null,
+            aoe_mode: '', aoe_rect: null, aoe_sector: null,
             target_filter: 'enemy',
             // 归一化权威字段（与 _getUniversalFields 对齐）
             minRange: 1, maxRange: 1,
@@ -1380,15 +1383,12 @@ class SkillExecutor {
         const mcShapes = uf.range && uf.range.mcShapes;
 
         // 方向量化（1-6），与前端 hexUtils.computeDirection 同口径
+        // ★ M58：不再本地推算（旧实现 x=dq+dr/2 / y=dr*0.866 是 offset 近似，奇行会错一格），
+        //   统一走 shared-kernel.directionBetween（offset→轴向→屏幕向量→60° 扇区）。
         const dirOf = (u) => {
             const dist = hexDistanceCoord(unit, u);
             if (dist < 1 || dist > maxRange) return null;
-            const dq = (u.q || 0) - (unit.q || 0);
-            const dr = (u.r || 0) - (unit.r || 0);
-            const x = dq + dr * 0.5, y = dr * 0.866;
-            const angle = Math.atan2(y, x) * 180 / Math.PI;
-            let a = angle % 360; if (a < 0) a += 360;
-            return Math.floor(((a + 30) % 360) / 60) + 1;
+            return directionBetween(unit.q || 0, unit.r || 0, u.q || 0, u.r || 0);
         };
 
         // ★ 地图炮（map_cannon）= 可指定方向：优先用显式 aoe_dir（前端选择），否则按主目标方向自动量化。
@@ -1421,6 +1421,39 @@ class SkillExecutor {
                     for (let r = startR; r < startR + height; r++) {
                         if (q < 0 || r < 0 || q >= mapW || r >= mapH) continue;
                         shapeCells.push({ q, r });
+                    }
+                }
+            }
+        // ★ M58 扇形：**独立复刻**内核 sector 的对照基准（不是抄一份，是换一种算法）。
+        //   内核用「基向量展开」：cells = { a·U + b·V : 0<=a,b<=L }；
+        //   这里用「反解 + 成员判定」：把格差解成 (a,b)，再测四个不等式。
+        //   两条路若算法有偏差（符号、转置、越界）会给出不同集合，parity 立刻变红。
+        //   全部在**轴向**里算：offset 空间的相邻位移随行奇偶变化，直接相加只对偶行成立
+        //   —— 这正是旧 map_cannon 六向补不齐的根因。
+        } else if (uf.aoe_mode === 'sector' && uf.aoe_sector) {
+            const L = Number(uf.aoe_sector.length);
+            const fireDirForShape = fireDir != null ? fireDir : 1;
+            // 六向的两条侧邻射线基（U + V === 轴向量），下标与方向编号 1–6 对齐
+            const SIDE_U = [[1, -1], [1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1]];
+            const SIDE_V = [[0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1], [1, 0]];
+            shapeCells = [];
+            if (Number.isInteger(L) && L >= 1 && fireDirForShape >= 1 && fireDirForShape <= 6) {
+                const [uq, ur] = SIDE_U[fireDirForShape - 1];
+                const [vq, vr] = SIDE_V[fireDirForShape - 1];
+                const oq = Number(originUnit.q || 0), or = Number(originUnit.r || 0);
+                const ax = oq - (or + (or & 1)) / 2;      // 扇心 offset → 轴向
+                const ar = or;
+                for (let q = oq - 2 * L; q <= oq + 2 * L; q++) {
+                    for (let r = or - 2 * L; r <= or + 2 * L; r++) {
+                        const cx = q - (r + (r & 1)) / 2;  // 候选格 offset → 轴向（逐格各自转，故与奇偶无关）
+                        const dq = cx - ax, dr = r - ar;
+                        // 两条基的行列式为 ±1，可直接反解出步数 a / b
+                        const a = dq * vr - dr * vq;
+                        const b = uq * dr - ur * dq;
+                        // 扇心自身（a=b=0）不算命中格 —— 这一点内核与复刻必须一致，
+                        // 曾在复刻里漏掉，靠 parity 逐格对照抓出来（current 9 vs shadow 8）。
+                        if (a === 0 && b === 0) continue;
+                        if (a >= 0 && b >= 0 && a <= L && b <= L) shapeCells.push({ q, r });
                     }
                 }
             }

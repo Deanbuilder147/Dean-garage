@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "fcc8acb94468629116af12b624da000245b0528eb9e508519a6e03bd6f334d2a",
+  "configFingerprint": "04c504a4414c9d10b453d4aa73aead9963596c6713410524a4bc7eed29a2c48a",
   "skillCount": 31,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-07T09:53:59.012Z",
+  "generatedAt": "2026-12-07T10:08:06.366Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -21,14 +21,13 @@
       "triggered": true,
       "dmg": 6,
       "heal": 0,
-      "n": 3,
+      "n": 2,
       "tds": [
-        2,
-        2,
-        2
+        3,
+        3
       ],
       "st": [],
-      "msg": "扫射: 命中 3 个目标（含 1 个友军），各受 2 点均摊伤害",
+      "msg": "扫射: 命中 2 个目标（含 1 个友军），各受 3 点均摊伤害",
       "err": null,
       "urc": 0
     },

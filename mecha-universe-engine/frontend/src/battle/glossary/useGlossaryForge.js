@@ -124,7 +124,7 @@ export function useGlossaryForge() {
   const hitArea     = ref(createEmptyHitArea())
   // 通用范围结算字段；直接读写 draft 的真实配置位置，不另建运行时副本。
   const coverageFields = reactive({
-    aoe_mode: '', rectWidth: 1, rectHeight: 1, baseDamage: 0, fixedDamage: false,
+    aoe_mode: '', rectWidth: 1, rectHeight: 1, sectorLength: 2, baseDamage: 0, fixedDamage: false,
     targetingRange: '', targetFilter: 'all', includeCaster: false, excludedSkillsText: '', oncePerMatch: false
   })
   const loading     = ref(false)
@@ -203,6 +203,8 @@ export function useGlossaryForge() {
     coverageFields.aoe_mode = d.aoe_mode || ''
     coverageFields.rectWidth = Number(d.aoe_rect?.width) || 1
     coverageFields.rectHeight = Number(d.aoe_rect?.height) || 1
+    // ★ M58：扇形沿轴长度（格数 = (L+1)²−1；L=2 → 8 格、L=3 → 15 格）
+    coverageFields.sectorLength = Number(d.aoe_sector?.length) || 2
     coverageFields.baseDamage = Number(d.base_damage) || 0
     coverageFields.fixedDamage = !!d.engine_meta?.fixed_damage
     coverageFields.targetingRange = d.engine_meta?.targeting_range || ''
@@ -216,6 +218,11 @@ export function useGlossaryForge() {
     if (!Number.isInteger(Number(coverageFields.rectWidth)) || Number(coverageFields.rectWidth) < 1 ||
         !Number.isInteger(Number(coverageFields.rectHeight)) || Number(coverageFields.rectHeight) < 1) {
       throw new Error('矩形宽高必须为正整数')
+    }
+    // ★ M58：扇形沿轴长度必须是 >=1 的整数，否则内核会显式抛 RangeError（不静默回退）
+    if (coverageFields.aoe_mode === 'sector' &&
+        (!Number.isInteger(Number(coverageFields.sectorLength)) || Number(coverageFields.sectorLength) < 1)) {
+      throw new Error('扇形沿轴长度必须为不小于 1 的整数')
     }
     if (!Number.isFinite(Number(coverageFields.baseDamage)) || Number(coverageFields.baseDamage) < 0) {
       throw new Error('固定伤害必须为不小于零的数值')
@@ -234,6 +241,10 @@ export function useGlossaryForge() {
     d.aoe_rect = coverageFields.aoe_mode === 'rect'
       ? { width: Number(coverageFields.rectWidth), height: Number(coverageFields.rectHeight) }
       : d.aoe_rect
+    // ★ M58：矩形与扇形互斥，切换形状时另一边的参数保留但不再参与判定
+    d.aoe_sector = coverageFields.aoe_mode === 'sector'
+      ? { length: Number(coverageFields.sectorLength) }
+      : d.aoe_sector
     d.base_damage = Number(coverageFields.baseDamage)
     d.aoe_target_filter = coverageFields.targetFilter
     d.engine_meta = {

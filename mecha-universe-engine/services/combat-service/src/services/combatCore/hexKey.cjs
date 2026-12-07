@@ -22,6 +22,9 @@ const {
   getHexKey,
   isTargetInRange,
   isTargetInRangeCoord,
+  // ★ M58：方向量化唯一真相源（offset→轴向→屏幕向量→60° 扇区量化）。
+  //   旧实现前后端各写一套、各错一半（竖邻被判反），本处只做转发，不得再本地推算。
+  directionBetween,
   DEFAULT_RANGE_BY_CATEGORY,
   DEFAULT_MIN_RANGE_BY_CATEGORY,
   resolveSkillCategory,
@@ -36,6 +39,9 @@ module.exports = {
   getHexesInRange,
   isTargetInRange,
   isTargetInRangeCoord,
+  // ★ M58：方向量化唯一真相源（offset→轴向→屏幕向量→60° 扇区量化）。
+  //   旧实现前后端各写一套、各错一半（竖邻被判反），本处只做转发，不得再本地推算。
+  directionBetween,
   // ★ Phase 31 治本：射程真相源统一经 shared-kernel，combat-core 禁止本地副本（陷阱2）
   DEFAULT_RANGE_BY_CATEGORY,
   DEFAULT_MIN_RANGE_BY_CATEGORY,
