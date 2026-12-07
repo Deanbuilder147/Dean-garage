@@ -1822,7 +1822,15 @@ class SkillExecutor {
 
         const hitSet = new Set(cells.map((c) => `${c.q},${c.r}`));
         const allUnits = (context && Array.isArray(context.allUnits)) ? context.allUnits : [];
-        const filter = String(uf.target_filter || uf.aoe_target_filter || 'enemy');
+        // ★ M55（2026-12-07）：范围命中只认 aoe_target_filter，**不再回退 target_filter**。
+        //   历史写法 `uf.target_filter || uf.aoe_target_filter`：uf.target_filter 恒有值
+        //   （_getUniversalFields 默认 'enemy'），于是 aoe_target_filter 永远取不到 ——
+        //   实测「设 aoe_target_filter='all' 友军仍不进命中集合」，友伤开关整条是死的。
+        //   两个字段语义本就不同：target_filter 管「单体选谁」（SINGLE_ENEMY 那层），
+        //   aoe_target_filter 管「范围打谁」，不能互相兜底。
+        //   现有配置下 throw 的 target_filter 与 aoe_target_filter 都是 'enemy' → 本次零行为变化。
+        //   预览侧 combat.ts:previewNonAttackHitUnits 同步改，两侧必须逐字同口径。
+        const filter = String(uf.aoe_target_filter || 'enemy');
         const casterId = (unit && (unit.id ?? unit.unitId) != null) ? String(unit.id ?? unit.unitId) : null;
         const isAlive = (u) => {
             const hp = (u.hp != null) ? Number(u.hp)

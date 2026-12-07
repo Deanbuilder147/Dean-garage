@@ -4436,7 +4436,10 @@ function computePreviewFootprint(
 function previewNonAttackHitUnits(
   battle: any, casterUnit: any, entry: any, shapeCells: Array<{ q: number; r: number }>,
 ): { units: any[]; filter: string; includeCaster: boolean } {
-  const filter = String(entry?.target_filter ?? (entry as any)?.aoe_target_filter ?? 'enemy').toLowerCase();
+  // ★ M55（2026-12-07）：与结算侧 skillExecutor._resolveDebuffAoeTargets 逐字同口径 ——
+  //   范围命中只认 aoe_target_filter。旧写法 `entry.target_filter ?? entry.aoe_target_filter`
+  //   会被恒有值的 target_filter（默认 'enemy'）短路，使友伤开关永远无效。
+  const filter = String((entry as any)?.aoe_target_filter ?? 'enemy').toLowerCase();
   const includeCaster = Boolean(entry?.engine_meta?.include_caster ?? entry?.include_caster);
   const hitSet = new Set((shapeCells || []).map((c) => `${Number(c.q)},${Number(c.r)}`));
   if (!hitSet.size) return { units: [], filter, includeCaster };
