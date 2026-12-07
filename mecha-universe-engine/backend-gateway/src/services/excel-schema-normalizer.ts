@@ -22,7 +22,10 @@
  *
  * 装备部件（左手/右手/跟随/其它）→ attributes.parts JSON
  * 技能列表 → skills JSON 数组（UnitSkill 格式）
- * 行动点池 → attributes.action_points = { MOVE: 1, ATTACK: 1 }
+ * 行动点池 → 不再由导入器写入（★ M47）。
+ *   历史：这里曾写死 attributes.action_points = { MOVE: 1, ATTACK: 1 }，
+ *   而 createBattleUnit 会用它覆盖全局默认值，导致导入来的单位第一回合只有 1 点战术行动点。
+ *   行动点是**全局规则**而非单位属性，统一由 battleStateFactory 的 DEFAULT_ACTION_POINTS 决定。
  */
 
 import { logger } from '../utils/logger.js';
@@ -309,7 +312,8 @@ function buildAttributes(
   }
 
   return {
-    action_points: { MOVE: 1, ATTACK: 1 },
+    // ★ M47：不再输出 action_points。行动点是全局规则（每回合刷新 MOVE 1 / ATTACK 2 / DEFEND 1），
+    //   由 battleStateFactory 统一注入；导入器写一份自己的旧池会把它覆盖掉。
     parts,
     skills_by_owner: skillsByOwner,
     import_source: 'excel',

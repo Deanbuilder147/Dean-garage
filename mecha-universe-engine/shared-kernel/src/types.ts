@@ -276,8 +276,17 @@ export interface BattleUnit {
   statusEffects: StatusEffect[];
   // 🟢 鹦鹉螺号元驱动行动计数池：取代硬编码 hasMoved/hasAttacked，
   // 天然吞噬并完美兼容一切 TRPG 规则的多动/残余行动点机制
-  // 默认机战规则积木：{ MOVE: 1, ATTACK: 1 }
+  // 默认机战规则积木：{ MOVE: 1, ATTACK: 2, DEFEND: 1 }（M47：战术行动点每回合 2 点）
   action_points: Record<string, number>;
+  /**
+   * ★ M38（用户裁决 2026-12-07）：**登场时**的行动点快照，作为裁判手动增减的绝对上限。
+   * 裁判只能在「0 ～ 登场值」之间调整（见 POST /action-points/consume，referee/dominator 专用）；
+   * 写入后不随回合重置、移动、扣除而改变。
+   * ★ M47 补充：回合刷新时会把本快照「只抬不降」地对齐到当前默认值，
+   *   避免老战局出现「回合给 2 点、裁判上限却是 1」的自相矛盾。
+   * 缺失时（老存档/旧客户端）消费方回退 DEFAULT_ACTION_POINTS。
+   */
+  action_points_initial?: Record<string, number>;
   // Phase 30-Cover: 战场端渲染补全字段（由 deploy-unit / initialize 注入，供前端渲染圆标/七视图）
   faction?: string;
   /** 方案A：轮转角色(attack/defense/ambush)。逻辑判定(敌我/可见/胜负/技能)的唯一依据；faction 仅用于展示。 */

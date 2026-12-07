@@ -2,7 +2,7 @@
  * Phase 29-P2 — 战斗状态工厂：动态行动点计数池初始化
  *
  * 核心使命：
- * 1. 创建 BattleUnit 时自动注入默认 action_points = { MOVE: 1, ATTACK: 1 }
+ * 1. 创建 BattleUnit 时自动注入默认 action_points = { MOVE: 1, ATTACK: 2, DEFEND: 1 }
  * 2. 开战初始化 BattleState 快盒
  * 3. 彻底废除 hasMoved/hasAttacked 硬编码布尔值
  *
@@ -28,12 +28,45 @@ import { applySizeMobility, applySizeHp, normSize } from './unitSize.js';
 // 默认行动点积木
 // ============================================
 
-/** 默认机战规则积木：每回合 MOVE=1, ATTACK=1, DEFEND=1（三类独立行动点） */
+/**
+ * 默认机战规则积木：每回合 MOVE=1, ATTACK=2, DEFEND=1（三类独立行动点）。
+ *
+ * ★ M47（用户裁决 2026-12-07）：「确保每回合自动刷新 2 ap，除了『再动』技能或者裁判调整
+ *   应该没有第四种方式增加 ap」。
+ *   —— 战术行动点（ATTACK 桶）每回合刷新 **2 点**，意味着一个回合可以做两个战术动作
+ *      （例如"挂 buff + 打一拳"，或连放两个辅助）。此前是 1 点，导致任何两个技能互斥。
+ *   行动点的四条来路（且只有这四条）：①每回合刷新 ②「再动」触发 ③裁判改写 ④单位入场初始化。
+ *   除此之外任何地方都不许凭空加行动点——门禁 `scripts/ap-economy.test.mjs` 会把这条钉死。
+ */
 export const DEFAULT_ACTION_POINTS: Record<string, number> = {
   MOVE: 1,
-  ATTACK: 1,
+  ATTACK: 2,
   DEFEND: 1,
 };
+
+/**
+ * 合并「单位自带的行动点配置」与「全局标准值」。
+ *
+ * ★ M47 关键补丁（2026-12-07）：单位配置**只能抬高、不能压低**。
+ *   旧数据里到处都是 `{ MOVE: 1, ATTACK: 1 }`——Excel 导入器（excel-schema-normalizer）、
+ *   旧版单位编辑器（NewUnitEditorView）产出的 attributes.action_points 都是这个值。
+ *   如果按 `{ ...DEFAULT, ...覆盖 }` 直接展开，战术点数会被覆盖回 1，
+ *   表现为：**第一回合只有 1 点、第二回合刷新后才变 2 点**，同一场战斗前后不一致。
+ *   取逐键较大值后：旧数据自动对齐到新标准；靶场调试的 99 依然生效（99 > 2）。
+ *
+ *   注：真正的「少给点」需求（如某单位天生行动迟缓）属于状态效果，在运行时扣，
+ *   不通过单位静态配置实现——否则会和「每回合刷新 2 点」直接冲突。
+ */
+export function mergeActionPointPool(overrides?: Record<string, number> | null): Record<string, number> {
+  const out: Record<string, number> = { ...DEFAULT_ACTION_POINTS };
+  if (!overrides || typeof overrides !== 'object') return out;
+  for (const [k, v] of Object.entries(overrides)) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) continue;
+    out[k] = Math.max(Number(out[k] ?? 0) || 0, n);
+  }
+  return out;
+}
 
 // ============================================
 // 阵营角色（阶段二规则）：轮转以「角色」为单位，不以势力为依据
@@ -115,7 +148,7 @@ export interface CreateBattleUnitParams {
   currentStats: UnitStats;
   skills?: UnitSkill[];
   statusEffects?: StatusEffect[];
-  /** 自定义行动点配置，不传则使用默认 { MOVE: 1, ATTACK: 1 } */
+  /** 自定义行动点配置，不传则使用默认 { MOVE: 1, ATTACK: 2, DEFEND: 1 }（只能抬高，见 mergeActionPointPool） */
   actionPoints?: Record<string, number>;
   /** ★ M3/U1：词条装配（机体天生携带的被动词条 id），归属门控依据 */
   equipped_tags?: string[];
@@ -142,12 +175,6 @@ export interface CreateBattleUnitParams {
   main_机动?: number;
 }
 
-/**
- * 创建一个带有动态行动点计数池的 BattleUnit。
- *
- * action_points 默认注入 { MOVE: 1, ATTACK: 1 }，
- * 天然兼容一切 TRPG 规则的多动/残余行动点/特殊行动机制。
- */
 /**
  * 唯一的「移动力」权威函数（系统性修复 · 2026-07-24 链路级修正）。
  *
@@ -186,6 +213,13 @@ function computeMobility(parts: any, size?: string): number {
   return applySizeMobility(total, size)
 }
 
+/**
+ * 创建一个带有动态行动点计数池的 BattleUnit。
+ *
+ * action_points 默认注入 { MOVE: 1, ATTACK: 2, DEFEND: 1 }（M47），
+ * 天然兼容一切 TRPG 规则的多动/残余行动点/特殊行动机制。
+ * 单位自带的 actionPoints 只能在此标准之上**抬高**，不能压低（见 mergeActionPointPool）。
+ */
 export function createBattleUnit(params: CreateBattleUnitParams): BattleUnit {
   return {
     unitId: params.unitId,
@@ -208,9 +242,10 @@ export function createBattleUnit(params: CreateBattleUnitParams): BattleUnit {
     },
     skills: params.skills ? [...params.skills] : [],
     statusEffects: params.statusEffects ? [...params.statusEffects] : [],
-    action_points: params.actionPoints
-      ? { ...DEFAULT_ACTION_POINTS, ...params.actionPoints }
-      : { ...DEFAULT_ACTION_POINTS },
+    action_points: mergeActionPointPool(params.actionPoints),
+    // ★ M38：登场值快照（裁判改写硬上限）。必须与 action_points 同源生成、独立存储，
+    //   之后无论回合重置 / 移动 / 攻击 / 裁判扣减都不再改动它。
+    action_points_initial: mergeActionPointPool(params.actionPoints),
     // Phase 30-Cover: 战场端渲染补全字段
     faction: params.faction,
     // 方案A：固有阵营(faction)与轮转角色(role)硬解耦。role 优先用显式传入，
@@ -443,7 +478,7 @@ export function consumeActionPoint(unit: BattleUnit, action: string, amount: num
   if (!unit.action_points || (unit.action_points[action] ?? 0) < amount) {
     return false;
   }
-  unit.action_points[action] -= amount;
+  unit.action_points[action] -= amount; // AP-WRITE:consume
   return true;
 }
 
@@ -455,10 +490,31 @@ export function hasActionPoints(unit: BattleUnit, action: string, amount: number
 }
 
 /**
- * 回合结束时重置所有行动点至默认值。
+ * 回合刷新：把行动点恢复为**登场值**（登场值不足标准值时先抬到标准值）。
+ *
+ * ★ M47：刷新与「再动」用同一套口径——都是「恢复为登场值」。
+ *   此前刷新写死用默认值，导致两个毛病：
+ *     ① 老战局登场值是 1 时，回合给 2 点、裁判上限却是 1，裁判想补满都补不上；
+ *     ② 靶场把行动点调到 99 只对第一回合有效，end-turn 后被重置成 1/1/1，测试没法连续做。
+ *   现在：先把登场值「只抬不降」地对齐到标准值（老战局自动补到 2），再把池恢复为登场值。
+ *   普通单位登场值 == 标准值（1 / 2 / 1），行为与「每回合刷新 2 点」完全一致；
+ *   特殊配置（靶场 99）则跨回合保持，不会被悄悄抹掉。
  */
 export function resetActionPoints(unit: BattleUnit, defaults?: Record<string, number>): void {
-  unit.action_points = { ...(defaults ?? DEFAULT_ACTION_POINTS) };
+  const std = { ...(defaults ?? DEFAULT_ACTION_POINTS) };
+  // ① 登场值只抬不降：老战局（1/1/1）对齐到新标准，调试值（99）原样保留
+  const init = { ...(unit.action_points_initial || {}) };
+  for (const [k, v] of Object.entries(std)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) init[k] = Math.max(Number(init[k] ?? 0) || 0, n);
+  }
+  // 补齐标准值里出现、登场值里没有的键（防止池缺键导致 hasActionPoints 恒为 false）
+  for (const [k, v] of Object.entries(std)) {
+    if (!(k in init)) init[k] = Number(v) || 0;
+  }
+  unit.action_points_initial = init; // AP-WRITE:reset
+  // ② 池恢复为登场值
+  unit.action_points = { ...init }; // AP-WRITE:reset
 }
 
 /**
@@ -484,7 +540,7 @@ export function markStandbyIfDone(unit: BattleUnit): boolean {
     (ap.DEFEND <= 0 ? 1 : 0);
   if (used >= 2) {
     (unit as any).standby = true;
-    unit.action_points = { MOVE: 0, ATTACK: 0, DEFEND: 0 };
+    unit.action_points = { MOVE: 0, ATTACK: 0, DEFEND: 0 }; // AP-WRITE:standby-zero
     return true;
   }
   return false;

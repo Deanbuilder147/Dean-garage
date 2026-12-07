@@ -106,7 +106,18 @@ export function toPlainState(battle: any): any {
 /** 重建一个单位（从 plain 恢复），补兜底字段 */
 function unitFromPlain(p: any): any {
   const u = { ...p };
-  u.action_points = { ...(DEFAULT_ACTION_POINTS as Record<string, number>), ...(p.action_points || {}) };
+  u.action_points = { ...(DEFAULT_ACTION_POINTS as Record<string, number>), ...(p.action_points || {}) }; // AP-WRITE:rehydrate
+  // ★ M38：登场值快照必须随快照一起恢复。老快照没有该字段 → 兜底取「默认值与快照当前值里的较大者」：
+  //   · 若拿「当前值」当上限，一个已被扣到 0 的单位会被永久锁死在 0，裁判再也回补不上去（错方向）；
+  //   · 若一律用默认值，调试单位的 99 点会被压成 1；
+  //   · 取较大者两边都不吃亏，且永远不会低于默认值 —— 上限语义保持不变：不得高于登场值。
+  const apSnap: Record<string, number> = (p.action_points || {}) as Record<string, number>;
+  const apCeil: Record<string, number> = { ...(DEFAULT_ACTION_POINTS as Record<string, number>) };
+  for (const [k, v] of Object.entries(p.action_points_initial || apSnap)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) apCeil[k] = Math.max(apCeil[k] ?? 0, n);
+  }
+  u.action_points_initial = apCeil;
   if (typeof u.standby !== 'boolean') u.standby = false;
   return u;
 }

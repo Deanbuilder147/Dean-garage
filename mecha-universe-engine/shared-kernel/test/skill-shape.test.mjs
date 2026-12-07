@@ -140,14 +140,21 @@ function backendShapeCells(uf, originUnit, fireDir, mapW, mapH) {
 }
 
 // ==================================================================
-// 形状配置样本（生产 3 条带形状词条的形状子集 + 构造样本，均为只读数据）
+// 形状配置样本（生产 4 条带形状词条的形状子集 + 构造样本，均为只读数据）
+//   ★ 2026-12-07：带形状词条 3→4 —— 投掷 aoe.spread 0→1（用户裁决「投掷命中半径 2→1、
+//     减益可复数命中」），故 throw / 投掷 / sweep_area / 火力覆盖 四条。
 // ==================================================================
 
-/** 投掷：aoe 靶心，center 画布绝对格 (8,8) → 相对 (-1,-1)，spread 2 */
+/**
+ * 投掷(throw)：aoe 靶心，center 画布绝对格 (8,8) → 相对偏移 (-1,-1)，spread 1
+ * ★ 2026-12-07 受控更正：spread / aoe_radius 2→1（与现网一致；旧样本镜像的是已不存在的
+ *   radius=2 配置，拿它当「生产基准」会得出与现网相反的结论——19 格 vs 7 格）。
+ *   注意 center 仍为 {8,8}（相对 -1,-1 偏移）是**已知欠账**，本样本按生产原样保留，不在此修。
+ */
 const PROD_THROW = Object.freeze({
-  aoe: { center: { q: 8, r: 8 }, spread: 2 },
+  aoe: { center: { q: 8, r: 8 }, spread: 1 },
   map_cannon: { directions: [] },
-  aoe_radius: 2,
+  aoe_radius: 1,
 });
 /** 扫射·范围均摊：map_cannon.directions，生产仅 right 一组三格 */
 const PROD_SWEEP = Object.freeze({
@@ -284,7 +291,8 @@ test('range.mcShapes 数字键覆盖同方向 map_cannon.directions（与翻译�
 test('aoe 靶心：center 绝对格转相对偏移 / center 数组 / null / 缺省 / uf.aoe_center', () => {
   const r = resolveSkillShape(PROD_THROW, 3);
   assert.equal(r.shape.kind, 'radius');
-  assert.equal(r.shape.radius, 2);
+  // ★ 2026-12-07：生产投掷半径 2→1（原 19 格 → 7 格）
+  assert.equal(r.shape.radius, 1);
   assert.deepEqual(r.originOffset, { q: -1, r: -1 });
   assert.equal(r.source, 'aoe');
   assert.equal(r.direction, 3);
@@ -319,10 +327,12 @@ test('靶心绝对格：origin = originCoord + originOffset，逐格与后端复
   // center (8,8) → 相对 (-1,-1)：命中格集合以 origin + (-1,-1) 为中心
   assert.ok(a.cells.some((c) => c.q === 4 && c.r === 4));
   assert.ok(b.cells.some((c) => c.q === 5 && c.r === 5));
+  // ★ 2026-12-07：本样本只用来「隔离偏移这一个变量」，半径必须与 PROD_THROW 一致（2→1），
+  //   否则比较的是半径差而不是偏移差（7 格 vs 19 格必红）。断言形式未变：仍逐格相等。
   const noOffset = {
-    aoe: { center: { q: 9, r: 9 }, spread: 2 },
+    aoe: { center: { q: 9, r: 9 }, spread: 1 },
     map_cannon: { directions: [] },
-    aoe_radius: 2,
+    aoe_radius: 1,
   };
   // 同一绝对中心 (4,4)：带 (-1,-1) 偏移 @(5,5) ≡ 无偏移 @(4,4)
   assertSameCells(

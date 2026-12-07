@@ -80,13 +80,16 @@
  *     aoe_origin='target'，落点即形状中心（originOffset={0,0}）。5×5 是配置特例，
  *     本网复刻对任意 width/height 通用。
  * (e) `长柄` 的 map_cannon.directions 是字符串 "cross"，后端翻译层判据
- *     `typeof mc === 'object'` 会跳过，不算形状，归入 40 条无形状。
+ *     `typeof mc === 'object'` 会跳过，不算形状，归入 39 条无形状。
+ *     ★ 2026-12-07：投掷 aoe.spread 0→1（用户裁决「半径 2→1、减益可复数命中」）后，
+ *       带形状词条由 3 条变 4 条（throw / 投掷 / sweep_area / 火力覆盖），无形状 40→39。
  *
  * 防空洞（主代理补充规格）：主网里大量是「空集 ≡ 空集」或「同一 radius 重复
  *   6 次」，全绿可能只是 0≡0 恒真。故 A2 段显式统计并断言非空组/空集组均存在
  *   且都被完整逐格断言（不跳过、不判失败），打印计数；敏感度负例只在非空组做。
  *   D 段覆盖前端真实调用 direction=null：throw 的 null 与 1–6 共 7 次结果逐格
- *   相等，且都 ≡ 复刻基准（radius=2 / 20×20 裁剪 = 19 格）。火力覆盖
+ *   相等，且都 ≡ 复刻基准（radius=1 / 20×20 裁剪 = 7 格；2026-12-07 半径 2→1，
+ *   原为 radius=2 = 19 格）。火力覆盖
  *   (aoe_origin='target') 现由两视图直接调 enumerateSkillHitCells 预览（裁定 11），
  *   主网与 E/F 段均完整覆盖、不删。
  *   F 段：rect 独立真值（不调用内核/复刻） + 奇偶中心 + 边界裁剪 + 显式 rect
@@ -125,7 +128,7 @@ const HAS_ENUM = !!(Q && typeof Q.enumerateSkillHitCells === 'function')
 const HAS_PARSE = !!(Q && typeof Q.parseDirection === 'function')
 
 // 生产词条配置：只读，绝不修改。
-//   S1 火力覆盖 B 数据层新 MD5 = 7bba17c9b5a0162abc327fb91cbac4b3（aoe_mode=rect /
+//   S1 火力覆盖 B 数据层 MD5（历史值）= 7bba17c9b5a0162abc327fb91cbac4b3（aoe_mode=rect /
 //   aoe_rect=5×5 / 旧 radius·spread·aoe_radius 清零）；公式层基线 MD5 =
 //   cc922a7a7a93959983eff511b69feaf7（任务书 §2 / 裁定 10，两段提交分别记录）。
 const cfgPath = resolve(ROOT, 'services/combat-service/src/config/glossary-skill-config.json')
@@ -266,7 +269,8 @@ const ORIGINS = [
 const BOUNDS = { width: 20, height: 20 }
 
 // ---------------------------------------------------------------
-// 生产词条筛选：3 条带形状 / 40 条无形状
+// 生产词条筛选：4 条带形状 / 39 条无形状
+//   ★ 2026-12-07：投掷 aoe.spread 0→1 后进入带形状集合（原 3 / 40）。
 //   判据（任务书 §5.3）：map_cannon.directions 非空 / range.mcShapes 非空 /
 //   aoe.radius|spread>0 / ★ 显式 aoe_mode==='rect' + aoe_rect 对象（S1 火力覆盖 B，
 //   数据层把旧 radius 清零后火力覆盖仍必须算「带形状」）。
@@ -453,10 +457,12 @@ console.log(`   主网 = ${shapedKeys.length} × ${DIRS.length} × ${ORIGINS.len
 // S0. 筛选自证（恒执行，不依赖被测函数）
 // ---------------------------------------------------------------
 check('生产词条总数 = 43', skillKeys.length, 43)
-check('带形状词条数 = 3', shapedKeys.length, 3)
-check('无形状词条数 = 40', plainKeys.length, 40)
-checkTrue('3 条带形状词条键符合生产事实',
-  ['throw', 'sweep_area', '火力覆盖'].every((k) => shapedKeys.includes(k)),
+// ★ 2026-12-07 期望值变更：投掷（中文主键）aoe.spread 0→1 → 带形状 3→4 / 无形状 40→39。
+//   不是放宽断言：键集合反而变严（多断言一条投掷必须在带形状集合里）。
+check('带形状词条数 = 4（投掷 于 2026-12-07 由 spread=0 改 1）', shapedKeys.length, 4)
+check('无形状词条数 = 39（原 40，投掷 移出）', plainKeys.length, 39)
+checkTrue('4 条带形状词条键符合生产事实',
+  ['throw', '投掷', 'sweep_area', '火力覆盖'].every((k) => shapedKeys.includes(k)),
   shapedKeys.join(', '))
 check('方向名映射逐字一致 skillExecutor.cjs:178–180', DIR_MAP,
   { right: 1, rightdown: 2, leftdown: 3, left: 4, leftup: 5, rightup: 6 })
@@ -471,7 +477,8 @@ let selfChecks = 0
   const ufSweep = translateUniversalFields(skills.sweep_area)
   check('throw.center−9,9 = {-1,-1}', ufThrow.aoe_center, { q: -1, r: -1 }, 'center={8,8}'); selfChecks++
   check('throw.aoe_mode = aoe', ufThrow.aoe_mode, 'aoe'); selfChecks++
-  check('throw.aoe_radius = 2', ufThrow.aoe_radius, 2); selfChecks++
+  // ★ 2026-12-07 期望值变更：throw aoe.spread 2→1、aoe_radius 2→1（用户裁决「投掷命中半径 2→1」）。
+  check('throw.aoe_radius = 1（2026-12-07 由 2 收到 1）', ufThrow.aoe_radius, 1); selfChecks++
   // ★ S1 火力覆盖 B 数据层口径：火力覆盖切 rect 后旧 radius 清零；rect 以落点为
   //   形状中心，aoe.center 仅保留为旧画布字段，不参与形状原点（originOffset={0,0}）。
   check('火力覆盖.center 缺省 → {0,0}（rect 不读 aoe.center 作原点）',
@@ -576,7 +583,8 @@ if (!HAS_PARSE) {
 }
 
 // ---------------------------------------------------------------
-// A. 主网：3 条带形状 × 6 方向 × 4 原点 = 72 组逐格相等 + 位置级三不变量
+// A. 主网：4 条带形状 × 6 方向 × 4 原点 = 96 组逐格相等 + 位置级三不变量
+//    ★ 2026-12-07：带形状 3→4（投掷 spread 0→1），组数 72→96；断言形式未放宽。
 //    ★ 火力覆盖切 rect 后仍由 shapedKeys 全量参与，复刻/内核同走显式矩形分支。
 // ---------------------------------------------------------------
 let parityGroups = 0
@@ -634,14 +642,16 @@ for (const k of shapedKeys) {
 //     ★ rect 与 radius 都是「方向无关、每方向非空」，故计数公式不变。
 // ---------------------------------------------------------------
 if (HAS_ENUM) {
-  // 随 ORIGINS.length 自动调整：2 条方向无关形状(throw 靶心 / 火力覆盖 rect)
+  // 随 ORIGINS.length 自动调整：3 条方向无关形状(throw 靶心 / 投掷 靶心 / 火力覆盖 rect)
   // 全方向全原点 + sweep dir1 全原点 = 非空；sweep dir2–6 全原点 = 空集。
-  const expNonEmpty = 2 * DIRS.length * ORIGINS.length + ORIGINS.length
+  // ★ 2026-12-07：方向无关形状 2→3（投掷 spread 0→1 后成为第 3 条），系数 2→3，
+  //   非空组 52→76（=3×6×4+4）。公式形式不变，只更正事实性常量。
+  const expNonEmpty = 3 * DIRS.length * ORIGINS.length + ORIGINS.length
   const expEmpty = (DIRS.length - 1) * ORIGINS.length
   check('主网总组数 = 非空组 + 空集组', nonEmptyGroups + emptyGroups, parityGroups)
   checkTrue('至少存在非空组（防空洞）', nonEmptyGroups > 0, `非空 ${nonEmptyGroups} / 空集 ${emptyGroups}`)
   checkTrue('确实覆盖空集组（0≡0 未跳过、未判失败）', emptyGroups > 0, `空集 ${emptyGroups} 组`)
-  check('非空组数 = 2 靶心×6向×N原点 + sweep dir1×N原点', nonEmptyGroups, expNonEmpty)
+  check('非空组数 = 3 靶心×6向×N原点 + sweep dir1×N原点', nonEmptyGroups, expNonEmpty)
   check('空集组数 = sweep dir2–6(5)×N原点', emptyGroups, expEmpty)
   checkTrue('非空组累计格数 > 0', nonEmptyCells > 0, `累计 ${nonEmptyCells} 格`)
   holeChecks += 6
@@ -649,7 +659,8 @@ if (HAS_ENUM) {
 }
 
 // ---------------------------------------------------------------
-// B. 40 条无形状词条 × 6 方向：不产生形状格（source==='none' 或 cells 为空）
+// B. 39 条无形状词条 × 6 方向：不产生形状格（source==='none' 或 cells 为空）
+//    ★ 2026-12-07：无形状 40→39（投掷 spread 0→1 移出）。
 // ---------------------------------------------------------------
 let plainGroups = 0
 if (!HAS_ENUM) {
@@ -681,9 +692,10 @@ let sensChecks = 0
   const es = new Set(cellKeys(clean))
   const bad = mutateOneCell(clean, es)
   // ★ 主代理补充：敏感度必须在非空组上做（空集上改偏移/半径测不出分叉）。
-  //   本段样本取 throw 靶心 radius=2 → 19 格，是主网里的非空组，确证有效。
+  //   本段样本取 throw 靶心 radius=1 → 7 格（2026-12-07 由 radius=2/19 格收到 1/7 格），
+  //   仍是主网里的非空组，确证敏感度有效（非空 ⇔ 改偏移/半径能测出分叉）。
   checkTrue('敏感度负例样本非空（改偏移/半径才有效）', clean.length > 0, `样本 ${clean.length} 格`)
-  check('敏感度负例样本 = 19 格（throw radius=2 / 20×20 裁剪）', clean.length, 19)
+  check('敏感度负例样本 = 7 格（throw radius=1 / 20×20 裁剪）', clean.length, 7)
   sensChecks += 2
   checkTrue('敏感度·干净样本通过', parityInvariants(clean, clean).onlyShadow.length === 0 && parityInvariants(clean, clean).onlyCurrent.length === 0)
   checkTrue('敏感度·单格偏移应变红', parityInvariants(bad, clean).onlyShadow.length > 0 || parityInvariants(bad, clean).onlyCurrent.length > 0)
@@ -705,7 +717,8 @@ let sensChecks = 0
 //    调 enumerateSkillHitCells(direction=null)。契约 §4.2：direction 为 null
 //    时按 1（正右）解析形状、返回的 direction 仍记 null；radius 形状方向无关，
 //    故 null 与 1–6 共 7 次结果应逐格相等，且都 ≡ 独立复刻的后端现行基准
-//    （radius=2 / 20×20 裁剪 = 19 格）。防「null 方向被误当成方向型形状」回归。
+//    （radius=1 / 20×20 裁剪 = 7 格；2026-12-07 半径 2→1，原 19 格）。
+//    防「null 方向被误当成方向型形状」回归。
 //    火力覆盖(aoe_origin='target') 现由两视图直接调 enumerateSkillHitCells 预览
 //    （裁定 11），主网 72 组与 F 段完整覆盖它；落点即形状中心，方向无关。
 // ---------------------------------------------------------------
@@ -715,12 +728,13 @@ if (!HAS_ENUM) {
 } else {
   const o = ORIGINS[0]
   const bench = currentShapeCells(skills.throw, o, 1, BOUNDS) // 复刻后端现行基准（radius 与方向无关）
-  check('throw.radius=2 现行基准 = 19 格（六边形 1+6+12）', bench.length, 19); nullDirChecks++
+  // ★ 2026-12-07 期望值变更：throw 半径 2→1，六边形覆盖 1+6+12=19 → 1+6=7。
+  check('throw.radius=1 现行基准 = 7 格（六边形 1+6）', bench.length, 7); nullDirChecks++
   const DIR_ARGS = [null, ...DIRS]
   const results = DIR_ARGS.map((d) => Q.enumerateSkillHitCells(o, skills.throw, d, 0, BOUNDS))
   // ① 7 次都 ≡ 独立复刻基准
   results.forEach((res, i) => {
-    check(`throw dir=${String(DIR_ARGS[i])} ≡ 现行基准(19格)`, sortedKeys(res.cells), sortedKeys(bench))
+    check(`throw dir=${String(DIR_ARGS[i])} ≡ 现行基准(7格)`, sortedKeys(res.cells), sortedKeys(bench))
     nullDirChecks++
   })
   // ② 7 次彼此逐格相等（以 direction=null 那次为首参照）
@@ -741,7 +755,8 @@ if (!HAS_ENUM) {
 
 // ---------------------------------------------------------------
 // E. 边界原点（主代理裁定：mapBounds 口径差本波必修，主网不再靠安全区规避）
-//    ORIGINS 含 BOUNDARY_ORIGIN=(19,19)：主网已含 3 词条 × 6 方向 = 18 组边界组
+//    ORIGINS 含 BOUNDARY_ORIGIN=(19,19)：主网已含 4 词条 × 6 方向 = 24 组边界组
+//    （2026-12-07：带形状 3→4，18→24 组）
 //    并逐格断言；此处补显式断言 + 打印边界组数：
 //      · sweep_area(handDrawn)：越界 3 格 q>19 原样保留（不裁剪），内核 ≡ 现行复刻；
 //      · throw(radius) / 火力覆盖(rect)：全部格裁剪到 [0,20)²，内核 ≡ 现行复刻。
@@ -754,7 +769,8 @@ if (!HAS_ENUM) {
 } else {
   const bo = BOUNDARY_ORIGIN
   const boundaryGroups = shapedKeys.length * DIRS.length
-  console.log(`   边界原点 (${bo.q},${bo.r})：主网含 ${boundaryGroups} 组边界组（3 词条 × 6 方向），不再靠安全区规避 mapBounds 差异`)
+  // ★ 2026-12-07：带形状词条 3→4（投掷 spread 0→1），边界组 18→24（4 词条 × 6 方向）；组数由 shapedKeys 计算，此处只更正文案。
+  console.log(`   边界原点 (${bo.q},${bo.r})：主网含 ${boundaryGroups} 组边界组（4 词条 × 6 方向），不再靠安全区规避 mapBounds 差异`)
   // ① handDrawn 不裁剪：sweep_area dir=1 = origin+{1,0},{2,0},{3,0} = 3 格，含越界格
   const curMc = currentShapeCells(skills.sweep_area, bo, 1, BOUNDS)
   const resMc = Q.enumerateSkillHitCells(bo, skills.sweep_area, 1, 0, BOUNDS)

@@ -395,8 +395,12 @@ export function resolveSkillCategory(skill) {
   if (!skill) return 'melee';
   const type = (skill.type || '').toString().toLowerCase();
   const typeLabel = (skill.typeLabel || '').toString().toLowerCase();
+  // ★ 2026-12-07 修正（与 shared-kernel/src/hexMath.ts 逐字镜像）：
+  //   别名值域曾漏「自动」「近战」。编辑器写入的中文 type 正是「自动」，
+  //   旧实现只认「自动化」，导致自动类技能兜底成 melee（基准 1 而非 0），射程整体多 1 格。
   if (type === 'ranged' || type === '远程' || typeLabel === '远程') return 'ranged';
-  if (type === 'auto' || type === '自动化' || typeLabel === '自动化') return 'auto';
+  if (type === 'auto' || type === '自动化' || type === '自动' || typeLabel === '自动化' || typeLabel === '自动') return 'auto';
+  if (type === 'melee' || type === '近战' || typeLabel === '近战') return 'melee';
   const atList = [];
   const pushAt = (v) => { if (Array.isArray(v)) atList.push(...v); else if (typeof v === 'string') atList.push(v); };
   pushAt(skill.attack_type); pushAt(skill.action_type);

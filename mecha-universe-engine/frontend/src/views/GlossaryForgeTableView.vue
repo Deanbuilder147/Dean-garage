@@ -194,7 +194,30 @@
                     <label class="gt-chk"><input type="checkbox" :checked="!!row.raw.engine_meta?.include_caster" @change="setCoverageMeta(row, 'include_caster', $event)" /> 包含施法者</label>
                     <label class="gt-chk"><input type="checkbox" :checked="!!row.raw.engine_meta?.once_per_match" @change="setCoverageMeta(row, 'once_per_match', $event)" /> 整场一次</label>
                     <span>免伤技能清单</span>
-                    <input class="gt-in" style="flex:1;min-width:180px" :value="(row.raw.engine_meta?.excluded_skills || []).join('、')" @change="setCoverageExcluded(row, $event)" placeholder="用逗号或顿号分隔" />
+                    <details class="gt-excl">
+                      <summary>
+                        <span class="gt-excl-sum" :class="{ warn: rowUnknownExclusions(row).length }">{{ exclusionSummaryOf(row) || '未配置' }}</span>
+                        <span class="dim">点击勾选 · 引擎按中文名逐字匹配</span>
+                      </summary>
+                      <div class="gt-excl-list">
+                        <label v-for="c in exclusionCandidates" :key="c.name" class="gt-excl-item" :class="{ on: isRowExclusionChecked(row, c.name) }"
+                               :title="c.engineConsumed ? '引擎已消费：可挡下火力覆盖并失效' : '引擎当前不识别该词条为免伤防御'">
+                          <input type="checkbox" :checked="isRowExclusionChecked(row, c.name)" @change="toggleRowExclusion(row, c.name)" />
+                          <span class="gt-excl-name">{{ c.name }}</span>
+                          <em v-if="c.engineConsumed" class="gt-excl-tag">生效</em>
+                        </label>
+                        <p v-if="!exclusionCandidates.length" class="dim">词条库未载入，暂无候选</p>
+                      </div>
+                      <div v-if="rowUnknownExclusions(row).length" class="gt-excl-unk">
+                        <b>无法识别的条目（{{ rowUnknownExclusions(row).length }}）</b>
+                        <div class="dim">词条库里没有同名技能，保存时原样保留；引擎逐字匹配中文名，写错一个字即静默失效。</div>
+                        <div v-for="u in rowUnknownExclusions(row)" :key="'unk-' + row.key + '-' + u.index" class="gt-excl-unkrow">
+                          <code>{{ u.value }}</code>
+                          <button v-if="u.suggestion" type="button" class="gt-excl-fix" @click="adoptRowUnknown(row, u.index)">改为「{{ u.suggestion }}」</button>
+                          <button type="button" class="gt-excl-del" @click="dropRowUnknown(row, u.index)">移除</button>
+                        </div>
+                      </div>
+                    </details>
                   </div>
                   <div v-if="row.raw.mechanic_notes" class="gt-notes">机理备注：{{ row.raw.mechanic_notes }}</div>
                   <div v-if="(row.raw.needs_engine_feature || []).length" class="gt-notes warn">待引擎支持：{{ (row.raw.needs_engine_feature || []).join(' · ') }}</div>
@@ -260,6 +283,9 @@ import { glossaryAPI } from '../api/client.js'
 // ★ 2026-12-03（N05/N06）：射程一律走唯一真相源（分类基准 + bonus_range），
 //   本视图此前读写已废止的 max_range，导致"界面可调但运行时无效"。
 import { getSkillRangeFields, resolveSkillCategory, DEFAULT_RANGE_BY_CATEGORY } from '../utils/hexUtils.js'
+// ★ 火力覆盖「免伤技能清单」：与晶体编辑台共用同一解析器
+//   （候选来自真实词条库，存进 excluded_skills 的必须是中文 name —— 引擎逐字匹配 name）
+import { buildExclusionCandidates, exclusionsFromRaw, serializeExclusions, suggestionForUnknown, describeExclusions } from '../battle/glossary/coverageExclusions.js'
 
 const router = useRouter()
 const PAGE = 15
@@ -630,9 +656,48 @@ function setCoverageTargeting(row, ev) {
   row.raw.engine_meta = meta
   editOf(row.key).dirty = true
 }
-function setCoverageExcluded(row, ev) {
-  row.raw.engine_meta = { ...(row.raw.engine_meta || {}), excluded_skills: ev.target.value.split(/[、,，\n]/).map(s => s.trim()).filter(Boolean) }
+// ---- 免伤技能：勾选态由 row.raw.engine_meta.excluded_skills 反算（不另存状态，避免双源漂移）----
+// 候选 = 当前词条库（按 name 去重，与晶体编辑台同一函数）
+const exclusionCandidates = computed(() => buildExclusionCandidates(Object.fromEntries(rows.value.map(r => [r.key, r.raw]))))
+function rowExclusions(row) { return exclusionsFromRaw(row.raw.engine_meta?.excluded_skills, exclusionCandidates.value) }
+function isRowExclusionChecked(row, name) { return rowExclusions(row).some(e => e.known && e.value === name) }
+/** 摘要与勾选同源：都走 exclusionsFromRaw（name 解析结果），不会再出现「一边 name 一边 key」 */
+function exclusionSummaryOf(row) { return describeExclusions(rowExclusions(row)) }
+function rowUnknownExclusions(row) {
+  return rowExclusions(row).map((e, index) => ({ ...e, index })).filter(e => !e.known)
+    .map(e => ({ ...e, suggestion: suggestionForUnknown(e.value, exclusionCandidates.value) }))
+}
+function writeRowExclusions(row, entries) {
+  row.raw.engine_meta = { ...(row.raw.engine_meta || {}), excluded_skills: serializeExclusions(entries) }
   editOf(row.key).dirty = true
+}
+function knownRowEntry(name) {
+  const c = exclusionCandidates.value.find(x => x.name === name)
+  return { value: name, known: true, key: c?.key || '', name, engineConsumed: !!c?.engineConsumed }
+}
+function toggleRowExclusion(row, name) {
+  const entries = rowExclusions(row)
+  const idx = entries.findIndex(e => e.known && e.value === name)
+  if (idx >= 0) entries.splice(idx, 1)
+  else entries.push(knownRowEntry(name))
+  writeRowExclusions(row, entries)
+}
+/** 脏数据（存的是词条 key）→ 一键改为引擎认的中文名；只改这一条 */
+function adoptRowUnknown(row, index) {
+  const entries = rowExclusions(row)
+  const e = entries[index]
+  if (!e || e.known) return
+  const name = suggestionForUnknown(e.value, exclusionCandidates.value)
+  if (!name) return
+  entries.splice(index, 1, knownRowEntry(name))
+  writeRowExclusions(row, entries)
+}
+function dropRowUnknown(row, index) {
+  const entries = rowExclusions(row)
+  const e = entries[index]
+  if (!e || e.known) return
+  entries.splice(index, 1)
+  writeRowExclusions(row, entries)
 }
 function validateCoverageConfigs() {
   const dirtyKeys = new Set(Object.entries(edits).filter(([, e]) => e.dirty).map(([k]) => k))
@@ -841,6 +906,34 @@ function goCrystal() { router.push('/glossary-forge-crystal') }
 .gt-edit-nr .gt-in { flex: none; width: 54px; }
 .gt-notes { font-size: 11.5px; color: #9fb0c4; line-height: 1.6; }
 .gt-notes.warn { color: var(--warn); }
+/* ---- 免伤技能多选（候选来自词条库，值存中文 name；与晶体编辑台同一解析器）---- */
+.gt-excl { flex: 1 1 260px; min-width: 220px; }
+.gt-excl > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 6px; padding: 3px 8px; border: 1px solid rgba(255, 176, 0, .25); border-radius: 6px; background: #0e1824; font-size: 12px; }
+.gt-excl > summary::-webkit-details-marker { display: none; }
+.gt-excl > summary:before { content: '▸'; color: var(--gold-2); font-size: 10px; }
+.gt-excl[open] > summary:before { content: '▾'; }
+.gt-excl[open] > summary { border-color: var(--gold); }
+.gt-excl-sum { color: #fff; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt-excl-sum.warn { color: var(--warn); }
+.gt-excl > summary .dim { font-size: 10px; }
+.gt-excl-list { max-height: 168px; overflow-y: auto; margin-top: 5px; padding: 5px 6px; border: 1px solid rgba(255, 176, 0, .2); border-radius: 7px; background: rgba(10, 18, 32, .85); display: flex; flex-direction: column; gap: 2px; }
+.gt-excl-list::-webkit-scrollbar { width: 7px; }
+.gt-excl-list::-webkit-scrollbar-thumb { background: rgba(255, 176, 0, .32); border-radius: 4px; }
+.gt-excl-item { display: flex; align-items: center; gap: 6px; padding: 2px 5px; border-radius: 6px; font-size: 11.5px; color: #9fb0c4; cursor: pointer; border: 1px solid transparent; }
+.gt-excl-item:hover { background: rgba(255, 255, 255, .04); }
+.gt-excl-item.on { background: rgba(255, 176, 0, .14); border-color: rgba(255, 176, 0, .45); color: #fff; }
+.gt-excl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt-excl-tag { font-style: normal; font-size: 9px; padding: 0 4px; border-radius: 4px; background: rgba(55, 224, 160, .16); border: 1px solid rgba(55, 224, 160, .45); color: #8ff0c4; }
+.gt-excl-unk { margin-top: 6px; padding: 6px; border: 1px dashed rgba(255, 107, 74, .45); border-radius: 7px; font-size: 11px; color: #ffb0b0; background: rgba(255, 107, 74, .06); }
+.gt-excl-unk b { font-size: 11px; }
+.gt-excl-unk .dim { font-size: 10px; line-height: 1.5; }
+.gt-excl-unkrow { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
+.gt-excl-unkrow code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #0a1322; border: 1px solid #5a2233; border-radius: 5px; padding: 1px 5px; color: #ffd0c8; }
+.gt-excl-unkrow button { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 5px; cursor: pointer; line-height: 1.5; }
+.gt-excl-fix { background: rgba(255, 176, 0, .14); border: 1px solid rgba(255, 176, 0, .45); color: var(--gold-2); }
+.gt-excl-fix:hover { background: rgba(255, 176, 0, .26); }
+.gt-excl-del { background: #2a1320; border: 1px solid #5a2233; color: #ffb0b0; }
+.gt-excl-del:hover { border-color: var(--bad); }
 .gt-pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px; font-size: 12px; color: #9fb0c4; }
 .gt-sim { position: fixed; right: 0; top: 0; bottom: 0; width: 380px; z-index: 90; background: #0c1a30; border-left: 1px solid rgba(255, 176, 0, .4); padding: 14px 16px; overflow-y: auto; box-shadow: -8px 0 32px rgba(0, 0, 0, .45); }
 .gt-sim-hd { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }

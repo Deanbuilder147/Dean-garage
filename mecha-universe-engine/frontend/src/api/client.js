@@ -201,6 +201,9 @@ export const combatAPI = {
   // Batch D-4.3: 反应奇袭 QTE 提交（锁定反应者做出 replace/counter/giveup）
   surpriseChoice: (id, data) => apiClient.post(`/combat/${id}/surprise-choice`, data),
 
+  // M14 S4-2：结算预览（只读干跑，复用真实结算路径；返回 final_damage/targets/hit_cells/formula）
+  previewAttack: (id, data) => apiClient.post(`/combat/${id}/preview-attack`, data),
+
   // 测试靶场：独立内存战局，行动/移动/技能仍复用上方正式战斗接口。
   createTestRange: (data) => apiClient.post('/combat/test-range', data),
   configureTestRange: (id, data) => apiClient.post(`/combat/test-range/${id}/configure`, data),

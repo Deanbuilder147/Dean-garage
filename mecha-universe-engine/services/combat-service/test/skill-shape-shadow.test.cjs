@@ -8,17 +8,17 @@
  *   现行 shapeCells 降级为「逐格对照基准 + 内核异常时的兜底」。
  *
  * 覆盖：
- *   1. 43 条词条拆分（3 带形状 / 40 无形状）+ 生产配置 MD5 红线
- *   2. 3 条带形状词条 × 6 个显式方向：内核结果与现行逐格相等 + 通道全部入参
+ *   1. 43 条词条拆分（4 带形状 / 39 无形状）+ 生产配置 MD5 红线
+ *   2. 4 条带形状词条 × 6 个显式方向：内核结果与现行逐格相等 + 通道全部入参
  *   3. 【反转·敏感度自证】篡改内核（多格/漏格/全空/无关格）→ 结算快照必须跟着变，
  *      证明 hitSet 真的消费内核结果；若不变即为「改了等于没改」的假绿
  *   4. aoe_dir 1–6 原值透传、绝不被 -1；mapBounds 从 context.map 透传（缺省 20）
  *   5. 内核不可用 / 抛错 / require 抛错 / 返回结构异常 → 回退现行算法、结算不中断、
  *      只记 { error, source:'legacy' }，结算结果与基线逐项一致
- *   6. 40 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
+ *   6. 39 条无形状词条不产生形状格，且「至少结算主目标」保底仍生效
  *   7. 【反转】静态 + 动态守卫：hitSet 必须消费 settlementCells（内核结果）、
  *      不得再消费现行 shapeCells；方向不 -1；cfg / uf / context 其他字段不变
- *   8. 【条件】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells 的 3×6 逐格相等
+ *   8. 【条件】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells 的 4×6 逐格相等
  *   9. 【反转】贴边原点 (18,17)：handDrawn 不裁剪，内核 3 格 ≡ 现行 3 格，
  *      hitUnits 由内核产生；内核被裁成 1 格 → 结算跟着变
  *  10. 切换点双重自证：静态确认接管语句在 try 内 + 动态三组（相等 / 空集 / 异常回退）
@@ -47,7 +47,37 @@ const CORE = path.resolve(__dirname, '../src/services/combatCore');
 const CONFIG_PATH = path.resolve(__dirname, '../src/config/glossary-skill-config.json');
 const EXECUTOR_PATH = path.join(CORE, 'skillExecutor.cjs');
 const KQ = '@mecha/shared-kernel/combatQuery';
-const CONFIG_MD5 = '7bba17c9b5a0162abc327fb91cbac4b3';
+// ★ 配置 MD5 红线（受控变更，变更须登记在此处，禁止静默修改）
+//   7bba17c9b5a0162abc327fb91cbac4b3 → 2026-12-07 P0-7/P0-8 受控变更：
+//     ① lucky / reactivate 删除倒置的 min_range（auto 基准 0，原为 1~0）
+//     ② 中文键「扫射」补 __segment_model__（对齐英文 sweep，否则骰 4-6 退化为单体直伤）
+//     ③ 补给_双槽 / 侦察 显式补 cost.slots=2（双槽=占两槽，非执行两次）
+//   cbbc0642b1a4d03285d662b5c22af8e7 → 2026-12-07 受控变更：**新增词条键名权威映射层**
+//     本次变更内容 = 43 条词条各加 canonical_key（设计文档 `词条设计-2026-12-07.md`
+//     附录 A 的英文标识，非设计词条为 null）+ aliases（旧键/旧名/canonical 反查串）。
+//     **未改任何主键、未改任何 name、未改任何数值字段**（min_range/bonus_range/effect
+//     /__segment_model__/cost 等一律不动）；纯新增 177 行，零删除。
+//     逐条映射与门禁见 services/combat-service/src/services/combatCore/skillKeyResolver.cjs
+//     与 scripts/key-alias-coverage.test.mjs。
+//   → 2026-12-07 受控变更（用户裁决：投掷命中范围 2 格收到 1 格，且减益可命中复数目标）：
+//     ① throw：aoe.spread 2→1、aoe_radius 2→1（engine_meta 镜像与顶层同步）、
+//        aoe_range 2→1（与 spread 同义的历史重复项，不同步会让旧字段把半径拉回 2）、
+//        补 aoe_origin="target"（词条语义是「目标周围」，不加则形状以施法者为原点）。
+//     ② 投掷：aoe.spread 0→1，补 aoe_radius=1、target_filter="enemy"、aoe_origin="target"。
+//     ③ 投掷 roll.segments[1-3].effects[].target："area_2"→"target"：范围由引擎经内核枚举
+//        统一施加（内核半径 ≡ 预览 shape_cells），effect 侧的 area_N 是第二套半径来源，
+//        留着会与实际半径打架、且会不分敌我把友军卷进来。
+//     ④ 描述/mechanic_notes 的「2 格」同步改为「1 格」（口径一致，非数值）。
+//     ⇒ 形状词条由 3 条变 4 条（投掷 进入带形状集合，throw 仍是双份里的另一条）。
+//     **狙击 / 阻碍 等 spread=0 的词条一个字段都没动。**
+//   7b9a0c5757ad1a9db3c0415bf4b24f3e → 2026-12-07 受控变更（M47 用户裁决：
+//     「确保每回合自动刷新 2ap，除了『再动』技能或者裁判调整应该没有第四种方式增加 ap」）：
+//     只改 3 条词条的 ap 消耗，0 → 1，共 6 个字段（ap_cost 与 cost.ap 各一处，两处必须同改）：
+//       ① sweep_precise（扫射·精准单体）② sweep_area（扫射·范围均摊）③ 补给_双槽
+//     理由：这三条是主动类（attack / buff），消耗 0 点等于「无限放」，
+//       会让「每回合 2 点」这条规则形同虚设。门禁 scripts/ap-economy.test.mjs 第 [3] 段钉死。
+//     **未改任何主键 / 名称 / 射程 / 形状 / 目标过滤字段。**
+const CONFIG_MD5 = 'ff5f8c5aa72e64025cee70f3c834ab71';
 
 // ConfigLoader 会对存量词条打印大量「非已知枚举值」告警，仅静音该前缀，保持测试输出干净
 const origWarn = console.warn;
@@ -97,7 +127,9 @@ test.after(() => {
 
 // ───────────────── 常量与工具 ─────────────────
 const ALL_KEYS = Object.keys(RAW.skills || {});
-const SHAPED_KEYS = ['throw', 'sweep_area', '火力覆盖'];
+// ★ 2026-12-07：投掷 aoe.spread 0→1（用户裁决「半径 2→1、减益可复数命中」）
+//   → 它成为第 4 条带形状词条；中英双份 throw / 投掷 都进带形状集合。
+const SHAPED_KEYS = ['throw', '投掷', 'sweep_area', '火力覆盖'];
 const UNSHAPED_KEYS = ALL_KEYS.filter(k => !SHAPED_KEYS.includes(k));
 const DIRS = [1, 2, 3, 4, 5, 6];
 
@@ -261,10 +293,10 @@ function settlementSnapshot(result) {
 }
 
 // ───────────────── 测试 1：43 条拆分 + MD5 红线 + getHexKey 口径 ─────────────────
-test('T1 43 条 = 3 带形状 + 40 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
+test('T1 43 条 = 4 带形状 + 39 无形状；无形状词条现行 shapeCells 全空；配置 MD5 未变', () => {
     assert.equal(ALL_KEYS.length, 43, '生产词条总数 43');
-    assert.equal(SHAPED_KEYS.length, 3);
-    assert.equal(UNSHAPED_KEYS.length, 40);
+    assert.equal(SHAPED_KEYS.length, 4);
+    assert.equal(UNSHAPED_KEYS.length, 39);
     for (const k of SHAPED_KEYS) assert.ok(ALL_KEYS.includes(k), `带形状词条 ${k} 必须在配置中`);
 
     const md5 = crypto.createHash('md5').update(fs.readFileSync(CONFIG_PATH)).digest('hex');
@@ -284,11 +316,11 @@ test('T1 43 条 = 3 带形状 + 40 无形状；无形状词条现行 shapeCells 
         const counts = DIRS.map(d => currentShapeCells(uf, o, d, 20, 20).length);
         if (counts.some(n => n > 0)) producing.push(k);
     }
-    assert.deepEqual(producing.sort(), [...SHAPED_KEYS].sort(), '仅 3 条带形状词条产生形状格');
+    assert.deepEqual(producing.sort(), [...SHAPED_KEYS].sort(), '仅 4 条带形状词条产生形状格');
 });
 
 // ───────────────── 测试 2：3 条 × 6 方向逐格相等 + 影子通道入参 ─────────────────
-test('T2 3 条带形状词条 × 6 方向：内核正式判定与现行逐格相等（三不变量）+ 全部入参正确', () => {
+test('T2 4 条带形状词条 × 6 方向：内核正式判定与现行逐格相等（三不变量）+ 全部入参正确', () => {
     for (const key of SHAPED_KEYS) {
         for (const dir of DIRS) {
             const sc = makeScenario(key, dir);
@@ -468,9 +500,9 @@ test('T5 内核不可用 / 抛错 / require 失败 / 返回异常：回退现行
     }
 });
 
-// ───────────────── 测试 6：40 条无形状词条不产格 + 主目标保底 ─────────────────
-test('T6 40 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
-    assert.equal(UNSHAPED_KEYS.length, 40);
+// ───────────────── 测试 6：39 条无形状词条不产格 + 主目标保底 ─────────────────
+test('T6 39 条无形状词条不产生形状格（current=0/shadow=0/equal=true），主目标保底仍在', () => {
+    assert.equal(UNSHAPED_KEYS.length, 39);
     for (const key of UNSHAPED_KEYS) {
         const sc = makeScenario(key, 1);
         assert.equal(sc.expected.length, 0, `${key} 现行 shapeCells 必须为空`);
@@ -539,7 +571,7 @@ test('T7 内核正式接管：hitSet 必须消费内核结果、方向不 -1、c
 });
 
 // ───────────────── 测试 8：【条件】真实内核 ≡ 现行，3 条 × 6 方向逐格相等 ─────────────────
-test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells（3×6 逐格相等）', (t) => {
+test('T8 【条件·依赖 dist】真实内核 enumerateSkillHitCells ≡ 现行 shapeCells（4×6 逐格相等）', (t) => {
     useRealKernel();
     let kq = null;
     try { kq = require(KQ); } catch (e) { kq = null; }

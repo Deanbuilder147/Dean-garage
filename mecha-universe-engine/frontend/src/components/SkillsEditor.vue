@@ -1,10 +1,16 @@
 <template>
   <div class="skills-editor">
     <div class="skills-header">
-      <span class="label">{{ title }}（剩余 {{ remainingSlots }} 槽）</span>
+      <span class="label">{{ title }}（剩余 {{ remainingSlots }} 槽 / 上限 {{ maxSlots }}）</span>
+    </div>
+
+    <!-- ★ P1-2：超限必须明确提示，不静默截断、也不静默放行 -->
+    <div v-if="slotsOverflow" class="slot-overflow">
+      ⚠ 技能槽超限：已用 {{ usedSlots }} 槽，超出上限 {{ maxSlots }} 槽。请移除技能，或把双槽词条改挂到别的部件。
     </div>
     
-    <div v-for="(skill, index) in modelValue" :key="index" class="skill-item">
+    <template v-for="(skill, index) in modelValue" :key="index">
+    <div class="skill-item">
       <div class="skill-row">
         <label :for="`skill-${index}-name`" class="sr-only">技能名</label>
         <input :id="`skill-${index}-name`" type="text" v-model="skill.name" class="skill-name-input" placeholder="技能名" name="skill-name">
@@ -62,13 +68,25 @@
       </div>
       <div v-if="skill.effect" class="skill-desc">
         <strong>{{ skill.effect }}：</strong>{{ getEffectDescription(skill) }}
-        <span v-if="skill.effect.includes('（双槽）')" class="double-slot">（占用2个技能槽）</span>
+        <span v-if="skillSlots(skill) > 1" class="double-slot">（占用 {{ skillSlots(skill) }} 个技能槽）</span>
       </div>
     </div>
-    
+
+    <!-- ★ M41（用户裁决 2026-12-07）：双槽词条占两个技能槽 → 紧跟其后的那个槽**显示「禁止填写」且不可输入**。
+         此前只是把槽数算成 2、但界面看不出"第二槽被谁吃了"，用户会以为还能再加一个技能。
+         注意：双槽只影响「占几个槽」，不影响结算次数（引擎执行恒 1 次）。 -->
+    <div v-if="skillSlots(skill) > 1" class="slot-locked" :data-owner="skill.name || skill.skill_key || ''">
+      <span class="slot-locked-icon">🔒</span>
+      <span class="slot-locked-text">
+        本槽已被上一行「{{ skill.name || skill.skill_key || '双槽技能' }}」占用两个槽 —— <strong>禁止填写</strong>
+      </span>
+    </div>
+    </template>
+
     <button type="button" class="add-skill-btn" @click="addSkill" :disabled="remainingSlots <= 0">
       + 添加技能
     </button>
+    <div v-if="addBlockedHint" class="slot-overflow">{{ addBlockedHint }}</div>
   </div>
 </template>
 
@@ -110,12 +128,25 @@ const CATEGORY_TO_CN = { melee: '近战', ranged: '远程', auto: '自动化' }
 const glossarySkills = ref([])        // [{key, name, category}]
 const glossaryMap = ref({})           // key -> entry 便于回查
 
+// 词条配置 → 装配槽位数（与 skillSlots 同一判定顺序，配置侧只认 cost.slots / dual_slot）
+const glossarySlotsOf = (s) => {
+  const n = Number(s && s.cost && s.cost.slots)
+  if (Number.isFinite(n) && n > 0) return Math.floor(n)
+  if (s && s.dual_slot === true) return 2
+  return 1
+}
+
 const loadGlossary = async () => {
   try {
     const res = await glossaryAPI.getConfig()
     const cfg = res && res.data ? res.data : res
     const list = (cfg && Array.isArray(cfg.skills) ? cfg.skills : [])
-    glossarySkills.value = list.map((s) => ({ key: s.key || '', name: s.name || '', category: s.category || 'melee' }))
+    glossarySkills.value = list.map((s) => ({
+      key: s.key || '',
+      name: s.name || '',
+      category: s.category || 'melee',
+      slots: glossarySlotsOf(s),
+    }))
     glossaryMap.value = Object.fromEntries(glossarySkills.value.map((s) => [s.key, s]))
   } catch (e) {
     glossarySkills.value = []
@@ -124,6 +155,7 @@ const loadGlossary = async () => {
 }
 
 // 选中全局词条 → 灌入 name / skill_key / 中文 type（选中即灌入，契合 C 文档决策）
+// ★ 同时把词条的装配槽位写进 skill.cost.slots（结构化字段，非名称字符串）
 const onGlossaryBind = (skill, key) => {
   if (!key) { skill.skill_key = ''; return }
   const entry = glossaryMap.value[key]
@@ -131,17 +163,25 @@ const onGlossaryBind = (skill, key) => {
   skill.name = entry.name
   skill.skill_key = entry.key
   skill.type = CATEGORY_TO_CN[entry.category] || skill.type || ''
+  skill.cost = { ...(skill.cost || {}), slots: entry.slots }
   emit('update:modelValue', [...props.modelValue])
 }
 
 // 旧单位技能（仅 name 无 skill_key）→ 按 name 精确匹配全局词条补全 skill_key（匹配不上留空降级）
+// ★ 顺带补 cost.slots：否则旧存档里的双槽词条重开编辑器会退回 1 槽
 const backfillSkillKeys = () => {
   if (!glossarySkills.value.length) return
   const byName = Object.fromEntries(glossarySkills.value.map((s) => [s.name, s]))
   let changed = false
   props.modelValue.forEach((sk) => {
-    if (!sk.skill_key && sk.name && byName[sk.name]) {
-      sk.skill_key = byName[sk.name].key
+    const hit = sk.name ? byName[sk.name] : null
+    if (!sk.skill_key && hit) {
+      sk.skill_key = hit.key
+      changed = true
+    }
+    const curSlots = Number(sk.cost && sk.cost.slots)
+    if (hit && !(Number.isFinite(curSlots) && curSlots > 0)) {
+      sk.cost = { ...(sk.cost || {}), slots: hit.slots }
       changed = true
     }
   })
@@ -161,7 +201,10 @@ const onEffectChange = (skill) => {
   if (!effect) return
   // 优先在动态词条库中按 name 反查 key，未命中再走静态兜底
   const byName = Object.fromEntries(glossarySkills.value.map((s) => [s.name, s.key]))
-  const resolvedKey = byName[effect] || EFFECT_TO_KEY_FALLBACK[effect] || ''
+  // 词条名去掉「（双槽）」后缀后再查一次：兼容名称改写前后的历史技能名
+  // （槽位不靠后缀判定，后缀只在这里用于名称反查兼容）
+  const stripped = effect.replace(/（双槽）$/, '')
+  const resolvedKey = byName[effect] || byName[stripped] || EFFECT_TO_KEY_FALLBACK[effect] || ''
   // ★ 只在反查命中时才写入：effect 12 项中仅 3 项有对应词条，
   //   未命中时必须保留已由词条下拉绑定的 skill_key，否则会把有效外键擦成空串。
   if (resolvedKey) {
@@ -196,16 +239,36 @@ const effectDescriptions = {
 
 const getEffectDescription = (skill) => effectDescriptions[skill.effect] || ''
 
-const usedSlots = computed(() => props.modelValue.reduce((sum, skill) => sum + (skill.effect?.includes('（双槽）') ? 2 : 1), 0))
+// ★ P1-2 双槽收口：槽位只读结构化字段，**绝不按名称字符串**（如「（双槽）」）判断。
+//   判定顺序：① cost.slots 优先 → ② dual_slot === true ? 2 : 1 → ③ 否则 1。
+//   双槽是装配规则，不是执行次数（引擎执行恒 1 次）。
+const skillSlots = (skill) => {
+  if (!skill) return 1
+  const n = Number(skill.cost && skill.cost.slots)
+  // cost.slots 为 0 / 缺省 / 非法 时视为「未声明」，走结构化布尔回退
+  if (Number.isFinite(n) && n > 0) return Math.floor(n)
+  if (skill.dual_slot === true) return 2
+  return 1
+}
+
+const usedSlots = computed(() => props.modelValue.reduce((sum, skill) => sum + skillSlots(skill), 0))
 const remainingSlots = computed(() => props.maxSlots - usedSlots.value)
+// 超限状态（明确提示用）：已用 > 上限
+const slotsOverflow = computed(() => usedSlots.value > props.maxSlots)
+const addBlockedHint = ref('')
 
 const addSkill = () => {
-  if (remainingSlots.value > 0) {
-    emit('update:modelValue', [...props.modelValue, { name: '', type: '', attribute: '', effect: '', range: '', special: '', skill_key: '' }])
+  if (remainingSlots.value <= 0) {
+    // ★ 不静默：槽满时给出可读原因，而不是无声无息不响应
+    addBlockedHint.value = `技能槽已满（已用 ${usedSlots.value} / 上限 ${props.maxSlots} 槽），请先移除技能再添加`
+    return
   }
+  addBlockedHint.value = ''
+  emit('update:modelValue', [...props.modelValue, { name: '', type: '', attribute: '', effect: '', special: '', skill_key: '' }])
 }
 
 const removeSkill = (index) => {
+  addBlockedHint.value = ''
   emit('update:modelValue', props.modelValue.filter((_, i) => i !== index))
 }
 
@@ -263,6 +326,25 @@ const onTypeChange = (skill) => {
   background: #001e2b; padding: 7px; line-height: 1.5; font-family: 'Fira Code', monospace;
 }
 .double-slot { color: #ffb000; font-weight: 700; }
+
+/* ★ P1-2：槽位超限的显式提示条 */
+.slot-overflow {
+  margin: 0 0 8px; padding: 6px 8px; font-size: 11px; line-height: 1.5;
+  color: #ffd2c8; background: rgba(185,41,2,0.25); border: 1px solid #b92902;
+  font-family: 'Fira Code', monospace;
+}
+
+/* ★ M41：双槽占用的「禁止填写」占位槽 —— 视觉上必须像"被占住"，不能像"还能填" */
+.slot-locked {
+  display: flex; align-items: center; gap: 6px;
+  margin: -2px 0 8px; padding: 7px 9px; font-size: 11px; line-height: 1.5;
+  color: rgba(193,232,255,0.45); background: rgba(255,176,0,0.06);
+  border: 1px dashed rgba(255,176,0,0.35); border-left: 3px solid rgba(255,176,0,0.55);
+  font-family: 'Fira Code', monospace;
+  cursor: not-allowed; user-select: none;
+}
+.slot-locked strong { color: #ffb000; }
+.slot-locked-icon { opacity: 0.75; }
 
 .add-skill-btn {
   width: 100%; padding: 8px; border: 2px dashed rgba(159,142,120,0.25);

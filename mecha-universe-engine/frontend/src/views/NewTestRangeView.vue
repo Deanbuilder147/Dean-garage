@@ -585,6 +585,8 @@ import { HEX_WIDTH, HEX_HEIGHT, HEX_APOTHEM, HEX_RADIUS, DEFAULT_SPACING_H, DEFA
 import { enumerateSkillHitCells } from '@mecha/shared-kernel/combatQuery'
 // ★ 阶段A：六段中文名统一取 laneSkeleton 唯一源，不在本组件另写中文字面量
 import { PHASE_CN } from '../battle/glossary/laneSkeleton.js'
+// === 技能分类唯一入口：被动/主动判定（替代本视图自写的英文键白名单）===
+import { isPassiveSkill, splitSkillsByPassive, isSkillDispatchSkill, skillDispatchNeedsTarget } from '../battle/skillTaxonomy.js'
 import HexGridCanvasEngine from '../components/HexGridCanvasEngine.vue'
 import ShapedCanvas from '../components/ShapedCanvas.vue'
 import { HEX_FRAME_VIEWBOX, buildFramePoints, DEFAULT_FRAME_LENGTHS } from '../utils/shapeFrames.js'
@@ -1859,8 +1861,8 @@ function openUnitActionMenu(unit, x, y) {
 const unitActionMenuSkills = computed(() => {
   const u = unitActionMenu.unit
   if (!u) return []
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
-  return (u.skills || []).filter(s => !passiveTypes.has(s.type))
+  // 被动判定唯一入口（action_type 优先，缺失回退中文主键）——口径见 battle/skillTaxonomy.js
+  return (u.skills || []).filter(s => !isPassiveSkill(s))
 })
 function onUnitActionMenuClick(item) {
   if (item.key === 'move') {
@@ -3654,8 +3656,7 @@ const skillGroups = computed(() => {
 
   if (!allSkills.length) return []
 
-  // 过滤掉被动/防御技能（这些不会显示在战术行动列表中）
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
+  // 过滤掉被动/防御技能（这些不会显示在战术行动列表中）——判定口径见 battle/skillTaxonomy.js
 
   const groups = {}
   const slotLabels = {
@@ -3674,7 +3675,7 @@ const skillGroups = computed(() => {
 
   for (const skill of allSkills) {
     // 跳过被动技能
-    if (passiveTypes.has(skill.type)) continue
+    if (isPassiveSkill(skill)) continue
     const slot = skill.slot || 'main'
     if (!groups[slot]) {
       groups[slot] = {
@@ -3709,18 +3710,28 @@ const activeSkillList = computed(() => {
 })
 
 // 技能类型中文标签（属性&装备栏详情用）
+// ★ 已清理：原先这张表以**英文技能键**为键（counter/block/…/lucky），而 `skills[].type`
+//   落库是中文主键 → 查不到只能回落裸值。现在只保留两类真实英文主键：
+//   ① 装备/攻击属性（melee/ranged/auto/beam/kinetic/…，`damage_kinds` 与装备类型）；
+//   ② 动作类型（attack/heal/buff/debuff/passive，`action_types`）。
+//   技能条目自身的名字一律从 `skills[]` 的 name/key 或词条库取，不再维护「英文类型→中文」旧映射。
 const SKILL_TYPE_LABELS = {
   melee: '近战', ranged: '远程', auto: '自动', automation: '自动化',
   beam: '光束', kinetic: '动能', explosive: '爆炸', corrosive: '腐蚀', thermal: '热熔',
-  counter: '反击', block: '格挡', assist: '援助', guard: '守护', blockade: '封锁',
-  scout: '侦察', execute: '斩杀', duel: '决斗', snatch: '抢夺',
-  full_armor: '全装甲', coating: '涂层', reactivate: '再动', lucky: '幸运',
   heal: '治疗', buff: '增益', debuff: '减益', passive: '被动', attack: '攻击',
 }
 function skillTypeLabel(skill) {
   if (!skill) return '—'
   if (skill.category && SKILL_TYPE_LABELS[skill.category]) return SKILL_TYPE_LABELS[skill.category]
-  return SKILL_TYPE_LABELS[skill.type] || skill.type || '—'
+  const t = skill.type === null || skill.type === undefined ? '' : String(skill.type)
+  // 中文主键直接显示，不查表（查不到反而会回落成空）
+  if (/[\u4e00-\u9fa5]/.test(t)) return t
+  if (SKILL_TYPE_LABELS[t]) return SKILL_TYPE_LABELS[t]
+  // 旧英文键（block/execute/…）：先查词条库主键，再退 name，最后才是裸 type
+  const gc = glossaryConfig?.value
+  const entry = gc && gc.skills ? (gc.skills[t] || gc.skills[skill.key]) : null
+  if (entry && entry.name) return entry.name
+  return skill.name || t || '—'
 }
 
 // 技能属性（伤害属性）中文标签
@@ -3749,8 +3760,7 @@ const passiveSkills = computed(() => {
   const unit = selectedUnit.value
   const skills = unit?.skills || []
   if (!skills.length) return []
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
-  return skills.filter(s => passiveTypes.has(s.type))
+  return splitSkillsByPassive(skills).passive
 })
 
 // 主动技能数量（用于按钮计数）
@@ -3767,8 +3777,7 @@ const activeSkillCount = computed(() => {
     }
     return count
   }
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
-  return skills.filter(s => !passiveTypes.has(s.type)).length
+  return splitSkillsByPassive(skills).active.length
 })
 
 // 武器属性中文映射（用于普通攻击显示）
@@ -3806,13 +3815,18 @@ function selectTacticalSkill(skill) {
   hexGrid.value?.redraw()
 }
 
-// 自动化技能（助攻/守护/阻碍/侦察）：自身增益/减益，统一走 /skill 路由直接施放
-const AUTOMATION_SELF_KEYS = new Set(['assist', 'guard', 'blockade', 'scout'])
+// 自动化技能（助攻 buff / 守护 buff / 阻碍 debuff）：自身增益减益，统一走 /skill 路由直接施放。
+// ★ 集合与判定统一在 battle/skillTaxonomy.js（原处是本视图自写的英文键字面量，中文主键恒不命中）。
+//   侦察(passive) 故意不在其中：/skill 的 passive 分支只回「XX 触发」，是假成功。
+// ★ 2026-12-07：「施放路由」唯一判定入口 = isSkillDispatchSkill（debuff 范围词条如「投掷」
+//   也走 /skill，否则会被 /attack 的 buildSkillDef 重建成通用攻击 def，范围与减益双双丢失）。
+//   本处只决定「立刻施放」还是「先进选目标流程」：
+//     · 不需要目标的（助攻/守护/阻碍）→ 立即 castAutomationSkill(skill, null)
+//     · 需要选落点的（投掷）→ selectTacticalSkill 进入选目标，命中后由 executeSkillAttack 改走 /skill
 
-// 战术技能点击分发：自动化自身技能直接施放，其余走原有攻击流程
+// 战术技能点击分发：需要 /skill 且无目标 → 直接施放；其余走原有选目标/攻击流程
 function onTacticalSkillClick(skill) {
-  const key = skill && (skill.key || skill.id)
-  if (AUTOMATION_SELF_KEYS.has(key)) {
+  if (isSkillDispatchSkill(skill) && !skillDispatchNeedsTarget(skill)) {
     castAutomationSkill(skill, null)
     return
   }
@@ -3834,6 +3848,39 @@ async function castAutomationSkill(skill, target) {
     await refreshState()
   } catch (e) {
     addLog('error', `技能发动失败: ${e.response?.data?.error || e.message}`)
+  }
+}
+
+// 施放「需要选落点、但应走 /skill」的技能（投掷等范围减益 / 非自身 buff·heal）。
+// 契约取自 /api/combat/:id/skill：skillType + casterUnitId + targetUnitId（与 targetCoord 互斥，
+// 这里用单位目标，落点即该单位所在格，减益执行器按 aoe_origin='target' 取该格展开形状）。
+async function castTargetedSkill(skill, target) {
+  if (!selectedUnit.value || !target) return
+  const unit = selectedUnit.value
+  const payload = {
+    skillType: skill.key || skill.skill_key || skill.id || skill.name,
+    casterUnitId: String(unit.id),
+    targetUnitId: String(target.id),
+  }
+  try {
+    const res = await rangeCombat.skill(route.params.id, payload)
+    const r = res.data?.result || {}
+    const hits = Array.isArray(r.targets) ? r.targets : []
+    const hitText = hits.map((t) => {
+      const name = unitNameById(t.unitId) || `单位(${t.q},${t.r})`
+      const st = Array.isArray(t.statusEffects) && t.statusEffects.length
+        ? '（' + t.statusEffects.map((s) => `${s.status}${s.value != null ? (s.value > 0 ? '+' : '') + s.value : ''}`).join('、') + '）'
+        : ''
+      return `${name}${st}`
+    }).join('、')
+    addLog('action', `${unit.name} 发动 [${skill.name}] → ${target.name}${hitText ? `｜命中：${hitText}` : ''}`)
+    actionMode.value = null
+    selectedAttackSkill.value = null
+    selectedAoeDir.value = null
+    await refreshState()
+  } catch (e) {
+    addLog('error', `技能发动失败: ${e.response?.data?.error || e.message}`)
+    cancelAction()
   }
 }
 
@@ -4362,6 +4409,14 @@ async function loadGlossaryConfigForDice() {
 async function executeSkillAttack(target, skill) {
   if (!selectedUnit.value) return
   const attacker = selectedUnit.value
+  // ★ 2026-12-07 施放路由分流（唯一判定入口 battle/skillTaxonomy.isSkillDispatchSkill）：
+  //   需要 /skill 的词条（投掷等范围减益、非自身 buff/heal）必须**先于**掷骰拦截处理，
+  //   否则会落到下面的 /attack —— 后者用 buildSkillDef 重建通用攻击 def，丢掉
+  //   aoe / aoe_origin / target_filter / roll，打出假伤害且一个状态都挂不上。
+  if (isSkillDispatchSkill(skill)) {
+    await castTargetedSkill(skill, target)
+    return
+  }
   // Phase8: 手动掷骰拦截
   if (maybeInterceptManualRoll(target, skill)) return
   try {

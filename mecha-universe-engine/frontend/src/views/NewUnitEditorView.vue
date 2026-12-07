@@ -395,6 +395,9 @@ import { useUserStore } from '@/stores/user'
 import { hangarAPI } from '@/api/client'
 import SkillsEditor from '@/components/SkillsEditor.vue'
 import { normSize, SIZE_LABELS, SIZE_HP_FACTOR, SIZE_MOB_FACTOR, SIZE_RENDER_SCALE } from '@/utils/unitSize.js'
+// ★ P1-1 收口：射程只认内核 getSkillRangeFields（hexUtils 是 shared-kernel 的前端唯一合法镜像），
+//   本文件不再维护任何本地射程基准表。
+import { getSkillRangeFields } from '@/utils/hexUtils.js'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -795,7 +798,13 @@ const EQUIPPABLE_TAGS = [
   { id:'reattack', name:'再动' },
   { id:'assist', name:'援助' },
 ]
-function getSkillSlots(type) { return { '武器':1,'防具':1,'载具':2,'背包':0 }[type]||1 }
+// ★ P1-3：技能槽按部件类型给（与 Excel 设定器同一口径）。
+//   背包 0 槽是真实规则，**不允许**用 `|| 1` 把它兜成 1——只有未登记的类型才回退 1。
+const SKILL_SLOTS_BY_TYPE = { '武器': 2, '防具': 2, '载具': 2, '背包': 0 }
+function getSkillSlots(type) {
+  const n = SKILL_SLOTS_BY_TYPE[type]
+  return Number.isFinite(n) ? n : 1   // 显式表查 + 缺省分支；0 是合法值
+}
 
 function adjustStat(prefix, stat, delta) {
   const key=`${prefix}_${stat}`
@@ -985,14 +994,23 @@ function inferDamageType(attribute){
   if(a.includes('回复')||a.includes('修复')) return 'HEAL'
   return 'PHYSICAL'
 }
-function makeUnitSkill(s,min,max,label){
-  // ★ 射程加法模型（Phase 31-RangeNormalize）：引擎只读相对字段 bonus_range（= 绝对射程 - 类型基准）。
-  //   类型基准：近战=1 / 远程=3 / 自动(自动化/辅助)=0。
-  //   源头即折算，避免把绝对字段 cast_range 透传给战场后被 getSkillRangeFields 拒绝读取（射程丢失）。
-  const t = String(s.type || '自动').toLowerCase()
-  const cat = (t === 'ranged' || t === '远程') ? 'ranged' : (t === 'auto' || t === '自动化') ? 'auto' : 'melee'
-  const BASE_RANGE = { melee: 1, ranged: 3, auto: 0 }
-  const bonusRange = Math.max(0, (Number(max) || 0) - BASE_RANGE[cat])
+function makeUnitSkill(s,min,max,_label){
+  // ★ P1-1（N05 收口）：射程显示值与落库值一律走内核 getSkillRangeFields
+  //   （maxRange = 类型基准 + bonus_range）。本地 BASE_RANGE 基准表已删除——
+  //   本地表折算与内核不同源，正是「编辑器射程与战场射程对不上」的成因。
+  //   落库只写相对字段 bonus_range / min_range；废止的绝对字段
+  //   cast_range / max_range / range_max / range / rangeLabel 不再写入。
+  const rf = getSkillRangeFields(s)
+  const hasLegacyRange = s.range !== undefined && s.range !== null && s.range !== ''
+  const rawBonus = s.bonus_range ?? s.extra_range
+  const hasBonus = rawBonus !== undefined && rawBonus !== null && rawBonus !== ''
+  // 显式加成优先；仅旧存档（只有绝对 range、没有 bonus_range）才把「绝对 − 内核基准」折算成相对加成。
+  const bonusRange = hasBonus
+    ? Math.max(0, Number(rawBonus) || 0)
+    : (hasLegacyRange ? Math.max(0, (Number(max) || 0) - rf.maxRange) : 0)
+  const minRange = (s.min_range !== undefined && s.min_range !== null && s.min_range !== '')
+    ? (Number(s.min_range) || 0)
+    : (hasLegacyRange ? (min || 0) : rf.minRange)
   return {
     id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : 'sk_'+Math.random().toString(36).slice(2),
     name: s.name, description: s.effect||s.special||'', effect: s.effect||'',
@@ -1000,10 +1018,10 @@ function makeUnitSkill(s,min,max,label){
     damageType: inferDamageType(s.attribute),
     // 相对射程字段（引擎唯一合法入口）
     bonus_range: bonusRange,
-    min_range: min || (cat === 'auto' ? 0 : 1),
-    // 仍保留只读快照字段供前端展示（战场不读这些绝对字段，仅作录入回溯）
-    range: max, range_min: min, range_max: max, max_range: max,
-    cast_range: max, min_cast_range: min, rangeLabel: label,
+    min_range: minRange,
+    // 装配规则：占几个技能槽（cost.slots 优先 → dual_slot === true ? 2 : 1 → 1）。
+    // 双槽是装配规则，不是执行次数——引擎执行恒 1 次。此处原样透传，不在落库时折算。
+    ...(s.cost ? { cost: s.cost } : {}),
     // 透传词条前置（来自关联skill词条的prerequisite；无则省略）
     ...(s.prerequisite ? { prerequisite: s.prerequisite } : {}),
     // Phase 30-Perm/T5：强引用锚点（绑定全局词条时的 skill_key；无则空）
@@ -1060,7 +1078,9 @@ function buildUnitPayload(f){
     skillsByOwner[part.slot]=ownerSkills.map(s=>{
       const {min,max,label}=parseRange(s.range)
       flatSkills.push(makeUnitSkill(s,min,max,label))
-      return { name:s.name, type:s.type||'', attribute:s.attribute||'', effect:s.effect||'', range:s.range||'', special:s.special||'' }
+      return { name:s.name, type:s.type||'', attribute:s.attribute||'', effect:s.effect||'', range:s.range||'', special:s.special||'',
+        // 装配槽位随技能一起回存，否则重开编辑器后双槽词条会退回 1 槽
+        ...(s.cost ? { cost:s.cost } : {}) }
     })
   }
 

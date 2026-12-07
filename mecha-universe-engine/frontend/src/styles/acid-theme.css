@@ -1,0 +1,90 @@
+/* ============================================================================
+   acid-theme.css — 酸性赛博 · 主题令牌层（M12）
+   ----------------------------------------------------------------------------
+   作用：只定义「令牌」，不定义任何具体组件的取值逻辑；不改动既有页面配色/布局。
+   引入位置：main.js 中放在 variables.css / tailwind.css / glossary-theme.css 之后，
+             作为最后一层，保证可覆盖（只靠 :root 变量，无 !important）。
+   回滚方式：注释掉 main.js 里 `import './styles/acid-theme.css'` 一行即可完全回滚
+             （本文件所有令牌仅被「新增/迁移」的样式引用）。
+   ----------------------------------------------------------------------------
+   命名规范：
+     --z-*    层级（堆叠上下文台阶，越大越靠前）
+     --hud-*  HUD / 浮层外观（背景、描边、文字、圆角、阴影、间距）
+     --acid-* 酸性主色与语义色（成功/警告/危险/信息）
+   ========================================================================== */
+
+:root {
+  /* ============================ 1. 层级令牌 --z-* ============================
+     台阶自低到高：canvas(1) → content(10) → legend(20) → menu-mask(160) →
+     menu(161) → panel(180) → hud(200) → hotbar(260) → perform(400) →
+     alert(420) → modal(1000) → toast(1100) → debug(保留最大值，仅开发态)
+     说明：这套台阶刻意保持「模态 > 演出层(perform/alert) > 所有 HUD」的正确次序。 */
+  --z-base: 0;
+  --z-canvas: 1;          /* 战场画布本体 */
+  --z-content: 10;        /* 卡片内浮层（单位名 / 属性条），相对父容器 */
+  --z-legend: 20;         /* 地图图例（画布角落信息层） */
+  --z-menu-mask: 160;     /* 右键/点击行动菜单的点击穿透遮罩 */
+  --z-menu: 161;          /* 行动菜单本体（必须 > mask） */
+  --z-panel: 180;         /* 侧栏/底栏折叠把手（常驻视口边缘） */
+  --z-hud: 200;           /* 浮动行动卡等常驻 HUD */
+  --z-hotbar: 260;        /* 部署过场控制条（原先 9100，误压模态，已纠正到 HUD 之上、模态之下） */
+  --z-perform: 400;       /* 演出层：暗绿 Screen Tone 滤镜 */
+  --z-alert: 420;         /* 演出层：伏击红屏警报 */
+  --z-modal: 1000;        /* 模态：奇袭 QTE 等主体模态 */
+  --z-modal-top: 1020;    /* 模态之上：结算遮罩 / 掷骰遮罩（迁移前为 9999，须压过 QTE） */
+  --z-toast: 1100;        /* 轻提示（可压模态的独立反馈） */
+  --z-debug: 999999;      /* 调试层：生产环境不可见，见 body.dev-mode 门控 */
+
+  /* ============================ 2. HUD 令牌 --hud-* ============================ */
+  --hud-gap: 8px;
+  --hud-radius: 8px;
+  --hud-radius-sm: 4px;
+  --hud-bg: rgba(8, 51, 68, 0.72);
+  --hud-bg-strong: rgba(13, 34, 64, 0.94);
+  --hud-border: rgba(90, 160, 230, 0.4);
+  --hud-border-strong: rgba(54, 197, 240, 0.6);
+  --hud-text: #e6f0ff;
+  --hud-text-dim: rgba(180, 215, 255, 0.62);
+  --hud-text-mute: rgba(180, 215, 255, 0.42);
+  --hud-title: #ffb000;
+  --hud-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+  --hud-glow: 0 0 12px rgba(54, 197, 240, 0.45);
+  --hud-backdrop: rgba(6, 10, 20, 0.72);
+  --hud-font: var(--font-chrontor, system-ui, sans-serif);
+  --hud-font-mono: var(--font-terminal, 'Fira Code', 'Space Mono', monospace);
+
+  /* ============================ 3. 语义色 --acid-* ============================ */
+  --acid-primary: #69f0ae;            /* 酸性荧光绿（奇袭/隐匿） */
+  --acid-primary-dim: rgba(105, 240, 174, 0.22);
+  --acid-primary-text: #b9f6ca;
+  --acid-cyan: #36c5f0;               /* 信息/系统 */
+  --acid-cyan-dim: rgba(54, 197, 240, 0.18);
+  --acid-amber: #ffb000;              /* 强调/标题 */
+  --acid-amber-dim: rgba(255, 176, 0, 0.16);
+  --acid-ok: #2ec27e;
+  --acid-warn: #ffb74d;
+  --acid-danger: #ff5252;
+  --acid-danger-dim: rgba(255, 82, 82, 0.16);
+  --acid-stealth: #7e57c2;            /* 隐匿状态标识 */
+  --acid-stealth-dim: rgba(126, 87, 194, 0.22);
+}
+
+/* 调试层门控：仅在 <body class="dev-mode"> 时生效（生产构建不挂类名 → 不可见）。
+   M13 中 NewBattleView 的调试角标已改为使用 --z-debug + 该门控。 */
+body:not(.dev-mode) .debug-layer {
+  display: none !important;
+}
+
+.debug-layer {
+  z-index: var(--z-debug);
+}
+
+/* 减少动效偏好：新增动效统一在此降级（不影响既有页面动画取值） */
+@media (prefers-reduced-motion: reduce) {
+  .acid-no-motion,
+  .acid-no-motion * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

@@ -7,6 +7,9 @@ import './styles/variables.css';
 import './styles/tailwind.css';
 // 统一前端风格（词条库琥珀标准）——最后导入，保证覆盖各页 scoped 样式
 import './styles/glossary-theme.css';
+// M12: 酸性赛博主题令牌层（--z-* / --hud-* / 语义色）——后置于所有样式，
+// 只声明 CSS 变量，不改动既有页面取值逻辑；注释掉下面这一行即可完整回滚。
+import './styles/acid-theme.css';
 
 // 视图导入
 import NewLoginView from './views/NewLoginView.vue';
@@ -63,6 +66,9 @@ const routes = [
   { path: '/admin', component: AdminPermissionsView, meta: { requiresAuth: true, requiresRole: 'dominator', title: '后台管理' } },
   { path: '/admin-center', component: AdminCenterView, meta: { requiresAuth: true, requiresRole: ['admin', 'referee', 'dominator'], title: '后台管理' } },
   { path: '/bug-report', component: BugReportView, meta: { title: '问题反馈' } },
+  // M16: 程序内「帮助 / 关于」页（字体说明）。免登录，任何角色可访问。
+  { path: '/help', component: () => import('./views/HelpAboutView.vue'), meta: { title: '帮助 / 关于' } },
+  { path: '/about', redirect: '/help' },
   { path: '/bug-report-admin', component: BugReportAdminView, meta: { requiresAuth: true, requiresRole: 'dominator', title: 'Bug 汇总' } },
   { path: '/unit-library', component: () => import('./views/UnitLibraryView.vue'), meta: { title: '棋子库' } },
   { path: '/my-units', component: () => import('./views/MyUnitsView.vue'), meta: { requiresAuth: true, title: '我的投稿' } },

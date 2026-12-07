@@ -98,6 +98,10 @@ const DEFAULT_CONFIG = {
   skills: {},
 };
 
+// 映射层 / 非表单元字段：保存时必须原样保留，且不允许被单次表单操作清空。
+// canonical_key / aliases 是 key-unify 映射层新增；其余扩展元字段同受「未提交即保留」规则保护。
+const PROTECTED_META_FIELDS = ['canonical_key', 'aliases'];
+
 // 核心系统技能 — 硬编码只读公开
 const CORE_SKILLS: Record<string, any> = {
   'melee_strike': {
@@ -349,7 +353,24 @@ router.post('/config', authenticate, (req, res) => {
         const nonCoreSkills: Record<string, any> = {};
         for (const [key, value] of Object.entries(incoming.skills)) {
           if (!CORE_SKILLS[key]) {
-            nonCoreSkills[key] = normalizeSkillForSave(key, value);
+            // ★ D（映射层「保存即失效」修复）：以存量条目为底，客户端提交的键覆盖，**未提交的键原样保留**。
+            //   旧实现 `nonCoreSkills[key] = normalizeSkillForSave(key, value)` 会用客户端对象整条覆盖，
+            //   编辑器不认识的字段（canonical_key / aliases / tree 子树 / engine_meta 扩展键…）被静默抹掉。
+            //   现改为 { ...prev, ...normalized }：payload 出现的键按客户端值覆盖；未出现的键一律保留。
+            const prevEntry = ((current.skills || {})[key] || {}) as Record<string, any>;
+            const normalized = normalizeSkillForSave(key, value);
+            const merged: Record<string, any> = { ...prevEntry, ...normalized };
+            // 映射层元字段「不允许被单次表单操作抹掉」：prev 有值、而客户端未传或显式传 null → 保留 prev。
+            for (const meta of PROTECTED_META_FIELDS) {
+              const clientVal = (value as any)?.[meta];
+              if (prevEntry[meta] !== undefined && (clientVal === undefined || clientVal === null)) {
+                merged[meta] = prevEntry[meta];
+                if (clientVal === null) {
+                  logger.warn({ msg: `[Glossary] 词条 ${key} 的 ${meta} 被请求清空，已忽略（映射层元字段不允许表单抹除）` });
+                }
+              }
+            }
+            nonCoreSkills[key] = merged;
           }
         }
 
@@ -606,7 +627,14 @@ router.get('/contract', (_req, res) => {
 // ★ S1：生成符合强契约的六段式草稿骨架（POST /hub-config 使用）
 // 默认注入引擎 _getUniversalFields 所需的全部字段，保证新建草稿即可被靶场引擎空安全解析。
 // ★ S1 / M03：草稿基准射程同样改查 DEFAULT_RANGE_BY_CATEGORY + 唯一一份历史兼容表，不再写第二份本地表。
-function generateHubDraft(body: any): any {
+// ★ P1-2 双槽收口（2026-12）：草稿的 cost / meta_ops 不再硬编码丢弃入参——
+//   双槽判定链是 ① cost.slots 优先 → ② meta_ops.dual_slot === true ? 2 : 1 → ③ 否则 1，
+//   若建草稿时把客户端已配的 slots / dual_slot 抹掉，新建的双槽词条会静默退回 1 槽。
+//   ★ 关键：slots 的兜底**必须复用 dual_slot**，绝不能无条件补 1 —— 否则 ① 命中后
+//     ② 的 dual_slot 回退永远走不到，只配 dual_slot:true 的草稿会被压回 1 槽。
+//   空 body 的「引擎判定结果」与改前一致（改前无 slots + dual_slot:false 也判 1 槽），
+//   仅把隐式值显式化为 slots:1；其余字段逐字段不变。
+export function generateHubDraft(body: any): any {
   const b = body || {};
   const name = b.name || '新技能草稿';
   const category = b.category || 'ranged';
@@ -614,6 +642,17 @@ function generateHubDraft(body: any): any {
   const targetScope = b.target_scope || 'single_enemy';
   const key = b.skill_key || b.key || ('skill_draft_' + Date.now().toString(36));
   const baseRange = DEFAULT_RANGE_BY_CATEGORY[category] ?? LEGACY_CATEGORY_RANGE[category] ?? 3;
+
+  // ── 槽位归一（单一判定链，与引擎 skillExecutor._resolveSkillSlots 同口径）──
+  const bCost = (b.cost && typeof b.cost === 'object') ? b.cost : {};
+  const bMeta = (b.meta_ops && typeof b.meta_ops === 'object') ? b.meta_ops : {};
+  const rawSlots = (bCost as any).slots;
+  // 合法性：必须是 >=1 的整数。0 / 负数 / 小数 / 字符串 / 布尔 一律视为「未提供」，
+  // 绝不原样写库（写库值只会是 resolvedSlots）。
+  const slotsValid = typeof rawSlots === 'number' && Number.isInteger(rawSlots) && rawSlots >= 1;
+  // ① 合法 cost.slots 优先 → ② dual_slot === true ? 2 : 1
+  const resolvedSlots = slotsValid ? (rawSlots as number) : (bMeta.dual_slot === true ? 2 : 1);
+
   const raw = {
     skill_key: key,
     name,
@@ -624,13 +663,19 @@ function generateHubDraft(body: any): any {
     base_damage: 0,
     // 六段式骨架
     timing: { trigger: 'active', phase: 'any' },
-    cost: { ap: 1, enforce: false, charges: 0, durability: 0, cooldown: 0, limit_scope: 'none' },
+    cost: {
+      ap: 1, enforce: false, charges: 0, durability: 0, cooldown: 0, limit_scope: 'none',
+      ...(bCost as any),
+      // ★ slots 必须在 ...bCost 之后显式赋值：否则 body 里的非法值（0/负数/小数/字符串）
+      //   会被展开覆盖回去，绕过归一。
+      slots: resolvedSlots,
+    },
     roll: { mode: 'none', generator: { method: 'flat', value: 0 }, segments: [] },
     target: { scope: targetScope, min_range: 1, max_range: baseRange },
     conditions: [],
     effects: [],
-    // L6 元层 & 阵营技占位（S7-S10 消费）
-    meta_ops: { unlock: [], permanent_disable: [], dual_slot: false },
+    // L6 元层 & 阵营技占位（S7-S10 消费）；meta_ops 透传，双槽不再被默认 false 覆盖
+    meta_ops: { unlock: [], permanent_disable: [], dual_slot: false, ...(bMeta as any) },
     faction_role: b.faction_role || null,
     _draft: true,
     _created_at: new Date().toISOString(),

@@ -463,7 +463,7 @@ class SkillExecutor {
      *   unlock: string[]            —— 施放本技能时「解锁」的其它技能 key（写入 unit._meta.unlocked_skills）
      *   requires_unlock: boolean     —— 本技能「需要」先被解锁（检查 unlocked_skills 是否含本 key），未含则拦截结算
      *   permanent_disable: boolean  —— 永久失效（被命中后写入 permanently_disabled_skills，永久拦截）
-     *   dual_slot: boolean          —— 双槽位（效果路由执行两遍）
+     *   dual_slot: boolean          —— 装配占 2 个技能槽（**不改变执行次数**，见 _resolveSkillSlots）
      * 缺失时全部取安全默认（空 / false / false / false），不影响既有行为。
      */
     _resolveMetaOps(uf) {
@@ -475,6 +475,24 @@ class SkillExecutor {
             permanent_disable: asBool(raw.permanent_disable),
             dual_slot: asBool(raw.dual_slot),
         };
+    }
+
+    /**
+     * ★ P1-2 双槽收口：装配槽位数（唯一判定入口，前端 SkillsEditor.skillSlots 与之一致）。
+     *   「双槽是装配规则，不是执行次数」——本函数只回答「占几个槽」，
+     *   **任何执行路径都不得用它去乘效果次数**（执行恒 1 次）。
+     * 判定顺序：① cost.slots 优先 → ② dual_slot === true ? 2 : 1 → ③ 否则 1。
+     * 绝不按名称字符串（如「（双槽）」）判断。
+     * @returns {number} 1 或 2（配置显式给其它正整数时按配置）
+     */
+    _resolveSkillSlots(uf) {
+        if (!uf) return 1;
+        const raw = uf.cost ? uf.cost.slots : null;
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) return Math.floor(n);
+        const meta = (uf.meta_ops || (uf.skill && uf.skill.meta_ops)) || {};
+        const dual = meta.dual_slot === true || meta.dual_slot === 'true' || meta.dual_slot === 1;
+        return dual ? 2 : 1;
     }
 
     /**
@@ -620,9 +638,11 @@ class SkillExecutor {
         if (metaOps.unlock && metaOps.unlock.length) {
             metaOps.unlock.forEach((k) => this._unlockSkill(unit, k));
         }
-        // [S5/S8 记录] dual_slot 双槽标记 + 阵营角色挂 _meta（供战斗发放/UI 回显）
+        // [S5/S8 记录] 装配槽位 + 阵营角色挂 _meta（供战斗发放/UI 回显）
+        // ★ 双槽是装配规则，不是执行次数——这里只记录「占几个槽」，绝不参与效果次数计算。
         unit._meta.faction_role = factionRole;
-        unit._meta.dual_slot = !!metaOps.dual_slot;
+        unit._meta.dual_slot = this._resolveSkillSlots(uf) > 1;
+        unit._meta.slots = this._resolveSkillSlots(uf);
         unit._meta.meta_ops = metaOps;
 
         // === Phase 18-A: 平铺条件评估 (ConditionEvaluator 泛化拦截) ===
@@ -825,6 +845,11 @@ class SkillExecutor {
         //   此前投掷的战报恒为「增伤+0」，与「易伤+5 / 机动-5」的真实效果完全脱节。
         if (segResult && segResult.messages && segResult.messages.length) {
             result.message = segResult.messages.join('；');
+        }
+        // ★ 2026-12-07：范围减益的实际命中数以 targets[] 为准 —— 骰分支文案只描述主目标的一次施加，
+        //   不追加本句会出现「文案说 1 个、实际命中 3 个」。仅对带 aoe 明细（本轮新增）的减益生效。
+        if (result && result.aoe && Number.isFinite(result.hit_count)) {
+            result.message = `${result.message || ''}；范围实际命中 ${result.hit_count} 个目标（覆盖 ${result.aoe.cells.length} 格）`;
         }
         if (segResult && segResult.failures && segResult.failures.length) {
             result.diagnostics = (result.diagnostics || []).concat(
@@ -1559,7 +1584,210 @@ class SkillExecutor {
             result.statusEffects_added = [statusInstance];
         }
 
+        // ★ 2026-12-07（用户裁决）减益类复数命中：
+        //   spread / aoe.radius / aoe_radius 任一 > 0 才进入范围路径；全为 0（狙击 / 阻碍 等
+        //   纯单目标减益）**一行不走**，行为与改造前逐字段一致（零回归保证）。
+        //   范围格由「与预览同一个内核枚举入口」给出（enumerateSkillHitCells），
+        //   绝不在本文件另写第二套六角数学 → 预览 shape_cells ≡ 结算命中格。
+        //
+        //   【取舍·主代理 2026-12-07 裁定】掷 1-3（易伤）与掷 4-6（机动-5）**都按范围命中**：
+        //   预览端点不掷真骰、恒按词条 aoe 画覆盖格，若 4-6 只打单体就变成
+        //   「预览 7 格 / 结算 1 格」，正是本批要消灭的那类不一致。
+        //   若将来改成单体，必须**同步让预览表现掷骰结果**，不能只改引擎这一侧。
+        //
+        //   【修 bug 不是改平衡】旧配置把 投掷 1-3 段的效果写成 target:"area_2"，
+        //   那是 effectExecutor.handleApplyStatus 里的第二套半径来源，且**不分敌我**：
+        //   实测会把邻格友军和施法者自己一起挂上易伤（快照 st:[{on:'damage_taken',v:5}]
+        //   挂在施法者身上即此证）。现改为 effect 只挂主目标、范围由本函数按内核格 +
+        //   target_filter 分发，旧行为（误伤友军/自身）随之消失。
+        //
+        //   【已知欠账】throw（英文双份）的 aoe.center 仍是画布绝对格 {8,8}，相对偏移 {−1,−1}，
+        //   其覆盖形状整体错一格（20×20 下实测 0 命中）；中心词条「投掷」center=null → 偏移 {0,0}
+        //   不受影响。按主代理要求本次不动 center。
+        const aoeRadius = this._debuffAoeRadius(uf, cfg);
+        if (aoeRadius > 0) {
+            const aoe = this._resolveDebuffAoeTargets(skillType, unit, target, uf, cfg, aoeRadius, context);
+            if (aoe) {
+                const aoeTargets = this._applyDebuffToAoeTargets(skillType, unit, uf, cfg, dice, aoe.targets);
+                result.targets = aoeTargets;
+                result.hit_count = aoeTargets.length;
+                result.aoe = {
+                    radius: aoeRadius,
+                    filter: aoe.filter,
+                    center: aoe.center,
+                    cells: aoe.cells,
+                    source: aoe.source,
+                };
+                result.log = (result.log || []).concat(
+                    `[范围] ${uf.label} 半径 ${aoeRadius} / 过滤 ${aoe.filter} → 覆盖 ${aoe.cells.length} 格、命中 ${aoeTargets.length} 个目标（格来源 ${aoe.source}）`,
+                );
+            }
+        }
+
         return result;
+    }
+
+    /**
+     * ★ 2026-12-07：减益范围半径（口径与预览 computePreviewFootprint 的 hasRadius 对齐）
+     * 取 aoe.spread / aoe.radius / 顶层 aoe_radius / 已归一化的 uf.aoe_radius 的最大正值。
+     * 注意：**不读** uf.aoe_range —— 该字段是历史重复项（投掷 aoe_range=2 与 aoe.spread 同义），
+     * 把它算进半径会让半径改动被旧字段反向拉回。
+     */
+    _debuffAoeRadius(uf, cfg) {
+        const aoe = (cfg && typeof cfg.aoe === 'object' && !Array.isArray(cfg.aoe)) ? cfg.aoe : null;
+        const raw = [
+            aoe ? Number(aoe.spread) : 0,
+            aoe ? Number(aoe.radius) : 0,
+            cfg ? Number(cfg.aoe_radius) : 0,
+            uf ? Number(uf.aoe_radius) : 0,
+        ];
+        let radius = 0;
+        for (const v of raw) if (Number.isFinite(v) && v > radius) radius = v;
+        return radius;
+    }
+
+    /**
+     * ★ 2026-12-07：减益范围「覆盖格 + 存活目标」解析（预览/结算唯一一份规则）
+     * - 原点：与预览一致 —— aoe_origin === 'target' 时取落点（context.targetCoord 优先，其次主目标），
+     *   否则取施法者。
+     * - 覆盖格：内核 enumerateSkillHitCells（与预览端点同函数同入参口径）；
+     *   内核不可用（dist 未构建 / 抛错）时按 _executeAreaSkill 的既有「靶心」兜底规则展开，
+     *   结算不中断，并在 source 里如实标注 legacy。
+     * - 目标：格内 ∩ 存活 ∩ target_filter（enemy 默认 / ally / all）∩ 排除施法者。
+     */
+    _resolveDebuffAoeTargets(skillType, unit, target, uf, cfg, radius, context) {
+        const targetCoord = context && context.targetCoord;
+        const landing = (uf.aoe_origin === 'target' && (targetCoord || target)) ? (targetCoord || target) : unit;
+        if (!landing || landing.q == null || landing.r == null) return null;
+        const origin = { q: Number(landing.q), r: Number(landing.r) };
+        if (!Number.isFinite(origin.q) || !Number.isFinite(origin.r)) return null;
+
+        const mapW = Number(context && context.map && context.map.width);
+        const mapH = Number(context && context.map && context.map.height);
+        const hasMap = Number.isFinite(mapW) && mapW > 0 && Number.isFinite(mapH) && mapH > 0;
+        const dir = (uf && Number(uf.aoe_dir) >= 1 && Number(uf.aoe_dir) <= 6) ? Number(uf.aoe_dir) : null;
+
+        let cells = null;
+        let source = 'kernel';
+        try {
+            const kq = require('@mecha/shared-kernel/combatQuery');
+            const res = kq.enumerateSkillHitCells(origin, cfg, dir, 0, hasMap ? { width: mapW, height: mapH } : null);
+            const raw = (res && Array.isArray(res.cells)) ? res.cells : null;
+            if (!raw) throw new Error('enumerateSkillHitCells 返回结构异常');
+            cells = raw.map((c) => ({ q: Number(c.q), r: Number(c.r) }))
+                .filter((c) => Number.isFinite(c.q) && Number.isFinite(c.r));
+        } catch (e) {
+            // 兜底：与 _executeAreaSkill 靶心分支同口径（aoe_center 相对偏移 + 六角距离 ≤ 半径 + 地图裁剪）
+            const off = (uf.aoe_center && typeof uf.aoe_center === 'object') ? uf.aoe_center : null;
+            const cq = origin.q + Number((off && off.q) || 0);
+            const cr = origin.r + Number((off && off.r) || 0);
+            const w = hasMap ? mapW : 20;
+            const h = hasMap ? mapH : 20;
+            cells = [];
+            for (let q = 0; q < w; q++) {
+                for (let r = 0; r < h; r++) {
+                    if (hexDistanceCoord({ q: cq, r: cr }, { q, r }) <= radius) cells.push({ q, r });
+                }
+            }
+            source = 'legacy';
+        }
+        if (!cells || !cells.length) return null;
+
+        const hitSet = new Set(cells.map((c) => `${c.q},${c.r}`));
+        const allUnits = (context && Array.isArray(context.allUnits)) ? context.allUnits : [];
+        const filter = String(uf.target_filter || uf.aoe_target_filter || 'enemy');
+        const casterId = (unit && (unit.id ?? unit.unitId) != null) ? String(unit.id ?? unit.unitId) : null;
+        const isAlive = (u) => {
+            const hp = (u.hp != null) ? Number(u.hp)
+                : (u.current_hp != null) ? Number(u.current_hp)
+                : (u.currentStats && u.currentStats.hp != null ? Number(u.currentStats.hp) : NaN);
+            return !Number.isFinite(hp) || hp > 0;
+        };
+
+        const targets = [];
+        allUnits.forEach((u) => {
+            if (!u || u.q == null || u.r == null) return;
+            const uid = (u.id ?? u.unitId);
+            if (casterId != null && String(uid) === casterId) {
+                if (!uf.include_caster) return;   // 硬约束：默认排除施法者自身
+            }
+            if (!isAlive(u)) return;
+            if (!hitSet.has(`${u.q},${u.r}`)) return;
+            if (filter === 'enemy' && u.faction === unit.faction) return;
+            if (filter === 'ally' && u.faction !== unit.faction) return;
+            targets.push(u);
+        });
+
+        return { cells, targets, filter, center: origin, source };
+    }
+
+    /**
+     * ★ 2026-12-07：把「原有的减益效果」施加到范围命中的每个目标。
+     * 效果参数来源（全部沿用词条自己的定义，不另造数值）：
+     *   ① 词条带 roll.segments[] 时：**只取本次掷骰命中段的** status 原子（投掷的易伤/机动减益）。
+     *      此时不再读 uf.effects —— configLoader.autoPromoteV1ToV2 会把所有 segments 的效果
+     *      无条件摊平进 effects[]，照读会让「1-3 的易伤」在掷 4-6 时也生效（骰分支门控失效）。
+     *   ② 无 roll.segments[] 时：词条顶层 effects[] 里带 applies_on 的 status 原子
+     *   ③ 无上述两项时：词条顶层 applies_on（结构化自动化减益）
+     * 用 _refreshOrAddStatus 写入：同 source+action_type+applies_on 只刷新不叠层，
+     * 故主目标即使已由骰分支结算过一次，也不会出现双份状态。
+     */
+    _applyDebuffToAoeTargets(skillType, unit, uf, cfg, dice, targets) {
+        const params = [];
+        const pushParam = (e) => {
+            if (!e || typeof e !== 'object') return;
+            if (!e.applies_on) return;
+            if (e.type && e.type !== 'status' && e.type !== 'apply_status') return;
+            params.push(e);
+        };
+        const rollV = dice ? dice.roll : 0;
+        const segs = (uf.roll && Array.isArray(uf.roll.segments)) ? uf.roll.segments : [];
+        if (segs.length) {
+            segs.forEach((s) => {
+                if (!s || !Array.isArray(s.effects)) return;
+                const lo = (s.lower != null) ? Number(s.lower) : -Infinity;
+                const hi = (s.upper != null) ? Number(s.upper) : Infinity;
+                if (!(rollV >= lo && rollV <= hi)) return;
+                s.effects.forEach(pushParam);
+            });
+        } else {
+            (Array.isArray(uf.effects) ? uf.effects : []).forEach(pushParam);
+            if (!params.length && uf.applies_on) pushParam({ ...uf, type: 'status' });
+        }
+
+        const out = [];
+        targets.forEach((tu) => {
+            const applied = [];
+            params.forEach((p) => {
+                const dur = Number(p.duration);
+                const paramUf = Object.assign({}, p);
+                if (Number.isFinite(dur) && dur > 0) paramUf.consumption = { mode: 'duration', duration: dur };
+                const inst = BuffManager.buildStatusInstance(skillType, paramUf);
+                _refreshOrAddStatus(tu, inst);
+                applied.push({
+                    status: inst.applies_on,
+                    action_type: inst.action_type,
+                    value: inst.value,
+                    stacks: 1,
+                    duration: (Number.isFinite(dur) && dur > 0) ? dur : 1,
+                    label: inst.label,
+                });
+            });
+            out.push({
+                unitId: (tu.id ?? tu.unitId),
+                q: tu.q,
+                r: tu.r,
+                finalDamage: 0,
+                // 网关多目标写回读 t.statusEffects（shape: {status,value,stacks,duration}）
+                statusEffects: applied.map((a) => ({ status: a.status, value: a.value, stacks: a.stacks, duration: a.duration })),
+                applied_effects: applied,
+                applied_count: applied.length,
+                message: applied.length
+                    ? applied.map((a) => `${a.label}${a.value > 0 ? '+' : ''}${a.value}`).join(' / ')
+                    : '无状态原子可施加',
+            });
+        });
+        return out;
     }
 
     _executePassiveSkill(skillType, unit, target, uf, cfg, dice, context) {
@@ -1605,7 +1833,7 @@ class SkillExecutor {
      * ★ 项9：按掷骰点数匹配 roll.segments 区间并结算内嵌 effects[]
      * @param {number} rollV 掷骰点数 V
      * 命中 lower<=V<=upper 的 Segment，将其 effects[] 经 effectExecutor.executeSync 遍历结算。
-     * [项5] dual_slot/cost.slots===2 时效果路由执行两遍。
+     * [项5] 双槽是装配规则，不是执行次数：段内 effects 恒执行 1 次。
      * [项6] 扫描 effects 中 permanent_disable_target，将目标 skill_key 写入 permanently_disabled_skills。
      * 返回 { applied, log } 供调用方并入战报。
      */
@@ -2014,7 +2242,8 @@ class SkillExecutor {
         //   供上层合并进 result.targets，是 AOE 分支伤害落地的唯一通道。
         const out = { applied: 0, log: [], messages: [], failures: [], disabled: [], triggered: true, allOrNothingFailed: false, segmentDamage: 0, targets: [] };
         if (!uf.roll || !Array.isArray(uf.roll.segments) || !uf.roll.segments.length) return out;
-        const dualSlot = !!(uf.meta_ops && uf.meta_ops.dual_slot) || (uf.cost && uf.cost.slots === 2);
+        // ★ 双槽是装配规则，不是执行次数：段内 effects 恒执行 1 次，
+        //   cost.slots / dual_slot 只影响「占几个技能槽」（见 _resolveSkillSlots），此处不读。
         // ★ 阶段一 A/B：Segment 匹配支持两种描述
         //   - 若 segment 声明 points（离散点/数组/区间，复用 BranchEvaluator.pointMatches），优先按 points 判定；
         //   - 否则回退到 lower/upper 闭区间（原有语义）。两者可并存：有 points 用 points，无则区间。
@@ -2058,30 +2287,28 @@ class SkillExecutor {
         };
         for (const seg of matched) {
             if (!seg.effects || !seg.effects.length) continue;
-            const routes = dualSlot ? 2 : 1;
+            // ★ 双槽是装配规则，不是执行次数：恒执行 1 次（旧实现 routes = dualSlot ? 2 : 1 已删除）
             const segTag = `[段 ${seg.lower != null ? seg.lower + '-' + seg.upper : 'pts:' + JSON.stringify(seg.points || [])} ${seg.label || ''}]`;
             let okCount = 0, failCount = 0;
-            for (let r = 0; r < routes; r++) {
-                const res = effectExecutor.executeSync(seg.effects, fxCtx);
-                const items = (res && res.applied) || [];
-                out.applied += items.length;
-                // ★ 2026-12-01 零静默贯通：每个效果的成败与语义逐条进入战报日志，
-                //   不再把 applied 压成「结算 N 个效果」的一句数量话术。
-                items.forEach((it) => {
-                    if (it.success === false) {
-                        failCount++;
-                        const reason = it.reason || 'unknown';
-                        out.failures.push({ segment: seg.label || '', type: it.type, reason });
-                        out.log.push(`${segTag} 效果 ${it.type} 失败：${reason}`);
-                    } else {
-                        okCount++;
-                        if (it.message) {
-                            out.messages.push(it.message);
-                            out.log.push(`${segTag} ${it.message}`);
-                        }
+            const res = effectExecutor.executeSync(seg.effects, fxCtx);
+            const items = (res && res.applied) || [];
+            out.applied += items.length;
+            // ★ 2026-12-01 零静默贯通：每个效果的成败与语义逐条进入战报日志，
+            //   不再把 applied 压成「结算 N 个效果」的一句数量话术。
+            items.forEach((it) => {
+                if (it.success === false) {
+                    failCount++;
+                    const reason = it.reason || 'unknown';
+                    out.failures.push({ segment: seg.label || '', type: it.type, reason });
+                    out.log.push(`${segTag} 效果 ${it.type} 失败：${reason}`);
+                } else {
+                    okCount++;
+                    if (it.message) {
+                        out.messages.push(it.message);
+                        out.log.push(`${segTag} ${it.message}`);
                     }
-                });
-            }
+                }
+            });
             for (const ef of seg.effects) {
                 if (ef && ef.permanent_disable_target && target) {
                     target._meta = target._meta || {};
@@ -2092,7 +2319,7 @@ class SkillExecutor {
                     out.disabled.push(ef.permanent_disable_target);
                 }
             }
-            out.log.push(`${segTag} 结算 ${seg.effects.length} 个效果（成功 ${okCount} / 失败 ${failCount}）${dualSlot ? ' ×2(双槽)' : ''}`);
+            out.log.push(`${segTag} 结算 ${seg.effects.length} 个效果（成功 ${okCount} / 失败 ${failCount}）`);
         }
         // ★ 阶段二 C：汇流所需——Segment 内 damage 效果的真实管线伤害累计值。
         out.segmentDamage = fxCtx.segDamageAccum || 0;
@@ -2112,33 +2339,31 @@ class SkillExecutor {
         const segLog = [];
         let segApplied = 0;
         let permanentDisableTarget = null;
-        const dualSlot = !!(uf.meta_ops && uf.meta_ops.dual_slot) || (uf.cost && uf.cost.slots === 2);
+        // ★ 双槽是装配规则，不是执行次数：段内 effects 恒执行 1 次，
+        //   cost.slots / dual_slot 只影响「占几个技能槽」（见 _resolveSkillSlots），此处不读。
         if (uf.roll && Array.isArray(uf.roll.segments) && uf.roll.segments.length) {
             const matched = uf.roll.segments.filter((s) => roll >= s.lower && roll <= s.upper);
             const fxCtx = { unit, target, source: unit, skillType, targetUnit: target };
             for (const seg of matched) {
                 if (!seg.effects || !seg.effects.length) continue;
-                const routes = dualSlot ? 2 : 1; // [项5] 双槽：效果路由执行两遍
-                for (let r = 0; r < routes; r++) {
-                    const res = effectExecutor.executeSync(seg.effects, fxCtx);
-                    const items = (res && res.applied) || [];
-                    segApplied += items.length;
-                    // ★ 2026-12-01 零静默贯通：分支路径同样逐条透出成败与语义
-                    items.forEach((it) => {
-                        if (it.success === false) {
-                            segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] 效果 ${it.type} 失败：${it.reason || 'unknown'}`);
-                        } else if (it.message) {
-                            segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] ${it.message}`);
-                        }
-                    });
-                    // [项6] 扫描 permanent_disable_target：写入目标永久失效列表
-                    for (const ef of seg.effects) {
-                        if (ef && ef.permanent_disable_target) {
-                            permanentDisableTarget = ef.permanent_disable_target;
-                        }
+                const res = effectExecutor.executeSync(seg.effects, fxCtx);
+                const items = (res && res.applied) || [];
+                segApplied += items.length;
+                // ★ 2026-12-01 零静默贯通：分支路径同样逐条透出成败与语义
+                items.forEach((it) => {
+                    if (it.success === false) {
+                        segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] 效果 ${it.type} 失败：${it.reason || 'unknown'}`);
+                    } else if (it.message) {
+                        segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] ${it.message}`);
+                    }
+                });
+                // [项6] 扫描 permanent_disable_target：写入目标永久失效列表
+                for (const ef of seg.effects) {
+                    if (ef && ef.permanent_disable_target) {
+                        permanentDisableTarget = ef.permanent_disable_target;
                     }
                 }
-                segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] 结算 ${seg.effects.length} 个效果${dualSlot ? ' ×2(双槽)' : ''}`);
+                segLog.push(`[段 ${seg.lower}-${seg.upper} ${seg.label || ''}] 结算 ${seg.effects.length} 个效果`);
             }
         }
         if (permanentDisableTarget && target) {
@@ -2167,7 +2392,9 @@ class SkillExecutor {
             status_effects: [],
             log: [`投骰=${roll} 命中分支 ${hits.length} 个`].concat(ectx.log).concat(segLog),
             segment_effects_applied: segApplied,
-            dual_slot: dualSlot,
+            // 装配槽位（只表示占几个槽，与执行次数无关）
+            slots: this._resolveSkillSlots(uf),
+            dual_slot: this._resolveSkillSlots(uf) > 1,
         };
 
         if (hits.length === 0) {

@@ -19,6 +19,8 @@
  * 离线逐格比对。真实 `/attack` 端到端链路（M25）需第二波接服务后启用：
  * 仅当设置环境变量 BATTLE_API_BASE 时才额外尝试真实链路，调用失败明确
  * 打印 SKIP（不计入通过、不阻断门禁）；通了则做一次真实逐格断言。
+ * ⚠ 该分支当前**不可能通**（URL 缺 battleId，必 404），M25 真实链路未验收，
+ *   详见本文件 D 段「★★★ 欠账留痕（M25）」注释。
  *
  * 用法：node scripts/preview-settlement-parity.test.mjs [--verbose]
  * 退出码：0 全绿；1 逐格不相等
@@ -307,6 +309,19 @@ if (!Q || typeof Q.computeHitCells !== 'function' || typeof Q.parseDirection !==
 
 // ---------------------------------------------------------------
 // D. 真实端到端链路（可选，第二波接服务后启用）
+// ---------------------------------------------------------------
+//
+// ★★★ 欠账留痕（M25）— 请先读完再信这个分支的绿灯 ★★★
+// 1) 本分支拼的 URL 是 `${BATTLE_API_BASE}/attack`，它**从来打不通**：
+//    真实路由是 POST /api/combat/:battleId/attack，需要 battleId 路径段，
+//    而下面 payload 里既没有 battleId、路径也没拼它。
+// 2) 因此本分支自落地起**长期未真实执行**：默认不设 BATTLE_API_BASE → 走
+//    下方 else 打印 SKIP 并退出 0；即便设了，也必然 404 → 落 catch → SKIP。
+//    它从来没有真正跑过一次逐格断言，历史绿灯都是 SKIP 撑出来的。
+// 3) 【M25 · 真实链路端到端】至今**仍未验收**。修复需要一套可复现 fixture
+//    （建局 → 部署 → 定向布阵 → 打一发 → 取命中格），属独立任务。
+//    当前「预览 ≡ 内核 ≡ 结算」由进程内脚本 scripts/preview-triple-parity.test.mjs
+//    焊住（算法层），真实 HTTP 这层仍是缺口 —— 不要把这个分支当已验收。
 // ---------------------------------------------------------------
 if (process.env.BATTLE_API_BASE) {
   const base = String(process.env.BATTLE_API_BASE).replace(/\/+$/, '')

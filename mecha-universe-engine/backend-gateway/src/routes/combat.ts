@@ -13,7 +13,7 @@
 
 import { Router, Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validateBody.js';
 import { BattlefieldMapContract } from '@mecha/shared-kernel';
 import { z } from 'zod';
@@ -30,8 +30,9 @@ import {
   isUnitAlive,
   TURN_ROLES,
   LEGACY_FACTION_TO_ROLE,
+  DEFAULT_ACTION_POINTS,
 } from '../battleStateFactory.js';
-import { BattlePhase, ReviewStatus, GenerationStatus } from '@mecha/shared-kernel';
+import { BattlePhase, ReviewStatus, GenerationStatus, UserRole } from '@mecha/shared-kernel';
 import {
   saveBattleSnapshot,
   loadBattleSnapshot,
@@ -40,11 +41,19 @@ import {
   reconcileBattle,
 } from '../combatSnap.js';
 import type { BattleState, BattleUnit, HexCoord, UnitStats } from '@mecha/shared-kernel';
-import { getSkillRangeFields, resolveSkillCategory } from '@mecha/shared-kernel';
+import { getSkillRangeFields, resolveSkillCategory, enumerateSkillHitCells } from '@mecha/shared-kernel';
 import { getSkillExecutor, getEffectExecutor, getEquipmentDurabilityManager } from '../combatBridge.js';
 import { logger } from '../utils/logger.js';
-import { pickUnitId } from '../utils/combatId.js';
+import { pickUnitId, pickId } from '../utils/combatId.js';
 import { sanitizeSkillContext, normalizeAoeDir } from '../utils/skillDto.js';
+// ★ P0-3：战斗态视角裁切唯一出口 + 柔性鉴权（/state 无 token 按观众放行，无效 token 仍 401）
+import {
+  isUnitStealthed,
+  resolveStateViewer,
+  serializeStateForViewer,
+  viewerCanSeeUnit,
+} from '../utils/combatStateView.js';
+import { authenticateOptional } from '../utils/optionalAuth.js';
 import { createRequire } from 'module';
 
 // ★ M04 跨路由断言：/attack 与 /skill 都必须能把前端显式方向 1–6 透传到引擎 context.aoe_dir。
@@ -333,8 +342,15 @@ function applyNewRoundEffects(battle: BattleState): void {
   } catch (e2) { logger.error({ msg: `[defend/clear] ${ JSON.stringify((e2 as any)?.message) }` }); }
 }
 
-/** 推进到下一个「有存活棋子」的角色；跨过末尾则进入新一轮（重置行动点） */
-function advanceTurn(battle: BattleState): { isNewRound: boolean } {
+/**
+ * 推进到下一个「有存活棋子」的角色；跨过末尾则进入新一轮（重置行动点）。
+ *
+ * ★ P0-5（2026-12 修正）：欠债的消费**收敛进本函数**——推进完就立刻按单位清算
+ *   （见 skipDebtTurns）。历史上只有 /end-turn 一个消费点，AI 阵营推进（runAiTurn）
+ *   与全员待机自动推进（maybeAutoAdvance）两条路径都不消费，nextTurnSkip 会一直残留。
+ *   现在三条路径共用同一出口，不再各自漏接。
+ */
+function advanceTurn(battle: BattleState): { isNewRound: boolean; skippedUnits: string[] } {
   const order = (battle.factionTurnOrder && battle.factionTurnOrder.length)
     ? battle.factionTurnOrder
     : ([...TURN_ROLES] as string[]);
@@ -355,11 +371,60 @@ function advanceTurn(battle: BattleState): { isNewRound: boolean } {
       battle.turn = (battle.turn || 0) + 1;
       for (const u of getRoleUnits(battle, role)) {
         (u as unknown as { standby?: boolean }).standby = false;
+        // 上一轮「欠债跳过」标记随新回合作废（本回合是否有债见下方 skipDebtTurns 重新判定）
+        (u as unknown as { debtSkipActive?: boolean }).debtSkipActive = false;
       }
-      return { isNewRound };
+      // 结算本单位回合的奇袭代价（按单位跳过，见 skipDebtTurns 注释）
+      const debt = skipDebtTurns(battle);
+      return { isNewRound, skippedUnits: debt.skippedUnits };
     }
   }
-  return { isNewRound: false };
+  return { isNewRound: false, skippedUnits: [] };
+}
+
+/**
+ * ★ P0-5 奇袭代价「跳过**该单位**自己的下回合」的消费实现（按单位跳过）。
+ *
+ * 语义（2026-12 修正，team-lead 裁定）：旧实现是「阵营内任一单位欠债 → **整个阵营**被跳过」，
+ *   同阵营无辜单位的回合会被一起吞掉，与词条设计 §10.2「跳过自己的下个回合」不符。
+ *   新口径只剥夺**欠债单位自身**的本轮行动权：
+ *     ① action_points 全清零 → /move（NO_MOVE_AP）、/attack（NO_ATTACK_AP）的 AP 门控自然拦下；
+ *     ② standby = true → 同阵营其他单位照常行动，全员待机时 maybeAutoAdvance 照常跳轮；
+ *     ③ debtSkipActive = true → AI 路径用 force+skipConsume 绕过 AP 门控，必须显式认这个标记
+ *        （见 runAiTurn 的循环头）。
+ *   本函数不再推进回合（旧实现会 advanceTurn，导致 skip 与 advance 纠缠）；
+ *   它由 advanceTurn 在切换到新阵营后统一调用，/end-turn、runAiTurn、maybeAutoAdvance 三条
+ *   路径因此共用同一消费点。
+ */
+function skipDebtTurns(battle: BattleState): { skippedUnits: string[] } {
+  const skippedUnits: string[] = [];
+  const role = battle.activeFaction;
+  if (!role) return { skippedUnits };
+  for (const u of getRoleUnits(battle, role) as any[]) {
+    if ((u as any).nextTurnSkip !== true) continue;
+    // ① 只跳过欠债单位自己：**全部**行动点清零（MOVE/ATTACK/DEFEND，保留键形状，
+    //    不新增字段）—— 只清 MOVE/ATTACK 会留下 DEFEND，等于"还能防御"，不算跳过整个回合。
+    const ap: Record<string, number> = { ...(u.action_points || {}) };
+    for (const k of Object.keys(ap)) ap[k] = 0;
+    u.action_points = ap; // AP-WRITE:debt-zero 奇袭代价：整回合跳过（清零，不增补）
+    // ② 标记待机，使「同阵营全员欠债」时自动跳轮通道仍然生效
+    (u as any).standby = true;
+    // ③ AI 路径（force + skipConsume 绕过 AP）唯一能识别的跳过标记
+    (u as any).debtSkipActive = true;
+    (u as any).nextTurnSkip = false;          // 一次性：消费即清
+    (u as any).surpriseDebtLock = false;      // 回合被跳过后解锁，允许下次再响应奇袭
+    (u as any).nextTurnMovePenalty = 0;       // 红骰惩罚随本回合一起作废
+    skippedUnits.push(String((u as any).unitId ?? (u as any).id ?? ''));
+  }
+  if (skippedUnits.length > 0) {
+    appendCombatLog(battle, {
+      type: 'surprise_debt_skip',
+      units: skippedUnits,
+      faction: String(role),
+      message: `奇袭代价：${skippedUnits.length} 个单位跳过本回合行动`,
+    });
+  }
+  return { skippedUnits };
 }
 
 /**
@@ -435,6 +500,8 @@ async function runAiTurn(battle: BattleState, role: string, depth: number = 0): 
     const units = getRoleUnits(battle, role).filter((u: any) => isUnitAlive(u));
     for (const unit of units) {
       if (!isUnitAlive(unit)) continue;
+      // ★ P0-5：欠债单位本回合被跳过（AI 用 force+skipConsume 绕过 AP 门控，必须显式认标记）
+      if ((unit as any).debtSkipActive === true) continue;
       let acted = true;
       let guard = 0;
       while (acted && guard < 4) {
@@ -630,7 +697,8 @@ function evaluatePassives(unit: any, battle: any): any[] {
     firedKeys.add(String(skillKey));
     logs.push({
       type: 'passive_triggered',
-      unit_id: unit.id,
+      // ★ P0 修复：unit 是 BattleUnit（主键 unitId），没有 id → 此前日志 unit_id 恒 undefined
+      unit_id: (unit as any).unitId ?? (unit as any).id,
       unit_name: unit.name,
       skill_key: String(skillKey),
       skill_name: skill.name || String(skillKey),
@@ -984,12 +1052,25 @@ function applyHpDelta(bu: any, delta: number, maxHp?: number): number {
   return next;
 }
 
-/** 战斗态对外视图：units（Map）→ 数组，便于前端消费；未找到返回 null。 */
-function getStateView(battleId: string): any {
-  const b = requireBattle(battleId);
-  if (!b) return null;
-  const units = b.units instanceof Map ? Array.from(b.units.values()) : (b.units || []);
-  return { ...b, units };
+/**
+ * ★ P0-3：战斗态对外视图的**唯一出口**（取代原 getStateView）。
+ *
+ * 四个 state 出口必须全部走本函数，禁止各处自行拼 units：
+ *   ① GET  /api/combat/:battleId/state
+ *   ② POST /api/combat/:battleId/attack          （响应体 state）
+ *   ③ POST /api/combat/:battleId/stealth         （响应体 state）
+ *   ④ POST /api/combat/:battleId/move            （移动伏击中断分支 state）
+ *
+ * 视角由 JWT 推导（resolveStateViewer），绝不从 query/body 取：
+ *   dominator / referee → 上帝视角；本局某阵营指挥 → 该阵营视角；其余/无 token → 观众。
+ * 裁切与破隐共用 isUnitStealthed(unit)，隐匿口径唯一。
+ *
+ * @param battle 战局（内存态）
+ * @param req    当前请求（仅取 req.auth；缺失即观众）
+ */
+function stateViewFor(battle: any, req?: Request): any {
+  const viewer = resolveStateViewer(battle, (req as any)?.auth);
+  return serializeStateForViewer(battle, viewer, { serializeSurprise: serializePending });
 }
 
 // ============================================
@@ -1783,9 +1864,15 @@ router.post('/api/combat/:battleId/pending-units', authenticate, validateBody(z.
 
 /**
  * GET /api/combat/:battleId/state
- * 拉取完整战局状态快照
+ * 拉取战局状态快照（★ P0-3：鉴权 + 视角裁切）
+ *
+ * 鉴权口径（authenticateOptional）：
+ *   - 无 token      → 放行，按「观众」裁切（只拿非隐匿单位）
+ *   - 有效 token    → 按身份裁切（dominator/referee 全量；本局阵营指挥 = 自家隐匿 + 全场非隐匿）
+ *   - 无效/过期 token → 401（不降级为观众，防伪造探测）
+ * 视角只由 JWT 推导，**不接受** ?viewer= / ?userId= 之类的 query 覆盖。
  */
-router.get('/api/combat/:battleId/state', (req: Request, res: Response) => {
+router.get('/api/combat/:battleId/state', authenticateOptional, (req: Request, res: Response) => {
   const battleId = req.params.battleId;
   const battle = requireBattle(battleId);
 
@@ -1797,43 +1884,13 @@ router.get('/api/combat/:battleId/state', (req: Request, res: Response) => {
   // D3 兜底：清除过期僵尸 pending（timer 未触发时的双保险）
   reapStalePending(battle);
 
-  // 序列化 Map → 普通对象供 JSON 传输
-  const unitsObj: Record<string, any> = {};
-  for (const [id, unit] of battle.units) {
-    const u: any = { ...unit };
-    // 展开 Royroy 状态为前端既有顶层字段（royroy_deployed / royroy_q / royroy_r / royroy_status）
-    if (unit.royroy) {
-      u.royroy_deployed = unit.royroy.deployed;
-      u.royroy_q = unit.royroy.q;
-      u.royroy_r = unit.royroy.r;
-      u.royroy_status = unit.royroy.status;
-    }
-    unitsObj[id] = u;
-  }
-
-  res.json({
-    id: battle.id,
-    phase: battle.phase,
-    turn: battle.turn,
-    activeUnitId: battle.activeUnitId,
-    units: unitsObj,
-    map: battle.map,
-    log: battle.log,
-    startedAt: battle.startedAt,
-    // 阶段二规则：阵营轮转状态（前端据此高亮当前阵营、门控操作）
-    factionTurnOrder: battle.factionTurnOrder || [],
-    factionRoles: battle.factionRoles || {},
-    activeFaction: battle.activeFaction || '',
-    activeFactionIndex: battle.activeFactionIndex || 0,
-    round: battle.round || 1,
-    // 任务 4.3：奇袭中断状态（前端轮询，10s 倒计时 deadline 驱动 QTE）
-    surprise: (battle as any).pendingSurprise ? serializePending((battle as any).pendingSurprise) : null,
-  });
+  // ★ 唯一出口：视角裁切 + Map→Record 序列化（含 pendingSurprise 的可见性过滤）
+  res.json(stateViewFor(battle, req));
 });
 
 /**
  * POST /api/combat/:battleId/initialize
- * 初始化战局快盒 — 所有单位注入 action_points = { MOVE: 1, ATTACK: 1 }
+ * 初始化战局快盒 — 所有单位注入 action_points = { MOVE: 1, ATTACK: 2, DEFEND: 1 }
  */
 router.post('/api/combat/:battleId/initialize', authenticate, (req: Request, res: Response) => {
   const battleId = req.params.battleId;
@@ -1905,7 +1962,7 @@ router.post('/api/combat/:battleId/initialize', authenticate, (req: Request, res
 
   battleStore.set(battleId, battle);
 
-  logger.info({ msg: `[Gateway:3006] [BATTLE INIT] 战局 ${battleId} 已初始化，${units.length} 个单位就位 | action_points: { MOVE: 1, ATTACK: 1 }` });
+  logger.info({ msg: `[Gateway:3006] [BATTLE INIT] 战局 ${battleId} 已初始化，${units.length} 个单位就位 | action_points: { MOVE: 1, ATTACK: 2, DEFEND: 1 }` });
 
   res.json({
     success: true,
@@ -1917,49 +1974,86 @@ router.post('/api/combat/:battleId/initialize', authenticate, (req: Request, res
 
 /**
  * POST /api/combat/:battleId/action-points/consume
- * 消耗单位行动点 (MOVE / ATTACK / 自定义)
+ *
+ * ★ M38（用户裁决 2026-12-07）：本接口**保留**，但定位改为「裁判改写通道」，不是玩家接口。
+ *   用途：遇到特殊局面，裁判可跳过核心计算程序，直接对战场上任意机体（含敌方）的战术数值
+ *        手动增减。当前覆盖**行动点**；HP / 装备耐久余额同属这条通道的后续扩展项（尚未施工）。
+ *   三条纪律（缺一不可）：
+ *     ① 身份：只认 referee（裁判）/ dominator（主宰）。未登录 401，玩家 403 —— 严禁再退回只挡未登录。
+ *     ② 双向：amount 正数 = 扣减，负数 = 回补（回补同样受上限钳制，不是无限加）。
+ *     ③ 上限 = 该单位**登场时**的行动点（action_points_initial），下限 0。
+ *        绝不允许借裁判通道把行动力堆到超过出场值。
+ *   审计：每次改写都落 logger（操作者 / 单位 / 桶 / 改前改后），事后可追。
+ *   铁律：**不得**被任何常规动作链路当作扣点手段 —— 常规扣点一律走各自结算处的 consumeActionPoint。
  */
-router.post('/api/combat/:battleId/action-points/consume', authenticate, (req: Request, res: Response) => {
-  const { battleId } = req.params;
-  const { unitId, action, amount = 1 } = req.body;
+router.post(
+  '/api/combat/:battleId/action-points/consume',
+  authenticate,
+  requireRole(UserRole.REFEREE, UserRole.DOMINATOR),
+  (req: Request, res: Response) => {
+    const { battleId } = req.params;
+    const { unitId, action, amount = 1 } = req.body;
 
-  const battle = requireBattle(battleId);
-  if (!battle) {
-    res.status(404).json({ error: 'BATTLE_NOT_FOUND' });
-    return;
-  }
+    const battle = requireBattle(battleId);
+    if (!battle) {
+      res.status(404).json({ error: 'BATTLE_NOT_FOUND' });
+      return;
+    }
 
-  const unit = battle.units.get(unitId);
-  if (!unit) {
-    res.status(404).json({ error: 'UNIT_NOT_FOUND' });
-    return;
-  }
+    const unit = battle.units.get(unitId);
+    if (!unit) {
+      res.status(404).json({ error: 'UNIT_NOT_FOUND' });
+      return;
+    }
 
-  const success = consumeActionPoint(unit, action, amount);
+    const key = String(action ?? '');
+    const knownKeys = Object.keys({ ...DEFAULT_ACTION_POINTS, ...(unit.action_points || {}) });
+    if (!key || !knownKeys.includes(key)) {
+      res.status(400).json({
+        error: 'INVALID_ACTION',
+        message: `未知的行动点类型 ${key || '(空)'}，本局可用：${knownKeys.join(' / ')}`,
+      });
+      return;
+    }
+    const delta = Number(amount);
+    if (!Number.isFinite(delta) || delta === 0) {
+      res.status(400).json({
+        error: 'INVALID_AMOUNT',
+        message: `amount 必须是非零数字（正数扣减 / 负数回补），收到 ${String(amount)}`,
+      });
+      return;
+    }
 
-  if (!success) {
-    res.json({
-      success: false,
-      unitId,
-      action,
-      remaining: unit.action_points[action] ?? 0,
-      message: `${action} 行动点不足`,
+    // 上限：登场值（老战局缺该字段 → 回退默认值，绝不回退到「当前值」以免把上限锁死）
+    const ceilRaw = unit.action_points_initial?.[key] ?? DEFAULT_ACTION_POINTS[key] ?? 0;
+    const ceil = Number(ceilRaw);
+    const before = Number(unit.action_points?.[key] ?? 0);
+    const after = Math.min(ceil, Math.max(0, before - delta));
+    unit.action_points = { ...(unit.action_points || {}), [key]: after }; // AP-WRITE:referee
+
+    logger.info({
+      msg: `[REFEREE][M38] 行动点改写 战局 ${battleId} 单位 ${unitId} ${key} ${before} → ${after}`
+        + `（请求 ${delta > 0 ? '扣' : '补'} ${Math.abs(delta)}，上限 ${ceil}）`
+        + ` 操作者 ${(req as any).auth?.username ?? (req as any).auth?.userId ?? '?'}`
+        + `(${(req as any).auth?.role ?? '?'})`,
     });
-    return;
-  }
 
-  logger.info({ msg: `[Gateway:3006] [ACTION POINT] ${unitId} 消耗 ${action} ×${amount} | 剩余: ${JSON.stringify(unit.action_points)}` });
+    battleStore.set(battleId, battle); // 触发实时推送：裁判改写立即同步给所有客户端
 
-  battleStore.set(battleId, battle); // 触发实时推送：行动点强制消耗
-
-  res.json({
-    success: true,
-    unitId,
-    action,
-    consumed: amount,
-    remaining: unit.action_points,
-  });
-});
+    res.json({
+      success: true,
+      unitId,
+      action: key,
+      // consumed 沿用旧字段名（正数=扣减量，负数=回补量），兼容既有调用方；clamped 表示是否被上下限吃掉
+      consumed: delta,
+      before,
+      remaining: unit.action_points,
+      ceiling: ceil,
+      clamped: before - delta !== after,
+      by: 'referee',
+    });
+  },
+);
 
 /**
  * GET /api/combat/:battleId/action-points/:unitId
@@ -1990,7 +2084,7 @@ router.get('/api/combat/:battleId/action-points/:unitId', (req: Request, res: Re
 
 /**
  * POST /api/combat/:battleId/end-turn
- * 结束回合：重置所有单位行动点为 { MOVE: 1, ATTACK: 1 }
+ * 结束回合：重置所有单位行动点为 { MOVE: 1, ATTACK: 2, DEFEND: 1 }
  */
 router.post('/api/combat/:battleId/end-turn', authenticate, (req: Request, res: Response) => {
   const { battleId } = req.params;
@@ -2025,7 +2119,20 @@ router.post('/api/combat/:battleId/end-turn', authenticate, (req: Request, res: 
   // 角色制轮转：迁移旧模型 + 跳过空角色 + 跨末尾进入新一轮
   ensureTurnModel(battle);
   const endedFaction = battle.activeFaction; // 记录刚结束的阵营，回合末清除其 Buff
+  // ★ P0-5 奇袭代价消费点：advanceTurn 内部已调用 skipDebtTurns（按单位跳过），
+  //   此处只做日志；adv.skippedUnits 即本轮被跳过行动的单位。
   const adv = advanceTurn(battle);
+  if (adv.skippedUnits.length > 0) {
+    logger.info({ msg: `[Gateway:3006] [SURPRISE DEBT] 战局 ${battleId} 跳过欠债单位回合: ${adv.skippedUnits.join(',')}` });
+  }
+  // 若新阵营的存活单位**全员**被欠债跳过（全部 standby），沿用既有「全员待机自动跳轮」通道
+  //   继续推进到下一个能动的阵营；maybeAutoAdvance 内部自处理新一轮副作用（不重复 applyNewRoundEffects）。
+  {
+    const maxHops = Math.max(1, (battle.factionTurnOrder || []).length) * 2;
+    for (let hop = 0; hop < maxHops; hop++) {
+      if (!maybeAutoAdvance(battle)) break;
+    }
+  }
   // Phase E：on_action_order_changed 点火（行动序切换后）—— 供行动债/结算序反应器接管
   fireReaction('on_action_order_changed', {
     battleState: battle,
@@ -2033,14 +2140,14 @@ router.post('/api/combat/:battleId/end-turn', authenticate, (req: Request, res: 
     newTurn: battle.turn,
     advanceResult: adv,
   });
-  // 任务 4.3 D5：跨回合 AP 债务扣减（advanceTurn 已重置 AP，此处仅扣 1 点 ATTACK + 解锁，不叠加）
+  // 回合末清账（原「扣 1 点 ATTACK」的 nextTurnApPenalty 通道已删除）：
+  //   ① 红骰机动惩罚是一次性的，到自己回合末即失效（未移动也不跨回合留存）；
+  //   ② 解除奇袭债锁，允许下次再触发奇袭。
   if (endedFaction) {
     for (const u of battle.units.values()) {
-      if (u.faction === endedFaction && (u as any).nextTurnApPenalty && (u as any).nextTurnApPenalty > 0) {
-        consumeActionPoint(u, 'ATTACK', 1);
-        (u as any).nextTurnApPenalty = 0;
-        (u as any).surpriseDebtLock = false;
-      }
+      if (u.faction !== endedFaction) continue;
+      (u as any).nextTurnMovePenalty = 0;
+      (u as any).surpriseDebtLock = false;
     }
   }
   // 回合末清除：对被结束阵营的单位 tick Buff（本功能机动 Buff + 既有 defense/attack Buff 一并清理，拔出萝卜带出泥）
@@ -2319,7 +2426,42 @@ function getEquipmentAttackStat(casterUnit: any, skillSlot: any, isRanged: boole
   return total;
 }
 
-router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
+// ============================================
+/** 词条解析（与 /skill 既有口径一致：key → canonical_key → 单位自带技能副本） */
+function resolveSkillGlossaryEntry(skillKey: any, skillId: any, casterBattleUnit: any): any {
+  const skills: Record<string, any> = (getGlossaryConfig()?.skills || {}) as Record<string, any>;
+  const owned = (casterBattleUnit?.skills || []).find(
+    (s: any) => s && (s.id === skillKey || s.key === skillKey || s.skill_key === skillKey || s.id === skillId),
+  );
+  return skills[skillKey]
+    || (owned && (skills[owned.key] || skills[owned.canonical_key]))
+    || owned
+    || null;
+}
+
+/**
+ * ★ M40（用户裁决 2026-12-07）：「**AP 以配置为准**」。
+ *
+ * 背景：文档里的 AP 列是项目后期才补的，配置里的 ap_cost 才是早期就存在的口径，
+ *   两者长期不同源。用户裁定以**配置**为准，文档让位（历史冲突已作废）。
+ *
+ * 因此这里**不再有白名单、不再有"哪三条特殊"**：
+ *   · 配置写几分就扣几分（cost.ap 由 configLoader 从 ap_cost / engine_meta.ap_cost 归一）；
+ *   · 缺失或非数字 → **0**，不在代码里替配置编默认值，否则又造出第二套口径；
+ *   · 预检与扣减共用同一个 resolveSkillApCost，只有一处真相。
+ *
+ * 若某个词条不想耗 AP，正确做法是**改配置**，不是回来加白名单。
+ */
+function resolveSkillApCost(entry: any): number {
+  const n = Number(entry?.cost?.ap);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+// ★ M34（用户裁决 2026-12）：「需要设置登录才能操作，否则只能旁观」——
+//   写接口（/attack /skill /stealth）一律强制 authenticate（无 token → 401）；
+//   只读的 GET /state 仍走 authenticateOptional（旁观必须仍能看，这是用户明确要的）。
+//   靶场页路由 /test-range/:id? 带 meta.requiresAuth:true，用户必然已登录；client.js 拦截器自动附 token。
+router.post('/api/combat/:battleId/skill', authenticate, (req: Request, res: Response) => {
   const { battleId } = req.params;
   const {
     skillType,
@@ -2420,6 +2562,26 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     exeTarget = target;
   }
 
+  // ★ M40（用户裁决 2026-12-07「AP 以配置为准」）：不再有白名单，全部按词条配置的 cost.ap 扣。
+  //   - 取值：resolveSkillApCost(词条)，缺失即 0；预检与扣减同源，唯一开关仍是 skillApCost。
+  //   - 扣桶：复用现成的 ATTACK 桶（DEFAULT_ACTION_POINTS 只有 MOVE/ATTACK/DEFEND，
+  //     新增 SKILL 桶会连带改回合重置与前端 AP 显示，风险不成比例）。
+  //   - 时机：结算完成后扣（M39，见下方 consume）；这里只做预检，不足直接 400，绝不静默放行。
+  //   - 想调整某词条的消耗：改配置，不改代码。
+  let skillApCost = 0;
+  if (casterBattleUnit) {
+    const apEntry = resolveSkillGlossaryEntry(skillKey, skill_id, casterBattleUnit);
+    skillApCost = resolveSkillApCost(apEntry);
+    if (skillApCost > 0 && !hasActionPoints(casterBattleUnit, 'ATTACK', skillApCost)) {
+      res.status(400).json({
+        success: false,
+        error: 'NOT_ENOUGH_AP',
+        message: `动作点不足：${skillKey} 需要 ${skillApCost} 点攻击动作点，当前剩余 ${casterBattleUnit.action_points?.ATTACK ?? 0} 点`,
+      });
+      return;
+    }
+  }
+
   // ★ Phase 31-RangeNormalize：射程判定由前端"选中目标"阶段权威完成（getSkillRange + validTargets 门控），
   // 网关层不重复校验（避免双重拒绝：前端已选 + 内部 executeUniversalSkill 已用 isTargetInRange 兜底）。
   // 内部路径（反击/决斗/治疗等）经 executeUniversalSkill 内的 isTargetInRange 统一校验，
@@ -2509,6 +2671,9 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
       return;
     }
 
+    // ★ M39：行动点扣减已下移到本段结算**全部完成之后**（状态写回 / 破隐 / 胜负判定之后），
+    //   见下方「M39 统一扣点时机」区块。此处只保留寿命消耗与诊断落盘。
+
     // Phase C：结算成功后扣减三型寿命（opt-in；entry.cost.enforce===true 才实际扣减）
     if ((req as any).__costEntry) {
       try { consumeCost(battle, casterBattleUnit, (req as any).__costEntry); } catch (_) { /* 不影响主链路 */ }
@@ -2530,7 +2695,12 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     //   当 result.targets 存在时遍历所有命中单位扣血 + 状态挂接；否则回落单目标写回。
     if (result && result.triggered !== false) {
       if (Array.isArray(result.targets) && result.targets.length > 0) {
-        const executorUnitById = new Map<string, any>((executorUnits as any[]).filter(Boolean).map((u: any) => [String(u.id), u]));
+        // ★ 索引键双兜底：executorUnits 由 toExecutorUnit 产出（id = unitId ?? id），
+        //   但若混入未经转换的 BattleUnit（只有 unitId、没有 id），单用 u.id 会让整张表
+        //   退化成键 "undefined" → 下面按 t.unitId 查询全部落空，多目标状态写回整条丢失。
+        const executorUnitById = new Map<string, any>(
+          (executorUnits as any[]).filter(Boolean).map((u: any) => [String(u.id ?? u.unitId), u]),
+        );
         result.targets.forEach((t: any) => {
           const bu = battle ? battle.units.get(String(t.unitId)) : null;
           if (!bu) return;
@@ -2559,17 +2729,31 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
             try { getEquipmentDurabilityManager().applyDamage(bu, t.finalDamage, result.damage_kind); } catch (_) { /* 耐久不影响 HP 主流程 */ }
           }
           if (Array.isArray(t.statusEffects) && t.statusEffects.length) {
-            const list = bu.statusEffects || (bu.statusEffects = []);
-            t.statusEffects.forEach((se: any) => {
-              list.push({
-                status: se.status,
-                value: se.value,
-                stacks: se.stacks || 1,
-                duration: se.duration || 3,
-                appliedAt: Date.now(),
-                source: skillKey,
+            // ★ AOE 减益修复：逐字段重建会丢 `applies_on`，而 BuffManager.getMatchingStatus 只认
+            //   `applies_on`，导致多目标减益除主目标外全部沦为惰性状态（界面上挂上了、实际不生效）；
+            //   本处改为按 t.unitId 从 executorUnits 取源副本、**整份克隆透传**（与上面 blockedBy 分支同写法），
+            //   保住 applies_on / modifier / consumption 以及引擎侧新增字段。
+            const source = executorUnitById.get(String(t.unitId));
+            if (source && Array.isArray(source.statusEffects)) {
+              bu.statusEffects = structuredClone(source.statusEffects);
+            } else {
+              // 理论上不应发生（result.targets 必来自 allUnits）；不静默丢状态，显式告警后再兜底挂接。
+              logger.warn({
+                msg: `[AOE] 多目标状态写回找不到引擎副本，退化为字段重建（可能丢 applies_on）战局 ${battleId} 技能 ${skillKey}`,
+                unitId: t.unitId,
               });
-            });
+              const list = bu.statusEffects || (bu.statusEffects = []);
+              t.statusEffects.forEach((se: any) => {
+                list.push({
+                  status: se.status,
+                  value: se.value,
+                  stacks: se.stacks || 1,
+                  duration: se.duration || 3,
+                  appliedAt: Date.now(),
+                  source: skillKey,
+                });
+              });
+            }
           }
         });
       } else if (writeBackTarget) {
@@ -2617,10 +2801,20 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     // 多目标场景：target 端的 status 已由上方批量写回处理，此处仅处理 caster 端（反击类）。
     applyStatusEffectsWriteback(casterBattleUnit, exeCaster, writeBackTarget, exeTarget, result);
 
-    // 破隐规则②：释放任意主动技能（非"进入隐匿"类）即强制破隐。
-    // 攻击类经 /attack 路由 D9-10 已处理；此处覆盖 /skill 路由所有主动技能（attack/heal/buff/debuff/support）。
-    if (casterBattleUnit && (casterBattleUnit as any).stealth && !STEALTH_ENTER_KEYS.includes(String(skillKey))) {
-      breakStealth(casterBattleUnit, 'active-skill');
+    // ★ P0-4 破隐条件①（收敛后）：只有**攻击类**技能破隐。
+    //   旧口径「释放任意主动技能即破隐」已废弃 —— 治疗/增益/减益/支援/进入隐匿等非攻击主动技
+    //   不再暴露自己（设计明确：隐匿只被「攻击 / 敌方贴近 1 格 / 被侦查命中」三者打破）。
+    //   进入隐匿类白名单（STEALTH_ENTER_KEYS）本身仍不破隐（它们是"保持隐匿"）。
+    if (casterBattleUnit) {
+      const entryForStealth = (getGlossaryConfig()?.skills || {})[skillKey] || ownedSkillForRouting;
+      // 条件①：攻击类技能 → 施法者自身破隐
+      if (isUnitStealthed(casterBattleUnit)
+        && !STEALTH_ENTER_KEYS.includes(String(skillKey))
+        && isAttackSkillEntry(entryForStealth, String(skillKey))) {
+        breakStealth(casterBattleUnit, 'attack-skill', battle);
+      }
+      // 条件③：侦查类技能命中 → 暴露其半径内的敌方隐匿单位（与施法者自身是否隐匿无关）
+      revealByScoutSkill(battle, casterBattleUnit, entryForStealth, String(skillKey));
     }
 
     // 实时胜利条件结算（技能攻击击杀后可能触发）
@@ -2634,6 +2828,27 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
     if (result && result.triggered !== false && (skillKey === '火力覆盖' || skillKey === 'fire_cover')) {
       (battle as any).factionCooldowns = (battle as any).factionCooldowns || {};
       (battle as any).factionCooldowns.fireCoverageUsed = true;
+    }
+
+    // ★ M39 统一扣点时机（用户裁决 2026-12-07）：一个动作**结算完成之后**再扣，哪怕结算伤害为 0。
+    //   本处位置即「结算完成」：状态写回、破隐、胜负判定均已落地，只剩广播与响应。
+    //   两个前提缺一不可，否则退回「先扣后失败」：
+    //     · 结算未发生（引擎无结果 / triggered === false：射程外、条件不足、充能耗尽）→ 不扣；
+    //     · 结算已完成（哪怕 0 伤害、零目标、被打断效果为空）→ 照扣，这正是本次裁决要统一的点。
+    //   预检（上方 hasActionPoints）与扣减同口径，唯一开关仍是 skillApCost（白名单，见 M37）。
+    if (skillApCost > 0 && casterBattleUnit && result && result.triggered !== false) {
+      const apDeducted = consumeActionPoint(casterBattleUnit, 'ATTACK', skillApCost);
+      // ★ M40：扣点后必须补待机判定。/attack 一直有，"技能"这条路此前漏了 ——
+      //   结果是"移动 + 放技能"把两类用满却不会自动待机，这条单位还能继续被点。
+      if (apDeducted) markStandbyIfDone(casterBattleUnit);
+      if (!apDeducted) {
+        // 预检已挡（并发/中途改动导致），此处不静默：告警并给出显式日志，战局内 AP 不变。
+        logger.warn({
+          msg: `[M39] 动作点扣减失败（预检通过但结算后余额不足）战局 ${battleId} 技能 ${skillKey} 需 ${skillApCost} 点`,
+          unitId: (casterBattleUnit as any)?.unitId,
+          ap: (casterBattleUnit as any)?.action_points,
+        });
+      }
     }
 
     battleStore.set(battleId, battle); // 触发实时推送：技能结算（HP/状态/AP/破隐/胜负）
@@ -2657,7 +2872,7 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
 });
 
 // ============================================
-// 任务 4.3 — 两阶段中断状态机（反应奇袭 / tactical_overwatch）
+// 任务 4.3 — 两阶段中断状态机（反应奇袭；资格见 canRespondSurprise，反应键=奇袭/反击/格挡/block）
 // 暴露：maybeInterceptSurprise / resolveSurpriseChoice / forceSettleOnTimeout /
 //       disposePendingSurprise / reapStalePending / runAttackInternal / serializePending
 // 状态载体：(battle as any).pendingSurprise = {
@@ -2673,27 +2888,103 @@ router.post('/api/combat/:battleId/skill', (req: Request, res: Response) => {
 // ============================================
 
 const SURPRISE_TIMEOUT_MS = 10000;
-const OVERWATCH_SKILL_KEY = 'tactical_overwatch';
 
-/** tactical_overwatch 反应射程：统一由 getSkillRangeFields 派生（加法模型）；systems.ambush.activation_range 为系统层参数特例兜底（不传入 getSkillRangeFields） */
+// ============================================
+// ★ P0-2 拆掉奇袭的「假触发门」
+// 历史实现：const OVERWATCH_SKILL_KEY = 'tactical_overwatch'，并以
+//   cfg?.skills?.[OVERWATCH_SKILL_KEY] + unitHasSkill(u, OVERWATCH_SKILL_KEY) 判定响应资格。
+// 事实：`tactical_overwatch` 在 services/combat-service/src/config/glossary-skill-config.json 的
+//   skills 里**根本不存在**（该文件 43 个键：block/格挡/反击/奇袭/隐匿/侦察/…，无 tactical_overwatch），
+//   于是 findSurpriseReactors 永远返回空 → 整套奇袭状态机（pendingSurprise / QTE / 10s 倒计时）
+//   永不点火，是彻头彻尾的假触发门。
+//
+// 词条设计 §10.2「奇袭」的真实口径：
+//   响应资格 = ① 该单位处于隐匿（unit.stealth === true） 且 ② 具备「反应类能力」。
+// 反应类能力取配置里**真实存在**的键（见下方 SURPRISE_REACTION_SKILL_KEYS，均已 grep 确认）：
+//   奇袭   —— faction_ambush / trigger=enemy_attack，奇袭本身（唯一的"正牌"反应词条）
+//   反击   —— melee passive / timing.trigger=on_attacked / engine_meta.counter_damage=2（被攻击时打回去）
+//   格挡   —— melee passive / trigger=on_attacked / roll 4-6 减伤 2（被攻击时反应）
+//   block  —— 「格挡」的英文字面重复键（同名同义，历史上并存，一并承认）
+// 判定同时要求「键存在于当前配置」与「单位持有该技能」：配置里删掉词条后，单位即便残留
+// 同名字段也不再放行（避免硬编码凭据复活）。
+// ============================================
+const SURPRISE_REACTION_SKILL_KEYS = ['奇袭', '反击', '格挡', 'block'] as const;
+
+/** 配置中真实存在的反应类词条键（每次调用实时读配置，支持编辑器热改） */
+function reactionSkillKeysInConfig(cfg: any): string[] {
+  const skills = cfg?.skills || {};
+  return SURPRISE_REACTION_SKILL_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(skills, k));
+}
+
+/**
+ * 奇袭响应资格（词条设计 §10.2 奇袭）—— 唯一判定入口。
+ *
+ * ★ 口径说明（team-lead 裁定 2026-12）：触发面比旧实现宽 —— 旧代码用不存在的
+ *   tactical_overwatch 键 + 「仅 ambush 角色」双重门，实际永不点火；现口径回到设计原文
+ *   「凡处于隐匿且持反应键者均可响应」，因此**持格挡 / 反击的隐匿单位也会进入奇袭候选**
+ *   （不再限定 ambush 阵营角色）。这是有意放宽，非回归；仍由射程裁剪 + 非队友过滤 + 债务锁收敛。
+ *
+ * @param unit 待判定单位（战场内存态）
+ * @param cfg  glossary 配置（getGlossaryConfig()）
+ * @returns true = 该单位可在敌方攻击时被选为奇袭反应者
+ */
+function canRespondSurprise(unit: any, cfg: any): boolean {
+  if (!unit) return false;
+  // ① 隐匿：与视角裁切共用同一判定口径（isUnitStealthed），杜绝两套隐身判定
+  if (!isUnitStealthed(unit)) return false;
+  // ② 反应类能力：配置中真实存在 且 单位持有
+  const keys = reactionSkillKeysInConfig(cfg);
+  if (keys.length === 0) {
+    // 配置被改坏（反应词条全删）→ 显式告警，不再静默假装"没人能响应"
+    logger.warn({ msg: '[P0-2] glossary 中不存在任何反应类词条键（奇袭/反击/格挡/block），奇袭将无人可响应' });
+    return false;
+  }
+  return keys.some((k) => unitHasSkill(unit, k));
+}
+
+/**
+ * ★ M36 —— 已废弃为判定依据，现按反应者自身移动范围逐单位判定（见 findSurpriseReactors）。
+ *   保留函数本体（不删）仅为历史可追溯与兼容引用；返回的全局值不再参与任何射程裁剪。
+ *   历史根因（已核实）：systems.ambush.activation_range 键实际不存在；反应类词条
+ *   （奇袭 faction_ambush → 兜底 melee、反击/格挡/block 皆 melee）最大射程恒为 1，
+ *   故本函数实际恒返回 1，末尾兜底 6 永不达。
+ *
+ * 反应射程：systems.ambush.activation_range 为系统层参数（首选）；
+ * 否则取反应类词条声明的最大射程（getSkillRangeFields 派生）；最后兜底 6。
+ * 注：历史读的 tactical_overwatch 键不存在，改为遍历真实反应键。
+ */
 function getOverwatchRange(battle: any): number {
   const cfg = getGlossaryConfig();
-  const skill = cfg?.skills?.[OVERWATCH_SKILL_KEY];
-  if (skill) {
-    const rf = getSkillRangeFields(skill);
-    if (typeof rf.maxRange === 'number' && rf.maxRange > 0) return rf.maxRange;
-  }
   const amb = cfg?.systems?.ambush;
-  if (amb && typeof amb.activation_range === 'number') return amb.activation_range;
-  return 6;
+  if (amb && typeof amb.activation_range === 'number' && amb.activation_range > 0) return amb.activation_range;
+  let best = 0;
+  for (const key of reactionSkillKeysInConfig(cfg)) {
+    const skill = cfg?.skills?.[key];
+    if (!skill) continue;
+    const rf = getSkillRangeFields(skill);
+    if (typeof rf.maxRange === 'number' && rf.maxRange > best) best = rf.maxRange;
+  }
+  return best > 0 ? best : 6;
 }
 
-/** 奇袭倍率（counter ×1.5；stealth 由引擎 stealth_ambush hook 处理，避免双重乘） */
-function getAmbushMultiplier(): number {
-  const cfg = getGlossaryConfig();
-  const m = cfg?.dice?.ambushMultiplier;
-  return typeof m === 'number' ? m : 1.5;
+/**
+ * 可用响应分支（纯函数，供自检与 findSurpriseReactors 共用）：
+ *   双方都在射程内 → replace / counter / giveup 三选一
+ *   仅能打到攻击方 → counter / giveup
+ *   仅能打到防御方 → replace / giveup
+ *   都打不到       → （上游已 continue，不会进入候选）
+ */
+function computeSurpriseChoices(aInRange: boolean, bInRange: boolean): string[] {
+  if (aInRange && bInRange) return ['replace', 'counter', 'giveup'];
+  if (aInRange) return ['counter', 'giveup'];
+  if (bInRange) return ['replace', 'giveup'];
+  return [];
 }
+
+// ★ P0-2 启动期自检已被**真实链路断言**取代（见 assertReactorsResolvable）。
+//   旧 IIFE 只测纯函数 computeSurpriseChoices(true,true) 是否返回三支 —— 它恒真（函数体就是
+//   硬编码的 return ['replace','counter','giveup']），对「三个分支在真实战局里能否走到」毫无
+//   证明力：真正的断点在 reactors[].unitId（曾写成 u.id → undefined），它完全测不到。
 
 function unitInRange(cUnit: any, targetUnit: any, range: number): boolean {
   if (!cUnit?.position || !targetUnit?.position) return false;
@@ -2712,40 +3003,112 @@ function reactorIsAI(u: any): boolean {
   return !!(u && ((u as any).isAI === true || u.faction === 'neutral'));
 }
 
+/** 同一方（队友）判定：同 ownerId 或同战术角色 → 不构成奇袭（奇袭只对敌方发动） */
+function sameSideAs(unit: any, other: any, battle: any): boolean {
+  if (!unit || !other) return false;
+  if (unit.ownerId != null && other.ownerId != null && String(unit.ownerId) === String(other.ownerId)) return true;
+  const ra = resolveRole(battle.factionRoles, unit.faction);
+  const rb = resolveRole(battle.factionRoles, other.faction);
+  return !!ra && ra === rb;
+}
+
+/**
+ * ★ M36 反应者自身移动范围（逐单位判定用）。
+ * 取值**照抄**本文件 /move 路由已有的那套（见 movementRange）：
+ *   moveRange 优先（机体+载具+背包合计 = currentStats.speed）→ 缺/0 回退 mobility（仅机体）
+ *   → 最后兜底 3；下限 1 防锁死（currentStats.speed 未注入时 moveRange=0）。
+ * 不叠加 buffMob / scoutMob：那是「本人回合实际还能走多远」的临时增益，不是机体移动力。
+ */
+function reactorMovementRange(u: any): number {
+  const rawMob = (u?.moveRange && u.moveRange > 0)
+    ? u.moveRange
+    : (u?.mobility || 3);
+  return Math.max(1, Math.round(Number(rawMob) || 0));
+}
+
+/**
+ * ★ M36 systems.ambush.activation_range 截断上限（存在且 > 0 时取 min(自身移动范围, 该值)）。
+ * 该键当前不存在 → 返回 Infinity（纯按自身移动范围，不截断）。
+ */
+function surpriseActivationCap(cfg: any): number {
+  const raw = Number(cfg?.systems?.ambush?.activation_range);
+  return Number.isFinite(raw) && raw > 0 ? raw : Infinity;
+}
+
 // D2 资格检索 + 并发仲裁（单一最高机动锁定）
 function findSurpriseReactors(battle: any, attackerUnit: any, defenderUnit: any): any[] {
-  const range = getOverwatchRange(battle);
+  const cfg = getGlossaryConfig();
+  // ★ M36（用户原话「奇袭的距离要不改成奇袭机体移动范围内？」）：
+  //   不再用全局 getOverwatchRange（见其注释：实际恒为 1），改为**逐单位**用该反应者
+  //   自身的移动范围判定「靠自己的移动力能不能够到目标」；activation_range 存在时作上限截断。
+  const activationCap = surpriseActivationCap(cfg);
   const reactors: any[] = [];
   for (const u of battle.units.values()) {
     if (!u || u === attackerUnit || u === defenderUnit) continue;
     const st = u.currentStats;
     if (!st || st.hp <= 0) continue; // 存活
-    if ((u as any).stealth !== true) continue; // D9-4 隐匿硬门槛
-    if (!unitHasSkill(u, OVERWATCH_SKILL_KEY)) continue; // 拥有反应技能
+    // ★ P0-2：唯一资格口径 —— 隐匿 + 反应类能力（canRespondSurprise 内部完成两项判定）
+    if (!canRespondSurprise(u, cfg)) continue;
+    if (sameSideAs(u, attackerUnit, battle)) continue; // 只对敌方发动奇袭（队友不响应）
     const role = resolveRole(battle.factionRoles, u.faction);
-    if (role === 'attack' || role === 'defense') continue; // 非 A/B 阵营
     if ((u as any).surpriseDebtLock === true) continue; // 债务锁死禁止再触发
+    // ★ M36：本反应者自己的移动范围（activation_range 存在时截断）
+    const moveRange = Math.max(1, Math.min(reactorMovementRange(u), activationCap));
     const aInRange = attackerUnit
-      ? unitInRange(u, attackerUnit, range) && (attackerUnit.currentStats?.hp ?? 0) > 0
+      ? unitInRange(u, attackerUnit, moveRange) && (attackerUnit.currentStats?.hp ?? 0) > 0
       : false;
     const bInRange = defenderUnit
-      ? unitInRange(u, defenderUnit, range) && (defenderUnit.currentStats?.hp ?? 0) > 0
+      ? unitInRange(u, defenderUnit, moveRange) && (defenderUnit.currentStats?.hp ?? 0) > 0
       : false;
-    if (!aInRange && !bInRange) continue; // 射程裁剪（D2/D9-3）
-    let available_choices: string[] = [];
-    if (aInRange && bInRange) available_choices = ['replace', 'counter', 'giveup'];
-    else if (aInRange) available_choices = ['counter', 'giveup'];
-    else available_choices = ['replace', 'giveup'];
+    if (!aInRange && !bInRange) continue; // 移动范围裁剪（D2/D9-3，M36 改逐单位口径）
     reactors.push({
-      unitId: u.id,
+      // ★ P0 修复：BattleUnit 的主键是 unitId（见 battleStateFactory.createBattleUnit），
+      //   结构上**没有 id 字段**。此前写成 u.id → reactors[].unitId 恒为 undefined，
+      //   导致 lockedReactorId=undefined、resolveSurpriseChoice 查不到锁定者 →
+      //   玩家与主宰一律 403 OWNER_MISMATCH，replace/counter/giveup 三支全部不可达。
+      unitId: u.unitId,
       role,
       mobility: st.mobility ?? 0,
+      // ★ M36：本次判定实际使用的移动范围（便于 QTE 面板/自检复核）
+      moveRange,
       aInRange,
       bInRange,
-      available_choices,
+      available_choices: computeSurpriseChoices(aInRange, bInRange),
     });
   }
+  assertReactorsResolvable(battle, reactors);
   return reactors;
+}
+
+/**
+ * ★ P0-2 真实链路断言（取代旧的纯函数同义反复自检）。
+ *
+ * 断言对象是**真实战局里刚构建出来的 reactors**，而不是硬编码的布尔组合：
+ *   ① 每项 unitId 必须是非空字符串（BattleUnit 主键 = unitId）；
+ *   ② 该 id 必须能在 battle.units 里查到 —— 查不到就意味着 lockedReactorId 会指向空气，
+ *      resolveSurpriseChoice 的 owner 鉴权必然 403 OWNER_MISMATCH，三支全不可达。
+ * 不满足即抛错（宁可 500 也不能退化成「等 10 秒超时自动放弃」的静默失效）。
+ */
+function assertReactorsResolvable(battle: any, reactors: any[]): void {
+  const units = battle?.units;
+  const has = (id: string): boolean => {
+    if (!units) return false;
+    if (typeof units.get === 'function') return !!units.get(id);
+    if (Array.isArray(units)) return (units as any[]).some((u) => u && String(u.unitId ?? u.id ?? '') === id);
+    return false;
+  };
+  for (const r of reactors) {
+    const id = (r as any)?.unitId;
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error(`[P0-2] 奇袭反应者缺少合法 unitId（实际=${String(id)}）；replace/counter/giveup 将全部不可达`);
+    }
+    if (!has(id)) {
+      throw new Error(`[P0-2] 奇袭反应者 ${id} 无法在 battle.units 中解析；锁定者鉴权必然 OWNER_MISMATCH`);
+    }
+    if (!Array.isArray((r as any)?.available_choices) || (r as any).available_choices.length === 0) {
+      throw new Error(`[P0-2] 奇袭反应者 ${id} 没有任何可响应分支`);
+    }
+  }
 }
 
 function pickLockedReactor(reactors: any[]): any {
@@ -2802,7 +3165,10 @@ function buildSkillDef(battle: any, body: any): { skillKey: string; inlineDef: a
 
 // D6 复用：真实结算核心（从 /attack try-block 抽出）
 // opts: { attackerId, targetId, attack_type, skill_id, skill_key, skill_name, context,
-//         skillKey?, inlineDef?, isSurpriseResolution?, skipConsume?, damageMultiplier?, force? }
+//         skillKey?, inlineDef?, isSurpriseResolution?, skipConsume?, ambushBonusDamage?, force? }
+// ★ P0-5：damageMultiplier 通道已整体删除（奇袭不再用固定倍率），改为 ambushBonusDamage ——
+//   「奇袭骰」算出的**加法**加成，且必须加在最终伤害（所有减伤之后），故其落点在下方
+//   on_damage_taken 结算之后、applyHpDelta 之前，而不是执行器返回后立刻乘算。
 function runAttackInternal(battle: any, opts: any): any {
   const { attackerId, targetId } = opts;
   const casterUnit = battle.units.get(String(attackerId));
@@ -2865,13 +3231,17 @@ function runAttackInternal(battle: any, opts: any): any {
       // 专注射击条件：本次未使用移动动作（行动池 MOVE 仍有余量即视为未移动）
       moveActionUsed: ((casterUnit as any)?.action_points?.MOVE ?? 1) <= 0,
     });
+    // ★ AOE 减益修复配套：把传给引擎的 allUnits 副本**保留引用**（此前是内联字面量，
+    //   引擎把减益状态写在那些副本上，网关却拿不到 → 只能按字段重建、丢 applies_on）。
+    //   仍是同一数组、同一批对象，引擎行为零变化。
+    const battleUnitsForExecutor = Array.from(battle.units.values()).map(toExecutorUnit);
     const result = executor.executeUniversalSkill(
       skillKey,
       exeCaster,
       exeTarget,
       {
         ...sanitizeSkillContext(opts.context), // 阶段三：DTO 白名单剥离伪造战局字段，仅放行安全元数据
-        allUnits: Array.from(battle.units.values()).map(toExecutorUnit),
+        allUnits: battleUnitsForExecutor,
         battleState: battle,
         terrainMap: buildTerrainMap(battle),
         weaponMobility: weaponInfo.mobility,
@@ -2883,12 +3253,14 @@ function runAttackInternal(battle: any, opts: any): any {
         aoe_dir: normalizeAoeDir(opts.aoe_dir !== undefined ? opts.aoe_dir : (opts.context as any)?.aoe_dir),
       },
       inlineDef || null,
+      // ★ M14 干跑预览：opts.__pure 透传引擎的「纯计算模式」（不消费排除防御、不标记 once_per_match），
+      //   真实攻击 opts.__pure 缺省 → 传 undefined，行为零变化。
+      opts.__pure === true ? { pure: true } : undefined,
     );
 
-    // D9-7 奇袭倍率（counter ×1.5；stealth 由引擎 stealth_ambush hook 处理）
-    if (opts.damageMultiplier && opts.damageMultiplier !== 1 && result && result.final_damage > 0) {
-      result.final_damage = Math.floor(result.final_damage * opts.damageMultiplier);
-    }
+    // ★ P0-5：奇袭固定倍率通道（原 D9-7 ×1.5 乘法）已删除。
+    //   奇袭伤害加成改由「黑红骰」产出，且是加法、加在最终伤害（见下方写回区的 ambushBonusDamage）。
+    //   理由：乘法会与减伤/抗性顺序耦合（先乘后减 ≠ 先减后乘），设计明确要求"最终伤害额外增加"。
 
     // 反应事件容器（★必须先于写回区声明：on_damage_taken 抗性留痕在下方就要 push，避免 TDZ 崩溃）
     const reactionEvents: any[] = [];
@@ -2932,6 +3304,10 @@ function runAttackInternal(battle: any, opts: any): any {
     if (result && result.triggered !== false) {
       if (Array.isArray(result.targets) && result.targets.length > 0) {
         result.killedTargets = [];
+        // ★ 索引键双兜底（同 /skill 路径）：副本 id = unitId ?? id，避免整表退化成键 "undefined"
+        const aoeExecutorUnitById = new Map<string, any>(
+          (battleUnitsForExecutor as any[]).filter(Boolean).map((u: any) => [String(u.id ?? u.unitId), u]),
+        );
         result.targets.forEach((t: any) => {
           const bu = battle ? battle.units.get(String(t.unitId)) : null;
           if (!bu) return;
@@ -2950,6 +3326,11 @@ function runAttackInternal(battle: any, opts: any): any {
               log: (msg: string) => reactionLog.push(msg),
             });
             t.finalDamage = aoeDmg;
+            // ★ P0-5 奇袭骰加成（加法）：仅落在主目标（targetId 对应项），避免群伤整体膨胀；
+            //   位置严格在 on_damage_taken（抗性/格挡减伤）之后、HP 写回之前 = 「最终伤害值」。
+            if (opts.ambushBonusDamage && String(t.unitId) === String(targetId)) {
+              t.finalDamage = Math.max(0, t.finalDamage + Number(opts.ambushBonusDamage));
+            }
             // ★ 统一 HP 写回（同步顶层 hp 与 currentStats.hp，使前端棋子真实扣血）
             applyHpDelta(bu, -t.finalDamage);
             t.killed = ((bu.currentStats?.hp ?? 0) <= 0);
@@ -2958,17 +3339,30 @@ function runAttackInternal(battle: any, opts: any): any {
             try { getEquipmentDurabilityManager().applyDamage(bu, t.finalDamage, result.damage_kind); } catch (_) { /* 耐久不影响 HP 主流程 */ }
           }
           if (Array.isArray(t.statusEffects) && t.statusEffects.length) {
-            const list = bu.statusEffects || (bu.statusEffects = []);
-            t.statusEffects.forEach((se: any) => {
-              list.push({
-                status: se.status,
-                value: se.value,
-                stacks: se.stacks || 1,
-                duration: se.duration || 3,
-                appliedAt: Date.now(),
-                source: skillKey,
+            // ★ AOE 减益修复：逐字段重建会丢 `applies_on`，而 BuffManager.getMatchingStatus 只认
+            //   `applies_on`，导致多目标减益除主目标外全部沦为惰性状态；
+            //   本处改为按 t.unitId 取引擎副本、整份克隆源副本透传（与 /skill 路径同口径）。
+            const source = aoeExecutorUnitById.get(String(t.unitId));
+            if (source && Array.isArray(source.statusEffects)) {
+              bu.statusEffects = structuredClone(source.statusEffects);
+            } else {
+              logger.warn({
+                msg: `[AOE] /attack 多目标状态写回找不到引擎副本，退化为字段重建（可能丢 applies_on）`,
+                unitId: t.unitId,
+                skillKey,
               });
-            });
+              const list = bu.statusEffects || (bu.statusEffects = []);
+              t.statusEffects.forEach((se: any) => {
+                list.push({
+                  status: se.status,
+                  value: se.value,
+                  stacks: se.stacks || 1,
+                  duration: se.duration || 3,
+                  appliedAt: Date.now(),
+                  source: skillKey,
+                });
+              });
+            }
           }
         });
         // 主目标（writeBackTarget）死亡 → 置顶层 killed
@@ -2990,6 +3384,11 @@ function runAttackInternal(battle: any, opts: any): any {
             setDamage: (n: number) => { result.final_damage = Math.max(0, n); },
             log: (msg: string) => reactionLog.push(msg),
           });
+          // ★ P0-5 奇袭骰加成（加法）：严格加在 on_damage_taken（抗性/格挡减伤）之后、HP 写回之前，
+          //   即「所有减伤之后的最终伤害值」。绝不再用乘法倍率（顺序耦合会放大减伤前的数值）。
+          if (opts.ambushBonusDamage) {
+            result.final_damage = Math.max(0, result.final_damage + Number(opts.ambushBonusDamage));
+          }
           applyHpDelta(writeBackTarget, -result.final_damage);
         }
         if (typeof result.heal_amount === 'number' && result.heal_amount > 0) {
@@ -3015,8 +3414,19 @@ function runAttackInternal(battle: any, opts: any): any {
 
     applyStatusEffectsWriteback(casterUnit, exeCaster, writeBackTarget, exeTarget, result);
 
-    if (!opts.skipConsume) {
-      consumeActionPoint(casterUnit, 'ATTACK', 1);
+    // ★ M39（用户裁决 2026-12-07）：行动点统一「一个动作结算完成之后再扣，哪怕结算伤害为 0」。
+    //   判定分开两件事，不得混：
+    //     · 动作**被拒绝**（引擎 triggered === false：射程外/条件不足/充能耗尽；或根本没拿到结果）→ 不扣；
+    //     · 动作**执行完毕**（有结果，哪怕 final_damage 为 0、被闪避、零目标）→ 照扣。
+    //   位置钉死：必须在本函数的伤害/状态写回之后（上面已全部完成），绝不再前移到判定之前。
+    if (!opts.skipConsume && result && result.triggered !== false) {
+      // ★ M40（「AP 以配置为准」）必须两条路同口径：/attack 与 /skill 读同一份配置。
+      //   此前这里硬编码 1，于是配置写 0 的词条（扫射·精准单体 / 扫射·范围均摊）走 /attack
+      //   仍被扣 1 点，与 /skill 的说法自相矛盾——UI 上大部分攻击恰好走的是这条路。
+      //   查不到词条（真·普通攻击 / 内联 def）才回退 1：普攻就是一次战术行动。
+      const apEntryForAttack = resolveSkillGlossaryEntry(skillKey, opts.skill_id, casterUnit);
+      const attackApCost = apEntryForAttack ? resolveSkillApCost(apEntryForAttack) : 1;
+      if (attackApCost > 0) consumeActionPoint(casterUnit, 'ATTACK', attackApCost);
       markStandbyIfDone(casterUnit);
     }
 
@@ -3170,6 +3580,45 @@ function runAttackInternal(battle: any, opts: any): any {
   }
 }
 
+/**
+ * ★ 2026-12 运行时实证修复：奇袭 replace / counter 的内联技能定义。
+ *
+ * 症状（真实链路实测）：状态机跑通了（200 + AP 剥夺 + 记债 + 破隐 + 掷骰），但反应者那一下
+ * **伤害恒为 0**。根因在 buildSkillDef：它只认 attack_type==='skill' 的 skill_id，
+ * 其余一律退化成 skillKey='melee'/'ranged' + inlineDef=null，而 glossary 里并没有
+ * 'melee'/'ranged' 词条 → 引擎落到 _defaultUniversalFields（base_damage 缺省）→ 0 伤害。
+ * 于是「先攻/替换攻击」与奇袭骰的黑点加成全是空转。此处按 /attack 的同一口径
+ * （getSkillRangeFields 派生射程 + 机体属性叠装备攻击）补出内联定义并随 runAttackInternal 传入。
+ */
+function buildInlineDefForOwnedSkill(casterUnit: any, owned: any): any {
+  const exeCaster = toExecutorUnit(casterUnit);
+  const isRanged = /远程|ranged|射击|shot/i.test(String(owned?.type || ''))
+    || owned?.category === 'ranged'
+    || owned?.damageType === 'ENERGY';
+  const rf = getSkillRangeFields(owned);
+  return {
+    type: 'active',
+    label: owned?.name || owned?.key,
+    category: isRanged ? 'ranged' : 'melee',
+    action_type: 'attack',
+    attack_stat: isRanged ? 'ranged' : 'melee',
+    damage_kind: owned?.damageType === 'ENERGY' ? 'energy' : 'kinetic',
+    cast_range: rf.maxRange,
+    min_cast_range: rf.minRange,
+    max_range: rf.maxRange,
+    min_range: rf.minRange,
+    base_damage: (isRanged ? (exeCaster.ranged || exeCaster.attack || 0) : (exeCaster.melee || exeCaster.attack || 0))
+      + getEquipmentAttackStat(casterUnit, (owned as any)?.slot ?? null, isRanged),
+    dice_type: '1d6',
+    success_line: DiceService.getConfig().hitCheck?.successLine ?? 4,
+    success_bonus_damage: 0,
+    is_manual_roll: false,
+    target_filter: 'enemy',
+    requires_hit: true,
+    height_bonus_enabled: true,
+  };
+}
+
 // D9-2/C 重放载荷校验：解析 C 自选技能并做二次射程校验（D9-3）
 function resolveSelectedSkill(battle: any, selectedSkillId: any, cUnit: any, targetUnit: any, mode: string): any {
   if (!selectedSkillId) {
@@ -3189,11 +3638,69 @@ function resolveSelectedSkill(battle: any, selectedSkillId: any, cUnit: any, tar
     return { error: { status: 400, body: { success: false, error: 'INVALID_CHOICE', message: '所选技能射程不足以覆盖目标（D9-3 二次校验）' } } };
   }
   const at = /远程|ranged|shot/i.test(String(owned.type || '')) || owned.category === 'ranged' ? 'ranged' : 'melee';
-  return { attack_type: at, skill_id: selectedSkillId, skill_key: skillKey };
+  return {
+    attack_type: at,
+    skill_id: selectedSkillId,
+    skill_key: skillKey,
+    // ★ 必须带内联定义，否则反应者这一击 0 伤害（见 buildInlineDefForOwnedSkill 注释）
+    inlineDef: buildInlineDefForOwnedSkill(cUnit, owned),
+  };
 }
 
+// ============================================
+// ★ P0-5 奇袭「黑红骰」
+// 词条设计 §10.2 奇袭 · 先攻分支：
+//   「先于原攻击对原攻击方进攻并掷点：
+//     点数为黑(2/3/5/6)：本次攻击的伤害值额外增加骰子点数的一半（向上取整）
+//     点数为红(1/4)    ：你下次可移动的距离减少此骰子的点数值」
+// 实现要点：
+//   - 先攻发动前掷**一次** d6；复用项目唯一骰子实现 DiceService.roll（种子与 /skill 同口径：
+//     (battleId, round, nonce) 确定性可复现），绝不自己造 Math.random。
+//   - 点数一经掷出即锁定：红骰不重掷、不因后续结算失败回滚、多次奇袭不叠加。
+//   - 黑骰加成是**加法**，加在最终伤害（见 runAttackInternal 的 ambushBonusDamage 落点）。
+// ============================================
+interface AmbushRoll {
+  roll: number;
+  color: 'black' | 'red';
+  /** 黑骰：本次攻击最终伤害额外增加值（ceil(点数/2)） */
+  damageBonus: number;
+  /** 红骰：下一次自己回合可移动距离减少值（= 点数） */
+  movePenalty: number;
+}
+
+function rollAmbushDie(battle: any): AmbushRoll {
+  const battleId = String(battle?.id ?? 'unknown');
+  if (!_battleDiceNonce.has(battleId)) _battleDiceNonce.set(battleId, 0);
+  const nonce = _battleDiceNonce.get(battleId)! + 1;
+  _battleDiceNonce.set(battleId, nonce);
+  DiceService.setSeed(battleId, battle?.round || 1, nonce);
+  const roll = DiceService.roll('1d6');
+  const isBlack = roll === 2 || roll === 3 || roll === 5 || roll === 6;
+  return isBlack
+    ? { roll, color: 'black', damageBonus: Math.ceil(roll / 2), movePenalty: 0 } // 2→+1 3→+2 5→+3 6→+3
+    : { roll, color: 'red', damageBonus: 0, movePenalty: roll };                 // 1/4 → 机动惩罚
+}
+
+/**
+ * 红骰机动惩罚落点（一次性、不叠加）：
+ *   写入 unit.nextTurnMovePenalty，由 /move 在自己的下一次移动时扣减并清零。
+ *   不叠加：已有惩罚时取较大值（两次红骰不累加，符合"一次性、不叠加"）。
+ */
+function applyAmbushRedDice(cUnit: any, pips: number): void {
+  if (!cUnit || !(pips > 0)) return;
+  const cur = Number((cUnit as any).nextTurnMovePenalty) || 0;
+  (cUnit as any).nextTurnMovePenalty = Math.max(cur, pips);
+}
+
+/**
+ * 奇袭代价（P0-5 第 3 条）：不再扣 1 点 ATTACK AP，而是**跳过该单位自己整个下回合**。
+ * 赋值点：本函数（nextTurnSkip = true）；
+ * 消费点：skipDebtTurns（由 advanceTurn 在切换到新阵营后统一调用，因此 /end-turn、
+ *   runAiTurn(AI 阵营推进)、maybeAutoAdvance(全员待机自动推进) 三条路径共用同一出口）。
+ * 保留既有 recordDebt 机制与 surpriseDebtLock（防同一单位连续触发奇袭）。
+ */
 function recordDebt(cUnit: any): void {
-  (cUnit as any).nextTurnApPenalty = 1;
+  (cUnit as any).nextTurnSkip = true;   // ★ 跳过自己整个下回合（消费见 skipDebtTurns）
   (cUnit as any).surpriseDebtLock = true;
 }
 
@@ -3254,6 +3761,13 @@ function forceSettleOnTimeout(battleId: string, battle?: any): void {
   if (pend.timerId) clearTimeout(pend.timerId);
   pend.phase = 'settling';
   const req = pend.originalRequest;
+  // ★ P0-6：移动伏击超时（等价于全员放弃）同样没有「原攻击」可恢复，
+  //   绝不能重放 attacker_id === target_id 的请求（那是自己打自己），直接结束本次伏击。
+  if (req?.__moveAmbush === true) {
+    pend.phase = 'done';
+    (b as any).pendingSurprise = null;
+    return;
+  }
   // 快照回滚闸门：结算攻击若抛错，还原战局且保留 pendingSurprise='settling'
   // （不置 done），避免半更新态卡死，可重试或下次超时再清算。
   withBattleRollback(b, () => {
@@ -3291,8 +3805,13 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
   // 鉴权绑定：① 合法拥有者本人响应；② GM(REFEREE/DOMINATOR) 仅可代投 AI/neutral 锁定者（D9-8）
   // 2026-08-05 安全加固：isGM 改读开战瞬间固化的身份快照，杜绝中途后台改 role 越权代投。
   // 快照缺失时回退入参 role（兼容旧战局）。
+  // ★ 2026-12-07 修复（P0）：角色比较必须归一大小写后再判。
+  //   JWT 里账号 role 是**小写**（'dominator' / 'referee'），旧实现拿大写字面量直接比
+  //   → GM 代投恒 403 OWNER_MISMATCH（实测三分支全拒，只能换同主号才投得出去）。
+  //   与 canIssueCommand 的 (snap?.role || liveRole).toUpperCase() 保持同一口径。
   const snapRole = (battle as any)?.state_snapshot?.roles?.[String(userId)]?.role || role || '';
-  const isGM = snapRole === 'REFEREE' || snapRole === 'DOMINATOR';
+  const gmRole = String(snapRole || '').toUpperCase();
+  const isGM = gmRole === 'REFEREE' || gmRole === 'DOMINATOR';
   const isOwner = userId != null && lockedOwner != null && String(userId) === String(lockedOwner);
   if (!isOwner && !(isGM && lockedIsAI)) {
     return { ok: false, code: 'OWNER_MISMATCH', status: 403, message: '仅锁定反应者的拥有者(或 GM 代投 AI)可响应' };
@@ -3315,7 +3834,20 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
   if (choice === 'replace' || choice === 'counter') {
     const targetForSkill = choice === 'replace' ? bUnit : aUnit;
     const sel = resolveSelectedSkill(battle, selectedSkillId, cUnit, targetForSkill, choice);
-    if (sel.error) return sel.error; // 保持 pending（未 clearTimeout 前已在此分支前拦截）
+    if (sel.error) {
+      // ★ 2026-12-07 修复：resolveSelectedSkill 返回的是 { error: { status, body: { error, message } } }，
+      //   而本函数与路由是按 { ok, status, code, message } 消费的 —— 旧代码直接 `return sel.error`，
+      //   导致 outcome.code / outcome.message 全为 undefined，接口只回一个光秃秃的 {"success":false}，
+      //   前端只能显示「未知错误」。此处统一归一，错误码与文案原样透出。
+      const e: any = sel.error;
+      const b: any = e?.body || {};
+      return {
+        ok: false,
+        code: b.error || e?.code || 'SKILL_INVALID',
+        status: e?.status || b.status || 400,
+        message: b.message || e?.message || '所选技能不可用于本次反应',
+      };
+    } // 保持 pending（未 clearTimeout 前已在此分支前拦截）
     // 通过校验则暂存，供下方使用
     (pend as any)._selectedSkill = sel;
   }
@@ -3325,27 +3857,39 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
 
   const req = pend.originalRequest;
   const outcome: any = { choice, reactorId: String(pend.lockedReactorId) };
+  // ★ P0-6：移动伏击标记。`/move` 复用同一套 pendingSurprise 时传入
+  //   { attacker_id: unit.unitId, target_id: unit.unitId, __moveAmbush: true }，
+  //   历史实现中全仓无人消费该标记，导致「恢复原攻击」分支用 attacker==target 的自身参数重放攻击
+  //   → 单位自己打自己（自伤）。移动伏击**没有「原攻击」可恢复**（原攻击是"移动"这个动作本身，
+  //   而移动已被中断且不结算伤害），因此该分支必须直接结束本次伏击响应、不发起任何攻击。
+  const isMoveAmbush = req?.__moveAmbush === true;
 
   if (choice === 'giveup') {
-    // 恢复原攻击（A 未消耗）
-    outcome.resume = runAttackInternal(battle, {
-      attackerId: pend.attackerId,
-      targetId: pend.defenderId,
-      attack_type: req.attack_type,
-      skill_id: req.skill_id,
-      skill_key: req.skill_key,
-      skill_name: req.skill_name,
-      context: req.context,
-      aoe_dir: req.aoe_dir, // ★ M04：奇袭恢复原攻击时显式方向一并重放
-      skillKey: req.skillKey,
-      inlineDef: req.inlineDef,
-      isSurpriseResolution: true,
-      skipConsume: false,
-    });
+    if (isMoveAmbush) {
+      // 移动伏击 + 放弃：不恢复任何攻击（原请求 attacker_id === target_id，重放即自伤）
+      outcome.resume = null;
+      outcome.moveAmbushSettled = true;
+    } else {
+      // 恢复原攻击（A 未消耗）
+      outcome.resume = runAttackInternal(battle, {
+        attackerId: pend.attackerId,
+        targetId: pend.defenderId,
+        attack_type: req.attack_type,
+        skill_id: req.skill_id,
+        skill_key: req.skill_key,
+        skill_name: req.skill_name,
+        context: req.context,
+        aoe_dir: req.aoe_dir, // ★ M04：奇袭恢复原攻击时显式方向一并重放
+        skillKey: req.skillKey,
+        inlineDef: req.inlineDef,
+        isSurpriseResolution: true,
+        skipConsume: false,
+      });
+    }
   } else if (choice === 'replace') {
-    // 剥夺 A 的 ATTACK AP + 记债锁；以 C 攻 B 重放
-    consumeActionPoint(aUnit, 'ATTACK', 1);
-    markStandbyIfDone(aUnit);
+    // 以 C 攻 B 重放；A 的攻击被剥夺 → 记债锁
+    // ★ P0-6：移动伏击下 A（= 移动者）并没有"待剥夺的攻击"，且 target 即 A 本人，
+    //   故跳过 AP 剥夺（仅记录奇袭代价），攻击目标仍为 pend.defenderId（移动者）。
     recordDebt(cUnit);
     const sel = (pend as any)._selectedSkill;
     outcome.replace = runAttackInternal(battle, {
@@ -3354,29 +3898,52 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
       attack_type: sel.attack_type,
       skill_id: sel.skill_id,
       skill_key: sel.skill_key,
+      // ★ 内联定义 + skillKey 同传：否则 buildSkillDef 退化成不存在的 'melee'/'ranged'，伤害恒 0
+      skillKey: sel.skill_key,
+      inlineDef: sel.inlineDef,
       context: {},
       isSurpriseResolution: true,
       skipConsume: false,
     });
+    // ★ M39：A 的行动点剥夺改到**结算之后**（原先在重放之前扣，属"先扣后结算"，与统一口径冲突）。
+    //   谁付账的语义一字未改（仍是 A 被剥夺 1 点战术行动点），只把时机挪到结算完成之后。
+    // ★ 2026-12-07 用户裁决（勿"顺手修正"）：这里的剥夺**不看**奇袭那一击是否真的打出。
+    //   被伏击方无条件损失 1 点战术行动点——这是「被伏击的代价」，不是「行动消耗」，
+    //   因此不受 M39 的"被拒绝就不扣"约束。裁决理由（用户原话）：这样能保证偷袭者更快拉到仇恨，
+    //   偷袭席位的基础策略本就是高收益高风险，所以倾向让偷袭在单次行动里更有分量。
+    if (!isMoveAmbush) {
+      consumeActionPoint(aUnit, 'ATTACK', 1);
+      markStandbyIfDone(aUnit);
+    }
   } else if (choice === 'counter') {
-    consumeActionPoint(aUnit, 'ATTACK', 1);
-    markStandbyIfDone(aUnit);
+    // ★ P0-6：移动伏击下 A（移动者）没有"待剥夺的攻击"，跳过 AP 剥夺
     recordDebt(cUnit);
     const sel = (pend as any)._selectedSkill;
-    const mult = getAmbushMultiplier(); // 1.5
+    // ★ P0-5：先攻发动前掷一次黑红骰（固定 ×1.5 倍率已删除）
+    //   黑骰 → 本次攻击最终伤害 +ceil(点数/2)（加法，落在所有减伤之后）
+    //   红骰 → 无伤害加成，改记「下一次自己回合可移动距离 −点数」（一次性、不叠加、不重掷）
+    const ambushRoll = rollAmbushDie(battle);
+    if (ambushRoll.color === 'red') applyAmbushRedDice(cUnit, ambushRoll.movePenalty);
+    outcome.ambushRoll = ambushRoll;
     outcome.counter = runAttackInternal(battle, {
       attackerId: String(pend.lockedReactorId),
       targetId: pend.attackerId,
       attack_type: sel.attack_type,
       skill_id: sel.skill_id,
       skill_key: sel.skill_key,
+      // ★ 同 replace：必须带内联定义，否则黑骰加成无处可加（0 伤害 +0 仍是 0）
+      skillKey: sel.skill_key,
+      inlineDef: sel.inlineDef,
       context: {},
       isSurpriseResolution: true,
       skipConsume: false,
-      damageMultiplier: mult,
+      ambushBonusDamage: ambushRoll.damageBonus,
     });
     const aDead = (aUnit.currentStats?.hp ?? 1) <= 0;
-    if (aDead) {
+    if (isMoveAmbush) {
+      // ★ P0-6：移动伏击没有「原攻击」可恢复 —— 直接结束本次伏击响应，绝不重放 attacker==target 的自伤攻击。
+      outcome.moveAmbushSettled = true;
+    } else if (aDead) {
       outcome.counterKilled = true; // A→B 原攻击 nullify
     } else {
       // 恢复原攻击（A 已消耗，skipConsume + force 绕过待机门控；D9-6）
@@ -3396,10 +3963,20 @@ function resolveSurpriseChoice(battle: any, unitId: any, choice: string, selecte
         force: true,
       });
     }
+    // ★ M39：A 的行动点剥夺统一挪到**整段奇袭结算完成之后**（先攻 + 恢复原攻击都已落地）。
+    //   语义不变：仍是 A 被剥夺 1 点战术行动点，只是不再"先扣后结算"。
+    //   注：上面恢复原攻击仍用 skipConsume:true —— A 的这次攻击由本行统一付账，不能付两次。
+    // ★ 2026-12-07 用户裁决（勿"顺手修正"）：同 replace 分支——被伏击方无条件损失 1 点，
+    //   不因奇袭那一击被引擎拒绝而豁免。这是「被伏击的代价」而非「行动消耗」。
+    if (!isMoveAmbush) {
+      consumeActionPoint(aUnit, 'ATTACK', 1);
+      markStandbyIfDone(aUnit);
+    }
   }
 
-  // D9-4 强制显形：发动奇袭（replace/counter）后无论结果 C 强制显形；giveup 不动 stealth
-  if (choice !== 'giveup' && cUnit) (cUnit as any).stealth = false;
+  // D9-4 强制显形（破隐条件①的奇袭形态）：发动奇袭（replace/counter）后无论结果 C 强制显形；
+  // giveup 不动 stealth。统一走 breakStealth → 登记破隐坐标（P0-4.3），不再裸置 false。
+  if (choice !== 'giveup' && cUnit) breakStealth(cUnit, 'surprise', battle);
 
   pend.phase = 'done';
   (battle as any).pendingSurprise = null;
@@ -3432,7 +4009,8 @@ function reapStalePending(battle: any): void {
 // 并把响应结构对齐前端期望（combat_result.final_damage / attacker_direction / surprise_triggered）。
 // Body：attacker_id / target_id / attack_type(melee|ranged|skill) / skill_id(UUID，技能攻击时) / context
 // ============================================
-router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
+// ★ M34：写接口强制鉴权（无 token → 401），仅旁观 /state 保留 authenticateOptional。
+router.post('/api/combat/:battleId/attack', authenticate, (req: Request, res: Response) => {
   const { battleId } = req.params;
   const {
     attacker_id,
@@ -3561,13 +4139,17 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
 
   // 任务 4.3 — 奇袭拦截（D9-1: 奇袭结算链内 __surpriseResolution 跳过拦截，避免套娃）
   if (!(req.body as any).__surpriseResolution) {
+    // ★ P1 修复（2026-12）：奇袭中断的两条响应体此前直接吐 serializePending 原文（reactors/
+    //   lockedReactorId/attackerId/defenderId 全裸奔）。unitId 修好后这就是一条真实的泄漏通道
+    //   （隐匿反应者的 id 会被吐给任何发起攻击的人）。此处统一改走唯一裁切出口 stateViewFor，
+    //   其 surprise 已按 viewer 剔除不可见反应者/攻守 id。
     const existing = (battle as any).pendingSurprise;
     if (existing && existing.phase !== 'done') {
       res.status(409).json({
         success: false,
         error: 'SURPRISE_IN_PROGRESS',
         message: '当前战局存在进行中的奇袭中断，请等待结算或响应',
-        surprise: serializePending(existing),
+        surprise: stateViewFor(battle, req).surprise,
       });
       return;
     }
@@ -3586,7 +4168,14 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
     if (intercept.interrupted) {
       // 触发推送，让 reactor（其他客户端）经 socket 收到 pendingSurprise 并弹出 QTE
       battleStore.set(battleId, battle);
-      res.status(200).json({ success: false, interrupted: true, surprise: intercept.surprise });
+      // ★ P1：中断响应同样过裁切（反应者按定义都是攻击方的敌方，故观众视角下不应出现其 id）
+      const view = stateViewFor(battle, req);
+      res.status(200).json({
+        success: false,
+        interrupted: true,
+        surprise: view.surprise,
+        viewer: view.viewer,
+      });
       return;
     }
   }
@@ -3611,8 +4200,9 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
 
   const { casterUnit: cu, writeBackTarget: wbt, result, reactionEvents, reactionLog, pendingSnatch, pendingReaction, victoryResult, luckyEffect } = r;
 
-  // D9-10 隐匿规则：真实攻击（非奇袭重放）强制破隐
-  if (cu && !r.isSurpriseResolution) (cu as any).stealth = false;
+  // D9-10 隐匿规则（破隐条件①）：真实攻击（非奇袭重放）强制破隐。
+  // 统一走 breakStealth → 登记破隐坐标（P0-4.3），保证攻击破隐与邻近破隐同源同广播。
+  if (cu && !r.isSurpriseResolution) breakStealth(cu, 'attack', battle);
 
   // P8：追加战报缓冲（随推送流携带给前端）
   appendCombatLog(requireBattle(battleId), {
@@ -3678,7 +4268,492 @@ router.post('/api/combat/:battleId/attack', (req: Request, res: Response) => {
     victory: victoryResult,
     interrupted: false,
     passive_triggers: passiveLogsAttack.length ? passiveLogsAttack : undefined,
+    // ★ P0-3 出口②：攻击结算后的 state 与 /state 同源（统一视角裁切）。
+    //   注：本路由未挂 authenticate（保持既有「无 token 可攻击」行为），故无 token 时
+    //   req.auth 缺失 → 按观众裁切；前端攻击后统一 refreshState() 拉 /state，不依赖本字段。
+    state: stateViewFor(battle, req),
   });
+});
+
+// ============================================
+// ★ M14：结算预览（干跑）—— POST /api/combat/:battleId/preview-attack
+//
+// 目的：让前端「结算预览卡」显示**权威**预计伤害，而不是在 Vue 里重算
+//   `base_damage - mitigation`（那必然与结算管线分叉）。M14 验收原文是
+//   「预览数值与结算一致」，本端点保证一致的方式只有一条：**跑同一条结算管线**。
+//
+// 零副作用的三道保险（缺一不可）：
+//   ① 战局深拷贝：units / combatLog / stealthReveals / aiActions / log / map 全部克隆，
+//      runAttackInternal 的 HP 写回、状态挂接、胜负判定全落在克隆体上；
+//   ② 引擎纯计算模式：runAttackInternal 传 __pure → executeUniversalSkill(..., {pure:true})，
+//      不消费「排除防御」、不标记 once_per_match；
+//   ③ 骰子隔离：预览期间把共享 DiceService 的 roll/rollDetails/rollMany/check 临时替换为固定点数，
+//      finally 还原（同 glossary.ts 靶场既有做法）。因此**不推进全局 PRNG 序列、
+//      也不占用 _battleDiceNonce**——玩家反复预览无法刷出想要的真实骰点。
+//   预览不含真实骰面，故响应里 dice_required 明确标出并按 assumed_roll 计算（默认=命中线 4）。
+// ============================================
+
+/** 预览用深拷贝：优先 structuredClone，遇不可克隆值退回 JSON，最后退回原引用（只读语义下仍安全） */
+function cloneForPreview<T>(v: T): T {
+  if (v === undefined || v === null) return v;
+  try { return structuredClone(v); } catch { /* fallthrough */ }
+  try { return JSON.parse(JSON.stringify(v)); } catch { /* fallthrough */ }
+  return v;
+}
+
+/** 构建预览用战局副本：单位表与所有可写缓冲全部克隆，奇袭状态机不参与预览 */
+function cloneBattleForPreview(battle: any): any {
+  const src: any = battle?.units;
+  const list: any[] = (src && typeof src.values === 'function')
+    ? Array.from(src.values())
+    : (Array.isArray(src) ? src : []);
+  const units = new Map<string, any>();
+  for (const u of list) {
+    if (!u) continue;
+    units.set(String(u.unitId ?? u.id ?? ''), cloneForPreview(u));
+  }
+  return {
+    ...battle,
+    units,
+    // 以下都是「真实结算会被写入」的缓冲/事件流，必须克隆（否则预览会污染真实战报）
+    combatLog: cloneForPreview(Array.isArray(battle?.combatLog) ? battle.combatLog : []),
+    stealthReveals: cloneForPreview(Array.isArray(battle?.stealthReveals) ? battle.stealthReveals : []),
+    aiActions: cloneForPreview(Array.isArray(battle?.aiActions) ? battle.aiActions : []),
+    log: cloneForPreview(Array.isArray(battle?.log) ? battle.log : []),
+    map: cloneForPreview(battle?.map),
+    // 奇袭中断带 setTimeout 句柄且是异步状态机，预览一概不参与（预览也不该被奇袭打断）
+    pendingSurprise: null,
+  };
+}
+
+/**
+ * 在「骰子被钉死」的前提下跑一次真实结算管线。
+ * 返回 { ok, result, ... }，与 runAttackInternal 同构。
+ */
+function runPreviewPipeline(battle: any, opts: any, assumedRoll: number): any {
+  const dice: any = DiceService as any;
+  // ① 骰子面钉死：roll/rollDetails/rollMany 一律返回 assumedRoll；check 一律命中。
+  const FNS = ['roll', 'rollDetails', 'rollMany', 'check'] as const;
+  const saved: Array<{ fn: string; had: boolean; val: any }> = [];
+  for (const fn of FNS) {
+    saved.push({ fn, had: Object.prototype.hasOwnProperty.call(dice, fn), val: (dice as any)[fn] });
+    if (fn === 'roll') (dice as any)[fn] = () => assumedRoll;
+    else if (fn === 'rollDetails') (dice as any)[fn] = () => [assumedRoll];
+    else if (fn === 'rollMany') (dice as any)[fn] = () => [assumedRoll];
+    else (dice as any)[fn] = () => true; // check：按「命中」处理，与 assumedRoll>=successLine 的默认假设一致
+  }
+  // ② 暴击关死：DamagePipe.checkCrit 用 `roll(6) >= critThreshold`，而 crit 倍率取自 Math.random，
+  //    若 assumedRoll>=5 会触发随机暴击 → 预览自身变得不可复现（同一请求两次结果不同）。
+  //    预览语义是「以指定骰面估算、不含暴击随机」，故把阈值临时抬到不可能命中，finally 还原。
+  //    config 是原型上的 getter（无 setter），实例赋值会被严格模式拒绝 → 用 defineProperty 建自有属性，
+  //    finally 删除该自有属性即恢复原型 getter 的实时读 glossary 行为。
+  const cfgHadOwn = Object.prototype.hasOwnProperty.call(dice, 'config');
+  const cfgSaved = dice.config;
+  let cfgPatched = false;
+  try {
+    Object.defineProperty(dice, 'config', {
+      value: { ...(cfgSaved || {}), critThreshold: 999 },
+      configurable: true, writable: true, enumerable: false,
+    });
+    cfgPatched = true;
+  } catch { /* 极端只读环境：退化为允许随机暴击，仍不影响零副作用 */ }
+  const clone = cloneBattleForPreview(battle);
+  try {
+    return runAttackInternal(clone, {
+      ...opts,
+      // 预览不做轮次/AP 门控（门控只否决行动，不影响伤害数值），也不进奇袭状态机
+      force: true,
+      skipConsume: true,
+      isSurpriseResolution: true,
+      __pure: true,
+    });
+  } finally {
+    for (const s of saved) {
+      if (s.had) (dice as any)[s.fn] = s.val;
+      else delete (dice as any)[s.fn];  // 原型方法：删掉自有属性即恢复原型查找
+    }
+    if (cfgPatched) {
+      if (cfgHadOwn) Object.defineProperty(dice, 'config', { value: cfgSaved, configurable: true, writable: true, enumerable: false });
+      else { try { delete dice.config; } catch { /* noop */ } } // 原型 getter：删掉自有属性即恢复
+    }
+  }
+}
+
+/**
+ * 预览「覆盖格」——直接用权威内核 enumerateSkillHitCells 算形状footprint，
+ * 与 skillExecutor 结算侧（combat-core L1351）调用的是**同一个内核函数**，绝不另写形状公式。
+ *
+ * 只在能唯一确定 origin/direction 时返回 footprint，否则返回 null 交由结算 targets 兜底：
+ *   - radius(靶心) ：origin = aoe_origin==='target' ? 主目标 : 施法者；方向无关
+ *   - rect(矩形)   ：origin = 主目标（契约 §4.1）；方向无关
+ *   - mapcannon    ：必须显式 aoe_dir 1..6 才可算；未给方向时引擎会按目标方位自动量化，
+ *                    这段量化只存在于引擎内，预览端不重写，改由 targets 兜底（避免第二套方向算法）
+ */
+function computePreviewFootprint(
+  battle: any, caster: any, target: any, entry: any, aoeDirRaw: any,
+): Array<{ q: number; r: number }> | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const aoe = entry.aoe && typeof entry.aoe === 'object' ? entry.aoe : {};
+  const hasRadius = Number(aoe.radius) > 0 || Number(aoe.spread) > 0 || Number(entry.aoe_radius) > 0;
+  const hasRect = entry.aoe_mode === 'rect' && entry.aoe_rect && typeof entry.aoe_rect === 'object';
+  const dirs = entry.map_cannon && entry.map_cannon.directions;
+  const hasMapCannon = !!(dirs && typeof dirs === 'object' && Object.keys(dirs).length);
+  if (!hasRadius && !hasRect && !hasMapCannon) return null;
+  const dir = normalizeAoeDir(aoeDirRaw);
+  if (hasMapCannon && dir == null) return null; // 方向未知 → 不重写引擎的方位量化
+  const originRaw = entry.aoe_origin === 'target' ? (target || caster) : caster;
+  if (!originRaw) return null;
+  const oq = Number(originRaw?.position?.q ?? originRaw?.q);
+  const or_ = Number(originRaw?.position?.r ?? originRaw?.r);
+  if (!Number.isFinite(oq) || !Number.isFinite(or_)) return null;
+  const bounds = battle?.map && Number(battle.map.width) > 0 && Number(battle.map.height) > 0
+    ? { width: Number(battle.map.width), height: Number(battle.map.height) } : null;
+  try {
+    const res = enumerateSkillHitCells({ q: oq, r: or_ }, entry, dir == null ? null : dir, 0, bounds);
+    const cells = (res?.cells || []).map((c: any) => ({ q: Number(c.q), r: Number(c.r) }))
+      .filter((c: any) => Number.isFinite(c.q) && Number.isFinite(c.r));
+    return cells.length ? cells : null;
+  } catch {
+    return null; // 内核异常（如 rect 配置非法）→ 不阻断预览，交由 targets 兜底
+  }
+}
+
+/**
+ * ★ 2026-12-07：**非攻击类词条**（`action_type !== 'attack'`：debuff / buff / heal / passive）
+ * 的预览命中集合 —— 与结算侧减益执行器**同一套过滤口径**，绝不另写第二套。
+ *
+ * 结算侧权威实现：`services/combat-service/src/services/combatCore/skillExecutor.cjs`
+ *   `_resolveDebuffAoeTargets`：
+ *     覆盖格 = 内核 `enumerateSkillHitCells`；
+ *     目标   = 覆盖格 ∩ 存活 ∩ target_filter（enemy 默认 / ally / all）∩ 排除施法者（include_caster 例外）。
+ * 本函数逐条照搬（存活判定同样读 currentStats.hp/hp/current_hp，NaN 视为存活；
+ * faction 同样取 `faction ?? ownerId`），因此 `hit_cells ⊆ shape_cells` 恒成立，
+ * 且「预览命中单位集合 ≡ 结算命中单位集合」。
+ *
+ * 只算**命中单位集合**，不算效果数值：效果依赖掷骰分支（如投掷 1-3 易伤 / 4-6 机动），
+ * 预览不伪造掷骰，故不承诺效果。
+ */
+function previewNonAttackHitUnits(
+  battle: any, casterUnit: any, entry: any, shapeCells: Array<{ q: number; r: number }>,
+): { units: any[]; filter: string; includeCaster: boolean } {
+  const filter = String(entry?.target_filter ?? (entry as any)?.aoe_target_filter ?? 'enemy').toLowerCase();
+  const includeCaster = Boolean(entry?.engine_meta?.include_caster ?? entry?.include_caster);
+  const hitSet = new Set((shapeCells || []).map((c) => `${Number(c.q)},${Number(c.r)}`));
+  if (!hitSet.size) return { units: [], filter, includeCaster };
+  const casterId = String(casterUnit?.unitId ?? casterUnit?.id ?? '');
+  const casterFaction = String(casterUnit?.faction ?? casterUnit?.ownerId ?? '');
+  const rawUnits: any[] = battle?.units && typeof battle.units.values === 'function'
+    ? Array.from(battle.units.values())
+    : (Array.isArray(battle?.units) ? battle.units : []);
+  const out: any[] = [];
+  for (const u of rawUnits) {
+    if (!u) continue;
+    const uid = String(u.unitId ?? u.id ?? '');
+    if (uid === casterId && !includeCaster) continue;   // 硬约束：默认排除施法者自身
+    const stats = u.currentStats || u.stats || {};
+    const hp = Number(u.hp ?? u.current_hp ?? stats.hp);
+    if (Number.isFinite(hp) && hp <= 0) continue;        // 只认存活单位
+    const q = Number(u?.position?.q ?? u?.q);
+    const r = Number(u?.position?.r ?? u?.r);
+    if (!Number.isFinite(q) || !Number.isFinite(r)) continue;
+    if (!hitSet.has(`${q},${r}`)) continue;
+    const f = String(u.faction ?? u.ownerId ?? '');
+    if (filter === 'enemy' && f === casterFaction) continue;
+    if (filter === 'ally' && f !== casterFaction) continue;
+    out.push({ unitId: uid, name: u.name ?? null, q, r, hp_before: Number(stats.hp ?? 0) });
+  }
+  return { units: out, filter, includeCaster };
+}
+
+router.post('/api/combat/:battleId/preview-attack', authenticate, (req: Request, res: Response) => {
+  const { battleId } = req.params;
+  const { target_id, attack_type, skill_id, skill_name, context, aoe_dir, assumed_roll } = req.body || {};
+  // 技能身份：兼容 snake_case / camelCase（前端既有两种写法都有）
+  const skill_key = req.body?.skill_key ?? (req.body as any)?.skillKey ?? null;
+  // 未显式给 attack_type 但给了技能身份时，按技能攻击处理（预览只支持技能承载的攻击，与 /attack 同规则）
+  const atkType = attack_type || (skill_id || skill_key || skill_name ? 'skill' : undefined);
+  // ★ 与 /attack 同形：attacker_id / target_id 是 /attack 的规范字段名，必须先认；
+  //   再兜底 camelCase 与 caster/target 惯例。pickId 逐候选归一（含字符串直传）。
+  const attackerId = pickId(
+    req.body?.attacker_id, (req.body as any)?.attackerId,
+    (req.body as any)?.casterUnitId, (req.body as any)?.caster_unit_id,
+    (req.body as any)?.caster_id, (req.body as any)?.unitId, (req.body as any)?.unit_id,
+  );
+  const targetId = pickId(
+    req.body?.target_id, (req.body as any)?.targetId,
+    (req.body as any)?.targetUnitId, (req.body as any)?.target_unit_id,
+    (req.body as any)?.target,
+  );
+
+  if (!attackerId) { res.status(400).json({ success: false, error: 'VALIDATION_ERROR', message: 'attacker_id 为必填项' }); return; }
+
+  const battle = requireBattle(battleId);
+  if (!battle) { res.status(404).json({ success: false, error: 'BATTLE_NOT_FOUND' }); return; }
+
+  const casterUnit: any = battle.units.get(String(attackerId));
+  if (!casterUnit) { res.status(404).json({ success: false, error: 'CASTER_UNIT_NOT_FOUND' }); return; }
+
+  // ★ 权限：复用 canIssueCommand（与 /move /stealth 同口径），否则 403
+  if (!canIssueCommand(battle, casterUnit, (req as any).user ?? (req as any).auth)) {
+    res.status(403).json({ success: false, error: 'NOT_YOUR_TURN', message: '无权预览该单位的攻击（非当前行动阵营且非所有者/裁判）' });
+    return;
+  }
+
+  const targetUnit: any = targetId ? battle.units.get(String(targetId)) : null;
+  if (targetId && !targetUnit) { res.status(404).json({ success: false, error: 'TARGET_UNIT_NOT_FOUND' }); return; }
+
+  // ★ 反隐匿探测：目标若为「看不见的隐匿单位」，一律按不存在处理（404），
+  //   绝不能因为「能预览」就把它暴露给敌方/观众。
+  if (targetUnit) {
+    const viewer = resolveStateViewer(battle, (req as any).auth);
+    if (isUnitStealthed(targetUnit) && !viewerCanSeeUnit(viewer, targetUnit)) {
+      res.status(404).json({ success: false, error: 'TARGET_UNIT_NOT_FOUND', message: '目标单位不存在或不可见' });
+      return;
+    }
+  }
+
+  // 技能身份解析：与 /attack 同口径（skill_id → skill_key → skill_name）
+  let skillKey: any = null;
+  let inlineDef: any = null;
+  if (atkType === 'skill') {
+    const owned = (casterUnit.skills || []).find((s: any) => skill_id && s.id === skill_id)
+      || (casterUnit.skills || []).find((s: any) => skill_key && (s.key === skill_key || s.skill_key === skill_key))
+      || (casterUnit.skills || []).find((s: any) => skill_name && s.name === skill_name);
+    if (owned) {
+      skillKey = owned.key || owned.skill_key || owned.name || skill_id;
+      inlineDef = buildInlineDefForOwnedSkill(casterUnit, owned);
+    } else {
+      skillKey = skill_key || skill_name || skill_id || null;
+      if (!skillKey) {
+        res.status(400).json({ success: false, error: 'SKILL_IDENTIFIER_MISSING', message: '技能攻击需提供 skill_id / skill_key / skill_name 之一' });
+        return;
+      }
+    }
+  } else {
+    res.status(400).json({ success: false, error: 'SKILL_REQUIRED', message: '攻击必须由技能承载：请提供 attack_type=skill 并携带 skill_id / skill_key / skill_name' });
+    return;
+  }
+
+  // 预览骰面：默认取命中线（等价于「命中但无额外骰面加成」）；显式 assumed_roll(1-6) 可指定
+  const successLine = (DiceService as any).getConfig?.().hitCheck?.successLine ?? 4;
+  const reqRoll = Number(assumed_roll);
+  const assumedRoll = (Number.isFinite(reqRoll) && reqRoll >= 1 && reqRoll <= 6) ? Math.round(reqRoll) : successLine;
+
+  // ★ 2026-12-07：**非攻击类词条分支**（`action_type !== 'attack'`：debuff / buff / heal / passive）
+  //
+  //   背景：本端点原先把一切词条都丢给 runAttackInternal，而 /attack 的 buildSkillDef 会把
+  //   词条重建成通用攻击 def（action_type:'attack'，丢掉 aoe / aoe_origin / target_filter / roll），
+  //   于是「投掷」实测预览出 1 个目标、7 点假伤害，与 shape_cells 的 7 格自相矛盾。
+  //   非攻击类词条的真实语义是「在覆盖形状内给命中单位挂状态，不产生伤害」，攻击管线根本表达不了。
+  //
+  //   本分支只承诺两件事（多一件都不承诺）：
+  //     ① 覆盖格 shape_cells —— 仍由内核 enumerateSkillHitCells 给出（与结算同函数，未改动）；
+  //     ② 命中单位集合 —— shape_cells ∩ 存活 ∩ target_filter ∩ 排除施法者
+  //        （与结算侧 _resolveDebuffAoeTargets 同一套过滤，见 previewNonAttackHitUnits）。
+  //   final_damage 一律 null（不拿 0 冒充伤害）；效果数值依赖掷骰分支，预览不伪造掷骰。
+  const entryForPreview: any = (getGlossaryConfig()?.skills || {})[skillKey as any] || null;
+  const previewActionType = String(
+    entryForPreview?.action_type ?? (inlineDef as any)?.action_type ?? '',
+  ).trim().toLowerCase();
+  // ★ 只把**主动**非攻击类（debuff / buff / heal）纳入本分支，`passive` 一律留在原管线：
+  //   glossary 里 `扫射` / `sweep` 的 action_type 是 **passive**（不是 attack），若把
+  //   「!== 'attack'」一网打尽，它们的预览会从「攻击管线算出的伤害」掉成「null 伤害 + 范围过滤」，
+  //   属零回归红线内的行为变更。被动词条本就不在前端战术行动列表里（点不到、不预览），
+  //   故排除 passive 不影响本批目标。
+  const NON_ATTACK_ACTION_TYPES = new Set(['debuff', 'buff', 'heal']);
+  if (NON_ATTACK_ACTION_TYPES.has(previewActionType)) {
+    const footprint = computePreviewFootprint(battle, casterUnit, targetUnit, entryForPreview, aoe_dir);
+    const shapeCells = (() => {
+      if (footprint) return footprint.map((c) => ({ q: c.q, r: c.r }));
+      const fallback: Array<{ q: number; r: number }> = [];
+      if (targetUnit?.position) fallback.push({ q: Number(targetUnit.position.q), r: Number(targetUnit.position.r) });
+      else if (context?.targetCoord) {
+        const { q, r } = context.targetCoord;
+        if (Number.isFinite(q) && Number.isFinite(r)) fallback.push({ q, r });
+      }
+      return fallback;
+    })();
+    const { units: hitUnits, filter: hitFilter } = previewNonAttackHitUnits(
+      battle, casterUnit, entryForPreview, shapeCells,
+    );
+    const targets = hitUnits.map((u) => ({
+      unitId: u.unitId,
+      name: u.name,
+      q: u.q,
+      r: u.r,
+      // 非攻击类不产生伤害：null，不是 0（0 会被前端当成「打中但掉 0 血」）
+      final_damage: null,
+      hp_before: u.hp_before,
+      hp_after_estimate: u.hp_before,
+      killed: false,
+      blockedBy: null,
+      status_effects_expected: true,
+      message: null,
+    }));
+    res.json({
+      success: true,
+      preview: true,
+      read_only: true,
+      battleId,
+      attacker: { unitId: String(attackerId), name: casterUnit.name ?? null },
+      target: targetUnit ? { unitId: String(targetId), name: targetUnit.name ?? null } : null,
+      skill: { key: skillKey ?? null, id: skill_id ?? null, name: skill_name ?? inlineDef?.label ?? null },
+      action_type: previewActionType,
+      // 不产生伤害：null + 显式说明字段（不拿 0 冒充伤害）
+      final_damage: null,
+      total_damage: null,
+      damage_applicable: false,
+      damage_note: `该词条 action_type=${previewActionType}，不产生伤害；效果由引擎的减益/增益执行器按掷骰分支挂状态。预览只承诺「命中单位集合」与「覆盖格」，不承诺效果数值。`,
+      targets,
+      // 覆盖形状格（内核权威，与结算同一入口）；hit_cells ⊆ shape_cells 恒成立
+      shape_cells: shapeCells,
+      hit_cells: hitUnits.map((u) => ({ q: u.q, r: u.r, unitId: u.unitId, final_damage: null })),
+      hit_filter: hitFilter,
+      hit_count: hitUnits.length,
+      // 骰面：非攻击类不走命中骰 → 不适用（不伪造掷骰）
+      dice_required: false,
+      dice_included: false,
+      assumed_roll: null,
+      assumed_roll_applicable: false,
+      assumed_roll_note: '不适用：非攻击类词条不掷命中骰；效果分支的骰面不参与预览',
+      hit_success_line: successLine,
+      triggered: true,
+      dodged: false,
+      is_crit: false,
+      attack_type: atkType,
+      attack_stat: null,
+      damage_kind: null,
+      message: `[预览] ${entryForPreview?.label || skillKey}（${previewActionType}）：覆盖 ${shapeCells.length} 格，命中 ${hitUnits.length} 个单位（过滤 ${hitFilter}，排除施法者）`,
+      formula: null,
+      sizeBanner: null,
+      sizeTactic: null,
+    });
+    return;
+  }
+
+  // 预览绝不写日志/推送：这里捕获任何异常，避免半途状态泄漏到响应外
+  try {
+    const r = runPreviewPipeline(battle, {
+      attackerId: String(attackerId),
+      targetId: targetId ? String(targetId) : undefined,
+      attack_type: atkType,
+      skill_id,
+      skill_key,
+      skill_name,
+      context: context || {},
+      aoe_dir: normalizeAoeDir(aoe_dir),
+      skillKey,
+      inlineDef,
+    }, assumedRoll);
+
+    if (!r || r.ok === false) {
+      res.status(400).json({ success: false, error: r?.code || 'PREVIEW_FAILED', message: r?.message || '预览结算失败' });
+      return;
+    }
+
+    const result: any = r.result || {};
+    const targets: any[] = Array.isArray(result.targets) && result.targets.length
+      ? result.targets.map((t: any) => {
+        const bu: any = battle.units.get(String(t.unitId));
+        const hpBefore = Number(bu?.currentStats?.hp ?? 0);
+        const dmg = Number(t.finalDamage ?? t.final_damage ?? 0);
+        return {
+          unitId: String(t.unitId ?? ''),
+          q: t.q ?? bu?.position?.q ?? null,
+          r: t.r ?? bu?.position?.r ?? null,
+          final_damage: dmg,
+          hp_before: hpBefore,
+          hp_after_estimate: Math.max(0, hpBefore - dmg),
+          killed: hpBefore > 0 && dmg >= hpBefore,
+          blockedBy: t.blockedBy ?? null,
+          message: t.message ?? null,
+        };
+      })
+      : (targetUnit ? [{
+        unitId: String(targetId),
+        q: targetUnit.position?.q ?? null,
+        r: targetUnit.position?.r ?? null,
+        final_damage: Number(result.final_damage ?? 0),
+        hp_before: Number(targetUnit.currentStats?.hp ?? 0),
+        hp_after_estimate: Math.max(0, Number(targetUnit.currentStats?.hp ?? 0) - Number(result.final_damage ?? 0)),
+        killed: Number(targetUnit.currentStats?.hp ?? 0) > 0 && Number(result.final_damage ?? 0) >= Number(targetUnit.currentStats?.hp ?? 0),
+        blockedBy: null,
+        message: result.message ?? null,
+      }] : []);
+
+    // ── 命中格 vs 覆盖格（★ 两者语义不同，务必分开消费）──
+    //   shape_cells：真正的覆盖形状 footprint，**来自内核** enumerateSkillHitCells（禁止自算）；
+    //                单目标/无形状技能回退为「主目标所在格」。
+    //   hit_cells  ：被**击中单位**所在格（targets 的 q/r），不是覆盖形状！AOE 覆盖 7 格时它只含
+    //                实际被命中的单位格（可能 1 格）。保留此字段兼容前端；建议未来改名 hit_unit_cells。
+    //                绝不可用 hit_cells 叠 AOE 覆盖预览（会 7 格画成 1 格）——覆盖请用 shape_cells。
+    const footprint = computePreviewFootprint(
+      battle, casterUnit, targetUnit, (getGlossaryConfig()?.skills || {})[skillKey], aoe_dir,
+    );
+    const shape_cells = (() => {
+      if (footprint) return footprint.map((c) => ({ q: c.q, r: c.r }));
+      const fallback: Array<{ q: number; r: number }> = [];
+      for (const t of targets) if (t.q != null && t.r != null) fallback.push({ q: t.q, r: t.r });
+      if (!fallback.length && targetUnit?.position) fallback.push({ q: Number(targetUnit.position.q), r: Number(targetUnit.position.r) });
+      if (!fallback.length && context?.targetCoord) {
+        const { q, r } = context.targetCoord;
+        if (Number.isFinite(q) && Number.isFinite(r)) fallback.push({ q, r });
+      }
+      return fallback;
+    })();
+    const hit_cells = (() => {
+      const cells = new Map<string, any>();
+      for (const t of targets) {
+        if (t.q == null || t.r == null) continue;
+        cells.set(`${t.q},${t.r}`, { q: t.q, r: t.r, unitId: t.unitId, final_damage: t.final_damage });
+      }
+      if (cells.size === 0 && context?.targetCoord) {
+        const { q, r } = context.targetCoord;
+        if (Number.isFinite(q) && Number.isFinite(r)) cells.set(`${q},${r}`, { q, r, unitId: null, final_damage: null });
+      }
+      return Array.from(cells.values());
+    })();
+
+    const diceRequired = !!(result.dice || result.roll != null || result.hitCheckEnabled);
+    const totalDamage = targets.reduce((s, t) => s + Number(t.final_damage || 0), 0);
+
+    res.json({
+      success: true,
+      preview: true,
+      read_only: true,
+      battleId,
+      attacker: { unitId: String(attackerId), name: casterUnit.name ?? null },
+      target: targetUnit ? { unitId: String(targetId), name: targetUnit.name ?? null } : null,
+      skill: { key: skillKey ?? null, id: skill_id ?? null, name: skill_name ?? inlineDef?.label ?? null },
+      // ★ 权威预计伤害：就是结算管线算出来的那个值（不是估算）
+      final_damage: Number(result.final_damage ?? totalDamage ?? 0),
+      total_damage: totalDamage,
+      targets,
+      // 覆盖形状格（内核权威；用于 AOE 覆盖高亮）—— 与 hit_cells 语义不同，见上方注释
+      shape_cells,
+      // 被击中「单位」所在格（不是覆盖形状；AOE 时通常只是 shape_cells 的子集）
+      hit_cells,
+      // 骰面口径（诚实标注）：预览不掷真实骰
+      dice_required: diceRequired,
+      dice_included: false,
+      assumed_roll: diceRequired ? assumedRoll : null,
+      hit_success_line: successLine,
+      triggered: result.triggered !== false,
+      dodged: !!result.dodged,
+      is_crit: !!result.is_crit,
+      attack_type: result.attack_type ?? atkType,
+      attack_stat: result.attack_stat ?? null,
+      damage_kind: result.damage_kind ?? null,
+      message: result.message ?? '',
+      // 结算公式明细直接透传，预览卡可逐项展开（与真实结算同一份 formula）
+      formula: result.formula ?? null,
+      sizeBanner: result.sizeBanner ?? null,
+      sizeTactic: result.sizeTactic ?? null,
+    });
+  } catch (e: any) {
+    logger.error({ msg: `[PREVIEW] 战局 ${battleId} 预览失败: ${e?.message || e}` });
+    res.status(500).json({ success: false, error: 'PREVIEW_FAILED', message: String(e?.message || e) });
+  }
 });
 
 // ============================================
@@ -3692,8 +4767,11 @@ router.get('/api/combat/:battleId/surprise-choice', authenticate, (req: Request,
   const { battleId } = req.params;
   const battle = requireBattle(battleId);
   if (!battle) { res.status(404).json({ success: false, error: 'BATTLE_NOT_FOUND' }); return; }
-  const pend = (battle as any).pendingSurprise;
-  res.json({ success: true, battleId, surprise: pend ? serializePending(pend) : null });
+  // ★ P1 修复（2026-12）：本接口此前直接回 serializePending 原文，不过任何裁切 →
+  //   隐匿反应者的 unitId / lockedReactorId 会吐给任一登录用户。现统一走 stateViewFor：
+  //   上帝视角全见、阵营视角只见自家隐匿单位、观众视角把隐匿反应者与其 available_choices 一并剔除。
+  const view = stateViewFor(battle, req);
+  res.json({ success: true, battleId, surprise: view.surprise, viewer: view.viewer });
 });
 
 router.post('/api/combat/:battleId/surprise-choice', authenticate, (req: Request, res: Response) => {
@@ -3707,7 +4785,13 @@ router.post('/api/combat/:battleId/surprise-choice', authenticate, (req: Request
   if (!battle) { res.status(404).json({ success: false, error: 'BATTLE_NOT_FOUND' }); return; }
   const outcome = resolveSurpriseChoice(battle, unitId, choice, skill_id, req.auth?.role, req.auth?.userId);
   if (!outcome.ok) {
-    res.status(outcome.status || 400).json({ success: false, error: outcome.code, message: outcome.message });
+    // ★ 2026-12-07：兜底不让 code/message 变 undefined（否则前端只能显示「未知错误」）。
+    //   下方各分支尽量自带 message；缺失时给可读默认值，绝不回 {"success":false} 光体。
+    res.status(outcome.status || 400).json({
+      success: false,
+      error: outcome.code || 'SURPRISE_CHOICE_FAILED',
+      message: outcome.message || '奇袭响应处理失败',
+    });
     return;
   }
   const out = outcome.outcome || {};
@@ -3719,6 +4803,27 @@ router.post('/api/combat/:battleId/surprise-choice', authenticate, (req: Request
     choice,
     reactorId: out.reactorId,
     counterKilled: out.counterKilled ?? false,
+    // ★ P0-5：先攻黑红骰结果（前端据此播报"黑点+伤害 / 红点-机动"）
+    ambushRoll: out.ambushRoll ?? null,
+    // ★ 2026-12：反应者那一击（replace/counter）的结算摘要。此前响应完全不透出，
+    //   外面只能靠 /state 的 HP 差反推，无法判断「先攻到底打没打出去」。
+    combat_result: (() => {
+      const r = out.counter || out.replace || null;
+      const res = r?.result || null;
+      if (!res) return null;
+      return {
+        kind: out.counter ? 'counter' : 'replace',
+        final_damage: res.final_damage ?? 0,
+        is_crit: !!res.is_crit,
+        killed: !!res.killed,
+        dodged: !!res.dodged,
+        message: res.message ?? '',
+      };
+    })(),
+    // ★ 反应者发动奇袭后强制显形（破隐条件①）—— 明示给前端播报
+    reactorStealthBroke: (out.choice && out.choice !== 'giveup') ? true : false,
+    // ★ P0-6：移动伏击已结算（无"原攻击"可恢复，不发起任何攻击）
+    moveAmbushSettled: out.moveAmbushSettled ?? false,
     surprise: null,
     victory: out.resume?.victoryResult ?? out.replace?.victoryResult ?? out.counter?.victoryResult ?? null,
   });
@@ -3753,11 +4858,29 @@ function isStealthCapableUnit(unitData: any, factionRoles?: Record<string, strin
       : (typeof unitData.equipped_tags === 'string' ? (safeParseValue(unitData.equipped_tags) ?? []) : [])),
   ];
   const joined = rawTags
-    .map((t: any) => (typeof t === 'string' ? t : (t?.id || t?.key || t?.name || '')))
+    // ★ P1 修复（2026-12）：身份取值顺序必须是 key → skill_key → name → **id 最后**。
+    //   编辑器（frontend NewUnitEditorView.makeUnitSkill）给每个技能生成随机 id，
+    //   旧顺序把随机 id 排在最前 → 「隐匿」这个词永远选不上，真实单位部署后 stealth 恒为 false
+    //   （服务端视角裁切、破隐判定在真实数据上全部空转）。id 是随机值，不是身份。
+    .map((t: any) => (typeof t === 'string' ? t : (t?.key || t?.skill_key || t?.name || t?.id || '')))
     .join(',')
     .toLowerCase();
   return /stealth|隐匿|潜行|偷袭/.test(joined);
 }
+
+// ★ P1 自证（可失败的断言，取代「写下就恒真」的注释）：
+//   ① 带随机 id、但 key/name 为隐匿 → 必须判 true（旧取值顺序会误判 false）；
+//   ② 只有随机 id 含 stealth 字样、key/name 与隐匿无关 → 不得仅凭 id 命中。
+(() => {
+  const withRandomId = { skills: [{ id: 'sk_9f2a7c', key: '隐匿', name: '隐匿' }] };
+  if (!isStealthCapableUnit(withRandomId)) {
+    throw new Error('[隐匿自检] 带随机 skill id 的「隐匿」技能未被识别（取值顺序是否又把 id 排到了 key/name 之前？）');
+  }
+  const idOnly = { skills: [{ id: 'stealth_initiate', key: 'basic_melee', name: '基础格斗' }] };
+  if (isStealthCapableUnit(idOnly)) {
+    throw new Error('[隐匿自检] 仅凭随机 id 中的 stealth 字样判定了隐匿；id 不得作为身份');
+  }
+})();
 
 // 给单位打上"登场即隐匿"标记（不耗 AP、不依赖按钮）
 function applySpawnStealth(unit: any): void {
@@ -3767,27 +4890,98 @@ function applySpawnStealth(unit: any): void {
 
 // 进入隐匿类技能（白名单）：释放这些技能不破隐（它们本身就是进入/保持隐匿）
 const STEALTH_ENTER_KEYS = ['stealth_initiate', 'enter_stealth', 'stealth_ambush'];
-// 破隐规则③的邻近阈值：敌方单位停在此距离(含)以内即暴露
-const STEALTH_PROXIMITY_RANGE = 2;
 
-// 强制破隐：置 stealth=false，并记录破隐原因/时间（供前端滤镜与战报消费）
-function breakStealth(unit: any, reason: string): void {
-  if (!unit || (unit as any).stealth !== true) return;
+// ============================================
+// ★ P0-4 破隐收敛为「三条件」（设计口径）：
+//   ① 发动攻击（含攻击类技能；/attack 与 /skill 的攻击分支）
+//   ② 任一敌方存活单位进入其距离 1 以内（邻近暴露；本常量即该阈值）
+//   ③ 被侦查类技能命中（侦察/扫描类词条）
+// 明确**不再破隐**的旧口径：
+//   - 非攻击类主动技（治疗/增益/减益/进入隐匿等）一律不破隐 —— 见 /skill 路由的破隐分支；
+//   - 移动本身不破隐（/move 只做「邻近暴露」全量扫描，不改动移动者自身 stealth）。
+// 阈值 2 → 1：与词条「相邻格才被识破」一致，避免隔一格就被看穿。
+// ============================================
+const STEALTH_PROXIMITY_RANGE = 1;
+
+/**
+ * 判定词条是否为「攻击类」（P0-4 破隐条件①的判据）。
+ * 口径：action_type / type / category / engine_meta.type 任一命中攻击语义 → 攻击类；
+ *       任一命中 passive / auto / faction_ambush / faction_defense / synergy / chassis → 非攻击类。
+ * 例：专注射击(attack) → true；补给(faction_defense)、格挡(passive)、奇袭(faction_ambush) → false。
+ * 词条缺失时退化为按技能键名的语义猜测，避免"查不到配置就永不破隐"。
+ */
+function isAttackSkillEntry(entry: any, skillKey?: string): boolean {
+  if (!entry || typeof entry !== 'object') {
+    return /attack|strike|shot|snipe|射击|炮击|斩|狙击|扫射/i.test(String(skillKey || ''));
+  }
+  const actionType = String(entry.action_type ?? entry.engine_meta?.action_type ?? '').toLowerCase();
+  const type = String(entry.type ?? '').toLowerCase();
+  const category = String(entry.category ?? '').toLowerCase();
+  const engineType = String(entry.engine_meta?.type ?? '').toLowerCase();
+  const nonAttack = [actionType, type, category, engineType].some((v) =>
+    /passive|auto|faction_ambush|faction_defense|synergy|chassis/.test(v),
+  );
+  if (nonAttack) return false;
+  return /attack|melee|ranged|faction_attack/.test([actionType, type, category].join('|'));
+}
+
+/**
+ * 强制破隐（唯一入口）：置 stealth=false，记录原因/时间，并**即刻登记破隐坐标**。
+ *
+ * ★ P0-4.3 破隐广播方案（复用既有通道，不新建 WS）：
+ *   本仓网关没有自己的 WS；唯一推送链路是
+ *     battleStore.set(battleId, battle) → commPush.pushBattleState → comm-service 迷雾过滤 → Socket.io 广播。
+ *   故 breakStealth 不直接发 socket，而是把"破隐事实 + 坐标"写进战斗态：
+ *     ① battle.stealthReveals[] 追加 { unitId, q, r, reason, at }（环形上限 100 条）；
+ *     ② 单位上镜像 stealth_revealed_at / stealth_revealed_q / stealth_revealed_r。
+ *   所有调用方在破隐后都会 battleStore.set（/move、/attack、/skill、奇袭结算均已 set），
+ *   下一次全量 state 即携带上述字段（经 serializeStateForViewer 的 stealthReveals 出口），
+ *   前端据此播放显形特效/坐标标记。
+ */
+function breakStealth(unit: any, reason: string, battle?: any): void {
+  if (!isUnitStealthed(unit)) return;
+  const now = Date.now();
+  const q = unit?.position?.q ?? unit?.q ?? null;
+  const r = unit?.position?.r ?? unit?.r ?? null;
   (unit as any).stealth = false;
   (unit as any).stealthData = {
     ...((unit as any).stealthData || {}),
-    brokenAt: Date.now(),
+    brokenAt: now,
     reason,
   };
-  logger.info({ msg: `[Gateway:3006] [STEALTH] 单位 ${(unit as any).unitId ?? (unit as any).id} 破隐 reason=${reason}` });
+  // ② 单位镜像字段（前端可直接读，无需扫事件流）
+  (unit as any).stealth_revealed_at = now;
+  (unit as any).stealth_revealed_q = q;
+  (unit as any).stealth_revealed_r = r;
+  // ① 战局事件流（含坐标；供前端集中消费/回放）
+  if (battle) {
+    const list = Array.isArray((battle as any).stealthReveals) ? (battle as any).stealthReveals : ((battle as any).stealthReveals = []);
+    list.push({ unitId: String((unit as any).unitId ?? (unit as any).id ?? ''), q, r, reason, at: now });
+    if (list.length > 100) list.shift();
+    // ★ P2 修复（2026-12）：前端目前 0 处读 stealthReveals / stealth_revealed_* 镜像字段，
+    //   「破隐」在玩家侧完全不可感知。这里同时写一条战报（combatLog 由 commPush 随推送流下发、
+    //   前端 logStore 统一消费），即便前端永远不读上面那套字段，战报里也能看到
+    //   「某某破隐于 (q,r)」。
+    const unitName = String((unit as any).name ?? (unit as any).codename ?? (unit as any).unitCode ?? (unit as any).unitId ?? (unit as any).id ?? '未知单位');
+    appendCombatLog(battle, {
+      type: 'stealth_break',
+      unitId: String((unit as any).unitId ?? (unit as any).id ?? ''),
+      unit_name: unitName,
+      q,
+      r,
+      reason,
+      message: `${unitName} 破隐于 (${q},${r})`,
+    });
+  }
+  logger.info({ msg: `[Gateway:3006] [STEALTH] 单位 ${(unit as any).unitId ?? (unit as any).id} 破隐 reason=${reason} @(${q},${r})` });
 }
 
-// 邻近暴露扫描：任一隐匿单位若被敌方(不同 ownerId)存活单位停在距离 ≤ threshold 内则破隐。
-// 覆盖"敌人停在它距离 2 以内"的破隐判据（无论谁移动靠近，都在移动后全量扫描）。
+// 邻近暴露扫描（破隐条件②）：任一隐匿单位若被敌方(不同 ownerId)存活单位停在距离 ≤ threshold 内则破隐。
+// 覆盖"任一敌方存活单位进入其距离 1"的破隐判据（无论谁移动靠近，都在移动后全量扫描）。
 function exposeStealthByProximity(battle: any, threshold = STEALTH_PROXIMITY_RANGE): void {
   if (!battle?.units) return;
   for (const h of battle.units.values()) {
-    if (!h || (h as any).stealth !== true) continue;
+    if (!isUnitStealthed(h)) continue;
     let exposed = false;
     for (const o of battle.units.values()) {
       if (o === h) continue;
@@ -3798,7 +4992,34 @@ function exposeStealthByProximity(battle: any, threshold = STEALTH_PROXIMITY_RAN
       const d = hexDistanceOffset(o.position.q, o.position.r, h.position.q, h.position.r);
       if (d <= threshold) { exposed = true; break; }
     }
-    if (exposed) breakStealth(h, 'proximity');
+    if (exposed) breakStealth(h, 'proximity', battle);
+  }
+}
+
+/**
+ * 破隐条件③：被侦查类技能命中 → 暴露。
+ * 判定：词条声明了 engine_meta.reveal_radius，或键名/名称命中「侦察/扫描/reveal/scan/scout」。
+ * 半径：engine_meta.reveal_radius（侦察=3，对应 3×3 暴露）→ 缺省 3。
+ * 作用范围：以施法者当前位置为圆心，仅破隐**敌方**（不同 ownerId）隐匿单位。
+ */
+function revealByScoutSkill(battle: any, caster: any, entry: any, skillKey: string): void {
+  if (!battle?.units || !caster) return;
+  const revealRadius = Number(entry?.engine_meta?.reveal_radius);
+  const isScout = Number.isFinite(revealRadius) && revealRadius > 0
+    || /侦察|扫描|侦查|reveal|scan|scout/i.test(`${skillKey}|${entry?.name || ''}|${entry?.label || ''}`);
+  if (!isScout) return;
+  const radius = (Number.isFinite(revealRadius) && revealRadius > 0) ? revealRadius : 3;
+  const cq = caster?.position?.q ?? caster?.q;
+  const cr = caster?.position?.r ?? caster?.r;
+  if (cq === undefined || cr === undefined) return;
+  for (const h of battle.units.values()) {
+    if (h === caster || !isUnitStealthed(h) || !h.position) continue;
+    const st = h.currentStats;
+    if (!st || st.hp <= 0) continue;
+    if (h.ownerId && caster.ownerId && String(h.ownerId) === String(caster.ownerId)) continue; // 不暴露队友
+    if (hexDistanceOffset(cq, cr, h.position.q, h.position.r) <= radius) {
+      breakStealth(h, 'scout', battle); // 条件③
+    }
   }
 }
 
@@ -3868,8 +5089,11 @@ router.post('/api/combat/:battleId/deploy-unit', authenticate, (req: Request, re
     currentStats: safeParseValue(unitData.stats ?? unit_data?.stats) ?? { attack: 10, defense: 10, mobility: 5, speed: 5, hp: 100 },
     skills: safeParseValue(unitData.skills ?? unit_data?.skills) ?? [],
     statusEffects: [],
-    // ★ 靶场需要：允许 unit_data 覆盖行动点配置（缺省仍为 MOVE/ATTACK/DEFEND 各 1）
-    actionPoints: safeParseValue(unitData.actionPoints ?? unit_data?.actionPoints) ?? { MOVE: 1, ATTACK: 1, DEFEND: 1 },
+    // ★ 靶场需要：允许 unit_data 覆盖行动点配置（如调试用 99）。
+    //   ★ M47：不再在这里兜底写死一份旧池——缺省交给 createBattleUnit 的
+    //     mergeActionPointPool 处理（MOVE 1 / ATTACK 2 / DEFEND 1，且覆盖只能抬高不能压低）。
+    //     此前写死 { MOVE:1, ATTACK:1, DEFEND:1 } 会把战术点压回 1 点。
+    actionPoints: safeParseValue(unitData.actionPoints ?? unit_data?.actionPoints) ?? undefined,
     // Phase 30-Cover: 战场端渲染补全字段（faction/name/codename/type + 七视图 viewUrls）
     faction: unitData.faction ?? unit_data?.faction,
     // 方案A：部署即写入轮转角色（与 factionRoles 还原同源），作为后续逻辑判定依据
@@ -3898,8 +5122,9 @@ router.post('/api/combat/:battleId/deploy-unit', authenticate, (req: Request, re
   battle.units.set(String(unitId), deployedUnit);
 
   // 登场即隐匿（用户需求）：偷袭/隐匿单位部署时直接进入隐匿，无需按钮、不耗 AP。
-  // 破隐条件：① 真实攻击（/attack 路由 D9-10）；② 释放任意主动技能（/skill 路由，STEALTH_ENTER_KEYS 除外）；
-  //   ③ 任一敌方单位停在其距离 ≤2 内（proximity，移动后扫描）；④ 奇袭结算后反应方 C 强制显形（D9-4）。
+  // 破隐只认三条件（P0-4 收敛后）：① 发动攻击（/attack 或 /skill 的攻击类技能）；
+  //   ② 任一敌方存活单位进入其距离 STEALTH_PROXIMITY_RANGE(=1) 内（移动后 proximity 全量扫描）；
+  //   ③ 被侦查类技能命中（/skill 的 revealByScoutSkill）。非攻击主动技与移动本身均不破隐。
   if (isStealthCapableUnit(unitData, battle.factionRoles)) applySpawnStealth(deployedUnit);
 
   logger.info({ msg: `[Gateway:3006] [DEPLOY] 单位 ${unitId} 部署到 (${q},${r}) | 战局 ${battleId} | 池剩余 ${pending.length}` });
@@ -4261,7 +5486,7 @@ router.post('/api/combat/:battleId/action', authenticate, (req: Request, res: Re
       return res.status(400).json({ error: 'NOT_YOUR_TURN', message: `当前行动阵营为 ${battle.activeFaction}` });
     }
     (u as unknown as { standby?: boolean }).standby = true;
-    u.action_points = { MOVE: 0, ATTACK: 0, DEFEND: 0 };   // 待机 = 终结该单位本轮
+    u.action_points = { MOVE: 0, ATTACK: 0, DEFEND: 0 };   // AP-WRITE:wait-zero 待机 = 终结该单位本轮
     battleStore.set(battleId, battle); // 触发实时推送：待机/阵营切换
     const advanced = maybeAutoAdvance(battle);
     return res.json({
@@ -4288,11 +5513,7 @@ router.post('/api/combat/:battleId/action', authenticate, (req: Request, res: Re
     }
     // 被动调度器：防御单位开始行动时按 trigger 条件自动发动被动技能
     const passiveLogsDefend = evaluatePassives(u, battle);
-    // ① 防御 = 消耗 DEFEND 行动点（属于三类之一，不再强制终结整轮）
-    consumeActionPoint(u, 'DEFEND', 1);
-    // ② 系统级兜底：三类行动点用满任意两类即进入待机（如已移动则本次防御后自动待机）
-    markStandbyIfDone(u);
-    // ③ 写入「防御姿态」减伤 statusEffect（value=3，applies_on='defense'，与 guard 同源）
+    // ① 写入「防御姿态」减伤 statusEffect（value=3，applies_on='defense'，与 guard 同源）
     u.statusEffects = Array.isArray(u.statusEffects) ? u.statusEffects : [];
     u.statusEffects = u.statusEffects.filter((s: any) => s.source !== 'defend_action'); // 去重，避免连点叠加
     u.statusEffects.push({
@@ -4310,6 +5531,10 @@ router.post('/api/combat/:battleId/action', authenticate, (req: Request, res: Re
       trigger: { type: 'unconditional', attack_type: null, damage_kind: null },
       applies_on: 'defense',
     } as any);
+    // ② ★ M39：行动点改在「防御姿态写入完成」（即本次动作结算完毕）之后再扣，不再前置。
+    consumeActionPoint(u, 'DEFEND', 1);
+    // ③ 系统级兜底：三类行动点用满任意两类即进入待机（如已移动则本次防御后自动待机）
+    markStandbyIfDone(u);
     battleStore.set(battleId, battle); // 触发实时推送：防御姿态/AP/待机
     const advanced = maybeAutoAdvance(battle);
     return res.json({
@@ -4474,6 +5699,11 @@ router.post('/api/combat/:battleId/move', authenticate, (req: Request, res: Resp
           .reduce((a: number, s: any) => a + (Number(s.value) || 0), 0)
       : 0;
     let movementRange = Math.max(1, Math.round(Number(rawMob) + Number(buffMob) + Number(scoutMob)));
+    // ★ P0-5 红骰机动惩罚（奇袭骰 1/4）：下一次自己回合可移动距离 −点数，一次性、不叠加。
+    //   在寻路预算上直接扣减（下限 1，防锁死）；真正落地成功后才清零（见下方「消费」处），
+    //   因此被伏击中断或 OUT_OF_RANGE 的移动不会白白吃掉惩罚。
+    const ambushMovePenalty = Math.max(0, Number((unit as any).nextTurnMovePenalty) || 0);
+    if (ambushMovePenalty > 0) movementRange = Math.max(1, movementRange - ambushMovePenalty);
 
     const path = tsFindPath(
       state,
@@ -4504,13 +5734,16 @@ router.post('/api/combat/:battleId/move', authenticate, (req: Request, res: Resp
       unit.q = fromPos.q; unit.r = fromPos.r;
       // 触发推送：让 reactor（其他客户端）经 socket 收到 pendingSurprise 并弹出 QTE
       battleStore.set(battleId, state);
+      // ★ P1：中断响应里的 surprise 与 state 一样必须过裁切（此前 surprise 直接吐原文）
+      const interruptView = stateViewFor(state, req);
       return res.json({
         success: true,
         ambushed: true,
         interrupted: true,
-        surprise: ambush.surprise,
+        surprise: interruptView.surprise,
         unitId: unit_id,
-        state: getStateView(battleId),
+        // ★ P0-3 出口④：移动伏击中断 state 同样走统一视角裁切
+        state: interruptView,
       });
     }
     unit.position = fromPos;
@@ -4520,6 +5753,8 @@ router.post('/api/combat/:battleId/move', authenticate, (req: Request, res: Resp
     // A5-hold_position 契约对齐：顶层 q/r 与 position 同步（victoryChecker 读顶层）
     unit.q = target_q;
     unit.r = target_r;
+    // ★ P0-5 消费红骰机动惩罚：移动已真正落地（未被伏击中断），一次性清零、不叠加
+    if (ambushMovePenalty > 0) (unit as any).nextTurnMovePenalty = 0;
 
     // 阶段二规则6：auto Royroy 随主机移动后自动重定位至邻域空格（不消耗主机 MOVE）
     if (unit.royroy?.deployed && unit.royroy.isAuto) {
@@ -4539,8 +5774,9 @@ router.post('/api/combat/:battleId/move', authenticate, (req: Request, res: Resp
     // 三类行动点用满任意两类即进入待机（系统级兜底，覆盖所有移动路径）
     markStandbyIfDone(unit);
 
-    // 破隐规则③：移动完成后扫描——若任一敌方单位停在该隐匿单位距离 ≤2 内则暴露。
-    // 覆盖"敌人停在它距离 2 以内"的破隐判据（无论谁移动靠近）。
+    // ★ P0-4 破隐条件②：移动完成后全量扫描——若任一敌方存活单位进入某隐匿单位距离 1 内则暴露。
+    //   注意：**移动本身不破隐**（移动者自身 stealth 不因移动改变），这里只裁决"贴近暴露"。
+    //   破隐坐标由 breakStealth 写入 battle.stealthReveals，随下方 battleStore.set 广播。
     exposeStealthByProximity(state, STEALTH_PROXIMITY_RANGE);
 
     // 触发实时推送：移动（落位/AP 消耗/待机/破隐）已落到内存态，set 才经 comm 广播
@@ -4724,15 +5960,44 @@ router.put('/api/combat/size-config', authenticate, (req: Request, res: Response
 // Batch B 任务4.1: 进入隐匿（stealth_initiate）
 // ① 登场即隐匿：deploy-unit / 载入存档时，isStealthCapableUnit 命中即 applySpawnStealth
 //    （不耗 AP、不依赖按钮），满足"偷袭单位登场时即生效"。
-// ② 手动按钮仍保留：前端 → 后端 enter_stealth（耗 1 MOVE AP）可破隐后重新隐匿。
-// 破隐规则（4 条，已落地）：
-//   ① 真实攻击自动破隐（/attack 路由 D9-10）；
-//   ② 释放任意主动技能破隐（/skill 路由，STEALTH_ENTER_KEYS 例外：进入隐匿类不破隐）；
-//   ③ 敌方单位停在其距离 ≤STEALTH_PROXIMITY_RANGE(2) 内破隐（/move 后 proximity 全量扫描）；
-//   ④ 奇袭结算后反应方 C 强制显形（D9-4）。
+// ② 手动入口：前端 → 后端 enter_stealth。★ P1-5 对齐定稿（《词条设计-2026-12-07》§10.1）：
+//    - 隐匿是**阵营技，不耗 AP**（特殊词条原则上不耗 AP）——历史上扣 1 MOVE AP 的逻辑已删除；
+//    - 结束条件只有"破隐三条件"，**没有回合到期**：进入时写 duration:-1（与 applySpawnStealth 同口径，
+//      语义=「直到破隐」）；历史写死 duration:2 属摆设（全仓无任何倒计时消费方），已改；
+//    - 获得条件写死「本方处于偷袭席位 + 本场尚未攻击过」，故入口有守卫（见下），
+//      历史上"破隐后可随时重新隐匿"的做法不再允许。
+// 破隐三条件（P0-4 收敛后，唯一口径；实现见 breakStealth / exposeStealthByProximity / revealByScoutSkill）：
+//   ① 发动攻击：/attack 真实攻击（D9-10）+ /skill 的攻击类技能 + 奇袭结算强制显形；
+//   ② 任一敌方存活单位进入其距离 STEALTH_PROXIMITY_RANGE(=1) 内（/move 后 proximity 全量扫描）；
+//   ③ 被侦查类技能命中（侦察/reveal 词条 → revealByScoutSkill 按 reveal_radius 暴露）。
+// 已明确**不**破隐：非攻击类主动技（治疗/增益/减益/支援）、移动本身、进入隐匿类技能（STEALTH_ENTER_KEYS）。
+// 每次破隐均登记坐标（battle.stealthReveals + 单位 stealth_revealed_*），随 battleStore.set 广播。
 // 复用核心裁决现有 enter_stealth 通道，不新建第二套隐身体系。
 // ============================================
-router.post('/api/combat/:battleId/stealth', (req: Request, res: Response) => {
+
+/**
+ * 「本场是否攻击过」—— 只用既有痕迹判定，不新增状态位（P1-5）。
+ *
+ * 依据（逐条）：本仓**没有** hasAttacked 类字段——battleStateFactory 明确「彻底废除 hasMoved/hasAttacked
+ * 硬编码布尔值」，全仓 grep 只有这句注释，无运行时字段。故只能读现有记录，三处任一命中即视为已攻击：
+ *   ① battle.combatLog[] {type:'combat', caster:<unitId>}：/attack 结算后追加的唯一攻击战报
+ *      （combat.ts 的 appendCombatLog 调用点之一）。注意 /skill 路由不写 combatLog，
+ *      故「非隐匿单位只用 /skill 打过」这种情形此处判不出来（已知缺口，注释在此标明）；
+ *   ② battle.stealthReveals[] {unitId, reason:'attack'}：隐匿单位一旦攻击必破隐并留痕，能覆盖 /skill；
+ *   ③ 单位镜像 unit.stealthData.reason === 'attack'（breakStealth 写入，随单位持久）。
+ */
+function hasUnitAttackedThisBattle(battle: any, unit: any): boolean {
+  const id = String(unit?.unitId ?? unit?.id ?? '');
+  if (!id) return false;
+  if ((unit as any)?.stealthData?.reason === 'attack') return true;
+  const reveals = Array.isArray(battle?.stealthReveals) ? battle.stealthReveals : [];
+  if (reveals.some((ev: any) => ev && String(ev.unitId) === id && ev.reason === 'attack')) return true;
+  const logs = Array.isArray(battle?.combatLog) ? battle.combatLog : [];
+  return logs.some((e: any) => e && e.type === 'combat' && String(e.caster) === id);
+}
+
+// ★ M34：写接口强制鉴权（无 token → 401）；/state 仍为 authenticateOptional（旁观可见）。
+router.post('/api/combat/:battleId/stealth', authenticate, (req: Request, res: Response) => {
   const { battleId } = req.params;
   const unitId = pickUnitId(req.body); // 阶段三：pickId 收口（双命名兜底 + 归一化）
   const { mode } = req.body || {};
@@ -4758,17 +6023,43 @@ router.post('/api/combat/:battleId/stealth', (req: Request, res: Response) => {
 
   let outcome: any;
   if (mode === 'exit') {
+    // ★ 非设计内能力（仅供调试）：§10.1 的破隐只有「攻击 / 邻近 / 侦察」三条件，
+    //   没有「自己走出来」这一条。本分支保留只为调试与联调（靶场需要主动恢复未隐匿态），
+    //   不得在 UI 上作为正规操作暴露，也不要据此认为"手动脱隐"是规则能力。
     outcome = effectExecutor.handleExitStealth({ reason: 'manual' }, { unit });
   } else {
-    // 进入隐匿耗 1 MOVE AP
-    const ap = unit.action_points || { MOVE: 0, ATTACK: 0, DEFEND: 0 };
-    if ((ap.MOVE ?? 0) < 1) {
-      res.status(400).json({ success: false, error: 'NO_MOVE_AP', message: '移动行动点不足，无法进入隐匿' });
+    // ★ P1-5 入口守卫：定稿的获得条件 =「本方处于偷袭席位 + 本场尚未攻击过」，且不可重复进入。
+    //   ① 战术席位必须是 ambush（用 resolveRole，与轮转/登场隐匿同一口径，不新造判定）
+    const seatRole = resolveRole(battle.factionRoles || {}, unit.faction);
+    if (seatRole !== 'ambush') {
+      res.status(400).json({
+        success: false,
+        error: 'STEALTH_SEAT_REQUIRED',
+        message: `隐匿为偷袭席位专属阵营技：本单位所在席位为 ${seatRole || '未知'}，仅 ambush 席位可进入隐匿`,
+      });
       return;
     }
-    ap.MOVE = (ap.MOVE ?? 0) - 1;
-    unit.action_points = ap;
-    outcome = effectExecutor.handleEnterStealth({ type: 'conceal', duration: 2 }, { unit });
+    //   ② 本场尚未攻击过（依据见 hasUnitAttackedThisBattle 注释）
+    if (hasUnitAttackedThisBattle(battle, unit)) {
+      res.status(400).json({
+        success: false,
+        error: 'STEALTH_ALREADY_ATTACKED',
+        message: '本场已攻击过，隐匿不可再次获得（定稿：本方处于偷袭席位且本场尚未攻击过）',
+      });
+      return;
+    }
+    //   ③ 已在隐匿中不重复进入
+    if (isUnitStealthed(unit)) {
+      res.status(400).json({
+        success: false,
+        error: 'STEALTH_ALREADY_ACTIVE',
+        message: '该单位已处于隐匿状态，无需重复进入',
+      });
+      return;
+    }
+    // ★ P1-5：不再扣 1 MOVE AP（隐匿是阵营技，不耗 AP）。
+    // duration:-1 = 直到破隐（与 applySpawnStealth 一致）；历史上的 2 没有任何消费方，属死参数。
+    outcome = effectExecutor.handleEnterStealth({ type: 'conceal', duration: -1 }, { unit });
   }
 
   if (!outcome || !outcome.success) {
@@ -4777,7 +6068,7 @@ router.post('/api/combat/:battleId/stealth', (req: Request, res: Response) => {
   }
 
   battleStore.set(battleId, battle); // 触发自动推送（含 combatLog）
-  res.json({ success: true, battleId, unitId, mode: mode || 'enter', stealth: unit.stealth, action_points: unit.action_points, state: getStateView(battleId) });
+  res.json({ success: true, battleId, unitId, mode: mode || 'enter', stealth: unit.stealth, action_points: unit.action_points, state: stateViewFor(battle, req) });
 });
 
 export default router;

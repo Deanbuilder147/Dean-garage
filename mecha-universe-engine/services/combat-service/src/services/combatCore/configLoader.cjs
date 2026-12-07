@@ -93,6 +93,95 @@ function getGlossaryValidator() {
     return _validateGlossaryConfig;
 }
 
+// ★ P0-7（2026-12-07）：加载期「射程合理性」硬闸。
+//   口径唯一（与 skillExecutor / 前端同源）：maxRange = 分类基准 + bonus_range；
+//   minRange = min_range ?? 分类基准 min。分类基准唯一源是 shared-kernel hexMath 的
+//   DEFAULT_RANGE_BY_CATEGORY / DEFAULT_MIN_RANGE_BY_CATEGORY（本文件禁止写数字字面量）。
+//   与 Phase A / T-43 的区别：那两处只告警或剔除坏词条；本闸同样剔除，但**必报错可见**
+//   （violations 供只读访问器消费），且校验器不可用时显性登记，绝不静默放行。
+let _rangeSanityViolations = [];
+let _rangeSanityDeps;
+function getRangeSanityDeps() {
+    if (_rangeSanityDeps !== undefined) return _rangeSanityDeps;
+    try {
+        // 延迟 require：hexKey 从 shared-kernel dist 取射程真相源；沙箱未构建时降级不阻断装载
+        const hk = require('./hexKey.cjs');
+        _rangeSanityDeps = {
+            getSkillRangeFields: hk.getSkillRangeFields,
+            resolveSkillCategory: hk.resolveSkillCategory,
+            rangeBaseByCategory: hk.DEFAULT_RANGE_BY_CATEGORY,
+        };
+    } catch (e) {
+        _rangeSanityDeps = null;
+    }
+    return _rangeSanityDeps;
+}
+
+/** 只读访问器：本轮装载被射程硬闸拦下的词条（供加载报告 / 词条面板消费） */
+function getRangeSanityViolations() {
+    return { violations: _rangeSanityViolations.slice(), available: !!getRangeSanityDeps() };
+}
+
+function _segmentModelFlag(entry) {
+    return !!(entry && entry.__segment_model__ === true);
+}
+
+/**
+ * P0-7 射程合理性校验（纯函数，可单测）。
+ * @returns {{available:boolean, reason?:string, violations:Array}}
+ * 违规码：
+ *   RANGE_INVERTED          —— min > max（按唯一口径换算后比较）
+ *   AUTO_WITH_TARGET_RANGE  —— auto（自动化/辅助）类出现目标射程语义：max 必须等于分类基准 0
+ *   SEGMENT_MODEL_MISMATCH  —— 同名词条的中英双份「分段模型标记」不一致
+ */
+function validateRangeSanity(skills, deps) {
+    const d = deps || getRangeSanityDeps();
+    if (!d) {
+        return { available: false, reason: 'shared-kernel hexMath 不可用（射程基准唯一源缺失）', violations: [] };
+    }
+    const violations = [];
+    const entries = skills || {};
+    const autoBase = d.rangeBaseByCategory.auto;
+    for (const [key, e] of Object.entries(entries)) {
+        if (!e || typeof e !== 'object') continue;
+        const rf = d.getSkillRangeFields(e);
+        const cat = d.resolveSkillCategory(e);
+        if (rf.minRange > rf.maxRange) {
+            violations.push({
+                code: 'RANGE_INVERTED', key, category: cat,
+                minRange: rf.minRange, maxRange: rf.maxRange,
+                reason: `${key}: 射程倒置 min=${rf.minRange} > max=${rf.maxRange}（分类=${cat}，口径=max 基准+bonus_range / min=min_range??基准）`,
+            });
+        }
+        // auto 类不得有目标语义：max 必须为分类基准（0=自身格），否则等于给被动/辅助挂了射程
+        if (cat === 'auto' && rf.maxRange !== autoBase) {
+            violations.push({
+                code: 'AUTO_WITH_TARGET_RANGE', key, category: cat,
+                minRange: rf.minRange, maxRange: rf.maxRange, expectedMax: autoBase,
+                reason: `${key}: auto 类不得携带目标射程语义，max=${rf.maxRange} 应为 ${autoBase}`,
+            });
+        }
+    }
+    // 同名词条的中英双份：分段模型标记必须一致（否则中文键走单体直伤、英文键走分段调度）
+    for (const [key, e] of Object.entries(entries)) {
+        if (!e || typeof e !== 'object') continue;
+        const zhKey = e.name || e.label;
+        if (!zhKey || zhKey === key) continue;
+        const twin = entries[zhKey];
+        if (!twin || typeof twin !== 'object') continue;
+        const a = _segmentModelFlag(e);
+        const b = _segmentModelFlag(twin);
+        if (a !== b) {
+            violations.push({
+                code: 'SEGMENT_MODEL_MISMATCH', key, twinKey: zhKey,
+                keyFlag: a, twinFlag: b,
+                reason: `${key}(${a}) 与同名词条 ${zhKey}(${b}) 的 __segment_model__ 标记不一致`,
+            });
+        }
+    }
+    return { available: true, violations };
+}
+
 /**
  * 深度合并两个对象
  * - 对于普通值，新值覆盖旧值
@@ -132,6 +221,7 @@ function getGlossaryConfig(raw) {
         _importBridgeFailures = [];
         _effectContractViolations = [];
         _effectContractUnavailable = null;
+        _rangeSanityViolations = [];
         const rawData = fs.readFileSync(CONFIG_PATH, 'utf-8');
         const data = JSON.parse(rawData);
         // ★ 临时合并：词条卡导入文件（若磁盘存在且含 skills）。不动主配置，仅合并视图。
@@ -194,6 +284,31 @@ function getGlossaryConfig(raw) {
         } catch (ce) {
             // 校验器异常绝不阻断装载（同 Phase A 安全降级）
             _effectContractUnavailable = ce.message;
+        }
+        // ★ P0-7：加载期射程合理性硬闸。
+        //   与上面两处的差别：射程倒置/auto 带射程/中英分段标记不一致属于**结构性错误**，
+        //   会让运行时按错误射程或错误模型结算（实测 lucky/reactivate 曾为 1~0、扫射曾退化为单体直伤），
+        //   因此这里直接拒绝装载（剔除该词条并显性告警），而不是只打日志放行。
+        //   原始磁盘视图（raw=true）保持零剔除，供保存路径比对与快照诊断。
+        try {
+            const rs = validateRangeSanity(data.skills || {});
+            if (!rs.available) {
+                console.warn(`[ConfigLoader] 射程校验器不可用（${rs.reason}），本轮跳过射程拒绝，仅告警`);
+            } else if (rs.violations.length) {
+                _rangeSanityViolations = rs.violations.slice();
+                const bad = new Set();
+                // 双份不一致的歧义是「整对」的：两侧都不得进运行时视图，否则仍会按错误模型结算
+                for (const v of rs.violations) {
+                    if (v.key) bad.add(v.key);
+                    if (v.twinKey) bad.add(v.twinKey);
+                }
+                if (raw !== true) for (const k of bad) delete data.skills[k];
+                console.warn(`[ConfigLoader] 射程合理性校验拒绝装载 ${bad.size} 个词条：${[...bad].join('、')}`);
+                for (const v of rs.violations) console.warn(`  · [${v.code}] ${v.reason}`);
+            }
+        } catch (re) {
+            // 校验器自身异常：登记并放行（绝不因校验器 bug 造成整体装载失败），但绝不静默
+            console.warn(`[ConfigLoader] 射程校验器异常（本轮跳过射程拒绝）：${re.message}`);
         }
         // Phase C：六段式标准化（仅在请求 normalized 视图时补全；原始 JSON 不动）
         if (raw === true) return data;
@@ -391,6 +506,9 @@ module.exports = {
     getImportBridgeStatus,
     // ★ T-43：加载期效果契约违规只读访问器
     getEffectContractViolations,
+    // ★ P0-7：加载期射程合理性校验器与违规只读访问器
+    validateRangeSanity,
+    getRangeSanityViolations,
 };
 
 /**

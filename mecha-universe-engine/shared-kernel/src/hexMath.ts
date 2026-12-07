@@ -367,8 +367,14 @@ export function resolveSkillCategory(skill: {
   if (!skill) return 'melee';
   const type = (skill.type || '').toString().toLowerCase();
   const typeLabel = (skill.typeLabel || '').toString().toLowerCase();
+  // ★ 2026-12-07 修正：别名值域曾漏「自动」「近战」两词。
+  //   编辑器（NewUnitEditorView.makeUnitSkill）写入的是中文 type：'近战' / '远程' / '自动'，
+  //   而旧实现只认 '自动化'，于是「自动」类技能兜底落到 melee（基准 1），
+  //   本该是 auto（基准 0）→ 自动类（助攻/守护/阻碍/侦察）射程被整体算大 1 格。
+  //   此处补齐中英别名，四端同步（frontend/src/utils/hexUtils.js 为此文件的唯一合法镜像）。
   if (type === 'ranged' || type === '远程' || typeLabel === '远程') return 'ranged';
-  if (type === 'auto' || type === '自动化' || typeLabel === '自动化') return 'auto';
+  if (type === 'auto' || type === '自动化' || type === '自动' || typeLabel === '自动化' || typeLabel === '自动') return 'auto';
+  if (type === 'melee' || type === '近战' || typeLabel === '近战') return 'melee';
   const atList: string[] = [];
   const pushAt = (v: string | string[] | undefined) => {
     if (Array.isArray(v)) atList.push(...v);

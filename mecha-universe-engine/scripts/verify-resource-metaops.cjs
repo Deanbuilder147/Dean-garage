@@ -11,7 +11,7 @@
 const path = require('path');
 const SkillExecutor = require(path.join(__dirname, '..', 'services', 'combat-service', 'src', 'services', 'combatCore', 'skillExecutor.cjs'));
 
-let pass = 0, fail = 0;
+let pass = 0, fail = 0, skip = 0;
 const log = (ok, name, detail) => {
   if (ok) { pass++; console.log(`  ✅ ${name}`); }
   else { fail++; console.log(`  ❌ ${name} :: ${detail || ''}`); }
@@ -126,8 +126,11 @@ console.log('\n=== 项9+modify_stat：真实数值修正端到端（根治伪成
     "前端表单 target:'target' 只修正敌方目标（瞬时，stat_modifiers.RANGE=2）", JSON.stringify({ t: target._meta.stat_modifiers, u: unit._meta.stat_modifiers }));
 }
 
-console.log('\n=== 项5：dual_slot 双槽双路由 ===');
+console.log('\n=== 项5：dual_slot / cost.slots 双槽（装配规则，非执行次数）===');
 {
+  // ★ 2026-12-07 语义反转：双槽 = 占用两个技能槽，效果恒执行 1 次。
+  //   旧断言 applied===2（把 dual_slot 当「效果执行两遍」）已作废，改为
+  //   「槽位=2 且 执行次数=1」两条同时断言，防止有人再把装配规则当执行次数改回去。
   const unit = mkUnit();
   const target = mkTarget();
   const uf = {
@@ -135,17 +138,23 @@ console.log('\n=== 项5：dual_slot 双槽双路由 ===');
     meta_ops: { dual_slot: true },
     roll: { segments: [ { lower: 1, upper: 6, label: '全段', effects: [ { type: 'enter_stealth', stealthType: 'conceal' } ] } ] },
   };
+  log(executor._resolveSkillSlots(uf) === 2, 'dual_slot=true → 占 2 槽', String(executor._resolveSkillSlots(uf)));
   const out = executor._resolveRollSegments('dual_skill', unit, target, uf, 3, {});
-  log(out.applied === 2, '双槽：效果路由执行两遍 applied=2', JSON.stringify(out));
+  log(out.applied === 1, '双槽：效果只执行一遍 applied=1', JSON.stringify(out));
   log(unit.stealth === true, '双槽效果副作用生效 (stealth=true)', JSON.stringify({ stealth: unit.stealth }));
 }
 {
-  // cost.slots===2 等价于双槽
+  // cost.slots===2 等价于双槽（且优先级高于 dual_slot）
   const unit = mkUnit();
   const target = mkTarget();
   const uf = { label: 'x', action_type: 'attack', dice_type: '1d6', cost: { slots: 2 }, roll: { segments: [ { lower: 1, upper: 6, label: 'a', effects: [ { type: 'enter_stealth', stealthType: 'conceal' } ] } ] } };
+  log(executor._resolveSkillSlots(uf) === 2, 'cost.slots=2 → 占 2 槽', String(executor._resolveSkillSlots(uf)));
   const out = executor._resolveRollSegments('slot2', unit, target, uf, 3, {});
-  log(out.applied === 2, 'cost.slots=2 双路由 applied=2', JSON.stringify(out));
+  log(out.applied === 1, 'cost.slots=2 效果只执行一遍 applied=1', JSON.stringify(out));
+  // 优先级：cost.slots 存在时不再看 dual_slot
+  log(executor._resolveSkillSlots({ cost: { slots: 1 }, meta_ops: { dual_slot: true } }) === 1, 'cost.slots=1 优先于 dual_slot=true', 'slots=' + executor._resolveSkillSlots({ cost: { slots: 1 }, meta_ops: { dual_slot: true } }));
+  // 名称字符串不得参与判定（旧实现的根源）
+  log(executor._resolveSkillSlots({ name: '补给（双槽）' }) === 1, '仅凭名称「（双槽）」不得判成 2 槽', 'slots=' + executor._resolveSkillSlots({ name: '补给（双槽）' }));
 }
 
 console.log('\n=== 项4：unlock 解锁校验与触发 ===');
@@ -181,12 +190,21 @@ console.log('\n=== 项6：permanent_disable 永久失效闭环 ===');
 
 console.log('\n=== 项3+combatIntegrator 注入钩子 ===');
 {
-  const integ = require(path.join(__dirname, '..', 'services', 'combat-service', 'src', 'services', 'combatCore', 'combatIntegrator.cjs')); // 单例实例
-  // 仅验证方法存在且对无技能单位零副作用
-  const unit = mkUnit({ skills: [] });
-  integ._initUnitSkillMeta(unit);
-  log(unit._meta && Array.isArray(unit._meta.charges) === false, '_initUnitSkillMeta 对空技能单位安全', JSON.stringify(unit._meta));
+  // ★ 2026-12-07 修复：combatIntegrator.cjs 已在历史重构中归档（全仓仅存于 _archive），
+  //   此处硬 require 会 MODULE_NOT_FOUND 直接崩掉整个脚本，导致前面所有断言白跑。
+  //   改为存在性守卫：缺失即显式 SKIP 并计入跳过数，不再伪装成通过。
+  const integPath = path.join(__dirname, '..', 'services', 'combat-service', 'src', 'services', 'combatCore', 'combatIntegrator.cjs');
+  if (!require('fs').existsSync(integPath)) {
+    skip++;
+    console.log('  ⏭  SKIP combatIntegrator 注入钩子：模块已归档（' + integPath + ' 不存在），本项不可验证');
+  } else {
+    const integ = require(integPath); // 单例实例
+    // 仅验证方法存在且对无技能单位零副作用
+    const unit = mkUnit({ skills: [] });
+    integ._initUnitSkillMeta(unit);
+    log(unit._meta && Array.isArray(unit._meta.charges) === false, '_initUnitSkillMeta 对空技能单位安全', JSON.stringify(unit._meta));
+  }
 }
 
-console.log(`\n=== 结果：${pass} 通过 / ${fail} 失败 ===`);
+console.log(`\n=== 结果：${pass} 通过 / ${fail} 失败 / ${skip} 跳过 ===`);
 process.exit(fail === 0 ? 0 : 1);

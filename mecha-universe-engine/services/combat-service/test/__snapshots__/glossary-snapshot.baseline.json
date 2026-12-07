@@ -1,10 +1,10 @@
 {
   "schema": "glossary-snapshot/v1",
   "seedTag": "T07-SNAPSHOT-V1",
-  "configFingerprint": "fedd998eaf376ad0e65de6a04b2d87d2ef2376855f87170d42748614f38a81bd",
+  "configFingerprint": "1693710ae3eecebdd8e7243ca7c4bb2bfb64e96c75f882f8df0a1c2f82e93243",
   "skillCount": 43,
   "unseededRandomEntries": [],
-  "generatedAt": "2026-12-03T13:48:51.911Z",
+  "generatedAt": "2026-12-07T01:25:55.562Z",
   "entries": {
     "block": {
       "triggered": true,
@@ -35,7 +35,7 @@
       "n": 0,
       "tds": [],
       "st": [],
-      "msg": "投掷: 增伤+5 [掷1d6=3]",
+      "msg": "投掷: 增伤+5 [掷1d6=3]；范围实际命中 0 个目标（覆盖 7 格）",
       "err": null,
       "urc": 0
     },
@@ -90,7 +90,7 @@
       "n": 0,
       "tds": [],
       "st": [],
-      "msg": "幸运 需要 1~0 格距离（当前 2 格）",
+      "msg": "幸运 需要 0~0 格距离（当前 2 格）",
       "err": null,
       "urc": 0
     },
@@ -200,15 +200,13 @@
       "triggered": true,
       "dmg": 0,
       "heal": 0,
-      "n": 0,
-      "tds": [],
-      "st": [
-        {
-          "on": "damage_taken",
-          "v": 5
-        }
+      "n": 2,
+      "tds": [
+        0,
+        0
       ],
-      "msg": "受伤侧易伤：5 个目标获得状态（+5，持续 1 回合）",
+      "st": [],
+      "msg": "受伤侧易伤：1 个目标获得状态（+5，持续 1 回合）；范围实际命中 2 个目标（覆盖 7 格）",
       "err": null,
       "urc": 0
     },

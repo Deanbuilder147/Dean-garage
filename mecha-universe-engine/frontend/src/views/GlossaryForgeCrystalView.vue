@@ -70,7 +70,34 @@
             <div class="hb-row"><label>目标过滤</label><select v-model="coverageDraft.targetFilter" @change="syncCoverageDraft"><option value="all">敌我全部</option><option value="enemy">仅敌方</option><option value="ally">仅友方</option></select></div>
             <label class="hb-chk"><input type="checkbox" v-model="coverageDraft.includeCaster" @change="syncCoverageDraft" /> 包含施法者</label>
             <label class="hb-chk"><input type="checkbox" v-model="coverageDraft.oncePerMatch" @change="syncCoverageDraft" /> 整场一次</label>
-            <div class="hb-row"><label>免伤技能</label><input v-model="coverageDraft.excludedSkillsText" @change="syncCoverageDraft" placeholder="逗号或顿号分隔" /></div>
+            <div class="hb-excl">
+              <div class="hb-excl-hd">
+                <label>免伤技能</label>
+                <span class="hb-tip">持有这些词条的友军不吃范围伤害 · 引擎按<b>中文名</b>逐字匹配</span>
+              </div>
+              <div class="hb-excl-list">
+                <label v-for="c in exclusionCandidates" :key="c.name"
+                       :class="['hb-excl-item', { on: isExclusionChecked(c.name) }]"
+                       :title="c.engineConsumed ? '引擎已消费：该防御可挡下火力覆盖并发失效' : '引擎当前不识别该词条为免伤防御，勾选后结算不会生效'">
+                  <input type="checkbox" :checked="isExclusionChecked(c.name)" @change="toggleExclusion(c.name)" />
+                  <span class="hb-excl-name">{{ c.name }}</span>
+                  <em v-if="c.engineConsumed" class="hb-excl-tag">生效</em>
+                </label>
+                <p v-if="!exclusionCandidates.length" class="hb-tip">词条库未载入，暂无候选（先刷新词条库）</p>
+              </div>
+              <p v-if="exclusionIneffectiveCount" class="hb-excl-warn">
+                已勾选 {{ exclusionEffectiveCount + exclusionIneffectiveCount }} 项，其中 {{ exclusionIneffectiveCount }} 项引擎不识别为免伤防御，结算时不会生效。
+              </p>
+              <div v-if="exclusionUnknown.length" class="hb-excl-unk">
+                <b>无法识别的条目（{{ exclusionUnknown.length }}）</b>
+                <p class="hb-tip">词条库中找不到同名技能。为免保存时吃掉原配置，下面原样保留；引擎逐字匹配中文名，写错一个字即静默失效。</p>
+                <div v-for="u in exclusionUnknown" :key="'unk-' + u.index" class="hb-excl-unkrow">
+                  <code>{{ u.value }}</code>
+                  <button v-if="u.suggestion" type="button" class="hb-excl-fix" @click="adoptUnknown(u.index)">改为「{{ u.suggestion }}」</button>
+                  <button type="button" class="hb-excl-del" @click="dropUnknown(u.index)">移除</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -220,6 +247,30 @@
 .hb-range-grid{border:1px solid rgba(255,255,255,.1);border-radius:8px;overflow:hidden;background:#08111f;}
 .hb-range-grid svg{width:100%;height:auto;display:block;}
 .hb-tip{font-size:10px;color:#8aa0b4;line-height:1.5;margin:4px 0 0;}
+/* ---- 火力覆盖 · 免伤技能多选（候选来自词条库，值存中文 name）---- */
+.hb-excl{border:1px solid rgba(255,176,0,.22);border-radius:9px;padding:7px 8px;margin-top:2px;background:rgba(10,18,32,.55);}
+.hb-excl-hd{display:flex;align-items:baseline;gap:6px;margin-bottom:6px;}
+.hb-excl-hd label{font-size:11px;color:#ffd597;font-weight:700;flex:none;}
+.hb-excl-hd .hb-tip{margin:0;font-size:9.5px;}
+.hb-excl-hd .hb-tip b{color:#cfe6ff;}
+.hb-excl-list{max-height:132px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding-right:2px;}
+.hb-excl-list::-webkit-scrollbar{width:7px;}
+.hb-excl-list::-webkit-scrollbar-thumb{background:rgba(255,176,0,.32);border-radius:4px;}
+.hb-excl-item{display:flex;align-items:center;gap:6px;padding:2px 5px;border-radius:6px;font-size:11px;color:#9fb0c4;cursor:pointer;border:1px solid transparent;}
+.hb-excl-item:hover{background:rgba(255,255,255,.04);}
+.hb-excl-item.on{background:rgba(255,176,0,.14);border-color:rgba(255,176,0,.45);color:#fff;}
+.hb-excl-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.hb-excl-tag{font-style:normal;font-size:9px;padding:0 4px;border-radius:4px;background:rgba(55,224,160,.16);border:1px solid rgba(55,224,160,.45);color:#8ff0c4;}
+.hb-excl-warn{margin:6px 0 0;font-size:9.5px;line-height:1.5;color:#ffce8a;background:rgba(255,138,0,.1);border:1px solid rgba(255,138,0,.42);border-radius:7px;padding:4px 6px;}
+.hb-excl-unk{margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,107,74,.35);}
+.hb-excl-unk>b{font-size:10px;color:#ffb0b0;}
+.hb-excl-unkrow{display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10.5px;}
+.hb-excl-unkrow code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#0a1322;border:1px solid #5a2233;border-radius:5px;padding:1px 5px;color:#ffd0c8;}
+.hb-excl-unkrow button{flex:none;font-size:9.5px;padding:1px 6px;border-radius:5px;cursor:pointer;line-height:1.5;}
+.hb-excl-fix{background:rgba(255,176,0,.14);border:1px solid rgba(255,176,0,.45);color:#ffd597;}
+.hb-excl-fix:hover{background:rgba(255,176,0,.26);}
+.hb-excl-del{background:#2a1320;border:1px solid #5a2233;color:#ffb0b0;}
+.hb-excl-del:hover{border-color:#ff6b4a;}
 .hb-range-open{display:block;width:100%;margin-top:12px;font-size:11px;padding:6px 10px;border-radius:9px;cursor:pointer;border:1px solid rgba(255,176,0,.45);background:rgba(10,18,32,.9);color:#ffd597;}
 .hb-range-open:hover{border-color:var(--gold);}
 .hb-btn{font-size:11px;padding:3px 9px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,176,0,.45);background:rgba(255,176,0,.14);color:#ffd597;}
@@ -231,7 +282,7 @@
 .hb-entry.hb-del{color:#ffb0b0;border-color:rgba(255,107,74,.4);}
 </style>
 <script setup>
-import { onMounted, onUnmounted, ref, reactive } from 'vue'
+import { onMounted, onUnmounted, ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import HexHitGrid from '../components/glossary-forge/HexHitGrid.vue'
 import CascadePopover from '../components/glossary-forge/CascadePopover.vue'
@@ -240,6 +291,8 @@ import { HIT_AREA_MODES } from '../battle/glossary/hitAreaModel.js'
 import { glossaryAPI } from '../api/client.js'
 import { ALL_ATOMS, atomGroups } from '../battle/glossary/atomGroups.js'
 import { phaseOfEffect, PHASE_CN } from '../battle/glossary/laneSkeleton.js'
+// ★ 火力覆盖「免伤技能」：候选来自真实词条库、存中文 name（引擎逐字匹配 name，见 coverageDefense.cjs）
+import { buildExclusionCandidates, exclusionsFromRaw, annotateExclusions, serializeExclusions, suggestionForUnknown } from '../battle/glossary/coverageExclusions.js'
 // ★ M6：ROLL 取代式保存期校验（与后端共用 shared-kernel 同一份规则，杜绝双端漂移）
 import { lintSkillCrystal } from '@mecha/shared-kernel';
 const router = useRouter()
@@ -262,19 +315,80 @@ const aoeInner = ref(0)
 const mcDirections = ref({ right: [] })
 const activeDir = ref('right')
 const rangeOpen = ref(true)
-const coverageDraft = reactive({ mode: '', width: 1, height: 1, baseDamage: 0, fixedDamage: false, targetingRange: '', targetFilter: 'all', includeCaster: false, oncePerMatch: false, excludedSkillsText: '' })
+const coverageDraft = reactive({ mode: '', width: 1, height: 1, baseDamage: 0, fixedDamage: false, targetingRange: '', targetFilter: 'all', includeCaster: false, oncePerMatch: false, excludedSkills: [] })
+
+// ---- 免伤技能多选：唯一真相源 = exclusionEntries（值仍是中文 name，形状不变）----
+const exclusionCandidates = ref([])   // [{key,name,keys,engineConsumed}]，来自 glossaryAPI.getConfig().glossary.skills
+const exclusionEntries = ref([])      // [{value,known,key,name,engineConsumed}]，known:false 即「无法识别」
+const exclusionUnknown = computed(() => exclusionEntries.value
+  .map((e, index) => ({ ...e, index }))
+  .filter((e) => !e.known)
+  .map((e) => ({ ...e, suggestion: suggestionForUnknown(e.value, exclusionCandidates.value) })))
+const exclusionEffectiveCount = computed(() => exclusionEntries.value.filter((e) => e.known && e.engineConsumed).length)
+const exclusionIneffectiveCount = computed(() => exclusionEntries.value.filter((e) => e.known && !e.engineConsumed).length)
+
+function pushExclusionsToDraft() {
+  coverageDraft.excludedSkills = serializeExclusions(exclusionEntries.value)
+}
+/** 词条库刷新时调用：候选换新，已存值只重算「能否反查到」，不丢、不改序 */
+function setExclusionCandidates(skills) {
+  exclusionCandidates.value = buildExclusionCandidates(skills)
+  exclusionEntries.value = annotateExclusions(exclusionEntries.value, exclusionCandidates.value)
+  pushExclusionsToDraft()
+}
+function loadExclusionsFromRaw(raw) {
+  exclusionEntries.value = exclusionsFromRaw(raw, exclusionCandidates.value)
+  pushExclusionsToDraft()
+}
+function isExclusionChecked(name) {
+  return exclusionEntries.value.some((e) => e.known && e.value === name)
+}
+function exclusionEntryOf(name) {
+  const c = exclusionCandidates.value.find((x) => x.name === name)
+  return { value: name, known: true, key: c?.key || '', name, engineConsumed: !!c?.engineConsumed }
+}
+function toggleExclusion(name) {
+  const idx = exclusionEntries.value.findIndex((e) => e.known && e.value === name)
+  if (idx >= 0) exclusionEntries.value.splice(idx, 1)
+  else exclusionEntries.value.push(exclusionEntryOf(name))
+  pushExclusionsToDraft()
+  syncCoverageDraft()
+}
+/** 脏数据（存的是词条 key）→ 一键改为引擎认的中文名；只改这一条，其余不动 */
+function adoptUnknown(index) {
+  const e = exclusionEntries.value[index]
+  if (!e) return
+  const name = suggestionForUnknown(e.value, exclusionCandidates.value)
+  if (!name) return
+  const next = exclusionEntries.value.slice()
+  next.splice(index, 1, exclusionEntryOf(name))
+  exclusionEntries.value = exclusionsFromRaw(serializeExclusions(next), exclusionCandidates.value)
+  pushExclusionsToDraft()
+  syncCoverageDraft()
+}
+function dropUnknown(index) {
+  const e = exclusionEntries.value[index]
+  if (!e || e.known) return
+  exclusionEntries.value.splice(index, 1)
+  pushExclusionsToDraft()
+  syncCoverageDraft()
+}
 function coverageFromRaw(skill) {
   const s = skill || {}
   Object.assign(coverageDraft, {
     mode: s.aoe_mode || '', width: Number(s.aoe_rect?.width) || 1, height: Number(s.aoe_rect?.height) || 1,
     baseDamage: Number(s.base_damage) || 0, fixedDamage: !!s.engine_meta?.fixed_damage,
     targetingRange: s.engine_meta?.targeting_range || '', targetFilter: s.aoe_target_filter || 'all',
-    includeCaster: !!s.engine_meta?.include_caster, oncePerMatch: !!s.engine_meta?.once_per_match,
-    excludedSkillsText: (s.engine_meta?.excluded_skills || []).join('、')
+    includeCaster: !!s.engine_meta?.include_caster, oncePerMatch: !!s.engine_meta?.once_per_match
   })
+  // 存量值（string[]，历史手打串/脏数据同样能反查）→ 勾选态；反查不到的进「无法识别」原样保留
+  loadExclusionsFromRaw(s.engine_meta?.excluded_skills)
 }
+// 当前词条句柄：SKILLS/curKey 都在 onMounted 闭包里，setup 作用域的草稿同步只能经此拿引用。
+// （此前 syncCoverageDraft 直接调 getSkill()，跨作用域 ReferenceError —— 草稿改动没写进 sk.coverage）
+const activeSkill = { value: null }
 function syncCoverageDraft() {
-  const sk = getSkill()
+  const sk = activeSkill.value
   if (!sk) return
   sk.coverageDirty = true
   sk.coverage = {
@@ -282,7 +396,7 @@ function syncCoverageDraft() {
     baseDamage: coverageDraft.baseDamage, fixedDamage: coverageDraft.fixedDamage,
     targetingRange: coverageDraft.targetingRange, targetFilter: coverageDraft.targetFilter,
     includeCaster: coverageDraft.includeCaster, oncePerMatch: coverageDraft.oncePerMatch,
-    excludedSkillsText: coverageDraft.excludedSkillsText
+    excludedSkills: serializeExclusions(exclusionEntries.value)
   }
 }
 const MC_DIRS = [
@@ -480,7 +594,7 @@ function crystalToReal(key, sk, orig){
     base.aoe_target_filter = coverage.targetFilter || 'all'
     base.engine_meta = {
       ...(base.engine_meta || {}), include_caster: !!coverage.includeCaster,
-      excluded_skills: String(coverage.excludedSkillsText || '').split(/[、,，\n]/).map(s=>s.trim()).filter(Boolean),
+      excluded_skills: serializeExclusions(coverage.excludedSkills),
       once_per_match: !!coverage.oncePerMatch,
       fixed_damage: !!coverage.fixedDamage
     }
@@ -496,6 +610,8 @@ async function loadDB(){
     const { data } = await glossaryAPI.getConfig()
     const raw = data?.glossary?.skills || {}
     RAW = raw
+    // 免伤技能候选 = 本次从数据库取回的真实词条（按 name 去重），不另立清单
+    setExclusionCandidates(RAW)
     LOAD_REPORT = data?.loadReport || null
     SKILLS = {}
     Object.entries(raw).forEach(([k,v])=>{ SKILLS[k]=realToCrystal(v) })
@@ -531,7 +647,10 @@ async function saveDB(){
     }
     const { data } = await glossaryAPI.saveConfig({ skills: merged })
     if(data&&data.success===false) throw new Error(data.error||'保存失败')
-    RAW=merged; notifyLite('已保存到数据库（共 '+Object.keys(merged).length+' 个词条）')
+    RAW=merged
+    // 保存后以落库结果为候选基准，避免勾选态与库里词条名脱节
+    setExclusionCandidates(RAW)
+    notifyLite('已保存到数据库（共 '+Object.keys(merged).length+' 个词条）')
   }catch(e){ notifyLite('保存失败：'+(e&&e.message||e)) }
 }
 function applySkillState(){
@@ -540,17 +659,18 @@ function applySkillState(){
   mcDirections.value=JSON.parse(JSON.stringify(m.mcDirections||{})); activeDir.value=Object.keys(mcDirections.value)[0]||'right'
   coverageFromRaw(RAW[curKey] || SKILLS[curKey])
   const sk = SKILLS[curKey]
-  if (sk) sk.coverage = { ...coverageDraft }
+  activeSkill.value = sk || null
+  if (sk) sk.coverage = { ...coverageDraft, excludedSkills: serializeExclusions(coverageDraft.excludedSkills) }
 }
 function createSkill(){
   let key='new_entry', n=1; while(SKILLS[key]) key='new_entry_'+(n++);
   SKILLS[key]={ name:key, atoms:{WHEN:[],IF:[],ROLL:[],DO:[],AFTER:[],COST:[]}, roll:mkRoll(6,false,[]), meta:{rangeMax:5,hitMode:'none',aoeSpread:0,aoeInner:0,aoeCenter:null,mcDirections:{}}, script:'', description:'' };
-  RAW[key]=Object.assign({}, SKILLS[key]); curKey=key; applySkillState(); closePopover(); renderEntries(); renderBoard(); renderReadout();
+  RAW[key]=Object.assign({}, SKILLS[key]); setExclusionCandidates(RAW); curKey=key; applySkillState(); closePopover(); renderEntries(); renderBoard(); renderReadout();
 }
 function deleteSkill(){
   if(CORE_KEYS.includes(curKey)){ notifyLite('核心技能禁止删除：'+curKey); return }
   const rest={}; Object.keys(SKILLS).forEach(k=>{ if(k!==curKey) rest[k]=SKILLS[k] }); SKILLS=rest
-  const r2={}; Object.keys(RAW).forEach(k=>{ if(k!==curKey) r2[k]=RAW[k] }); RAW=r2
+  const r2={}; Object.keys(RAW).forEach(k=>{ if(k!==curKey) r2[k]=RAW[k] }); RAW=r2; setExclusionCandidates(RAW)
   curKey=Object.keys(SKILLS)[0]||''; applySkillState(); closePopover(); renderEntries(); renderBoard(); renderReadout(); notifyLite('已删除（保存后生效）：'+curKey)
 }
 let curKey='particle_cannon';

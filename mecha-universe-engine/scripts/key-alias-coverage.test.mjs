@@ -1,0 +1,376 @@
+/**
+ * key-alias-coverage.test.mjs — 词条键名权威映射层的唯一门禁
+ * ------------------------------------------------------------------
+ * 背景：设计文档 `设计资料/词条设计-2026-12-07.md` 附录 A 用英文标识（counter / block / …），
+ * 运行时配置仍以中文键为主。2026-12-07 施工新增「映射层」：每条目加 canonical_key + aliases，
+ * 主键与 name 一律不动（引擎有多处按中文名逐字匹配，见 coverageDefense.cjs:15）。
+ *
+ * 本门禁有 5 条断言（a–e）。每条都配「故意造错必须被拦」的自证：
+ * 先把配置克隆一份、定向造错，再断言同一个检查函数必须抛错。
+ * 若某条检查「怎么改都绿」，说明门禁恒真 → 本身失败。
+ *
+ * 运行：node --test scripts/key-alias-coverage.test.mjs
+ * 出口：串联在根 package.json 的 test:glossary（range-sanity 之后）
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const RESOLVER_PATH = path.resolve(__dirname, '../services/combat-service/src/services/combatCore/skillKeyResolver.cjs');
+const CONFIG_PATH = path.resolve(__dirname, '../services/combat-service/src/config/glossary-skill-config.json');
+
+const {
+  resolveSkillKey,
+  getCanonicalKey,
+  explainSkillKey,
+  listDeclaredInputs,
+  skillTable,
+  KEY_RESOLUTION_PRIORITY,
+} = require(RESOLVER_PATH);
+
+/** 设计文档附录 A 的 29 个英文标识（顺序与文档一致） */
+const DOC_KEYS = Object.freeze([
+  'counter', 'block', 'reach', 'supply', 'sweep', 'throw', 'steady', 'snipe', 'damage_assist',
+  'guard', 'impede', 'recon', 'execute', 'duel', 'plunder', 'focused_shot', 'reattack', 'assist',
+  'airdrop', 'formation_defense', 'fire_cover', 'fog_system', 'reinforce', 'moon_supply',
+  'conceal', 'sneak_attack', 'full_armor', 'coating', 'transform',
+]);
+
+/**
+ * 设计标识 → 运行时主键 的**契约表**（固化，任何漂移都必须改这里并说明理由）。
+ * 注意 3 处文档与旧配置不同名：plunder/snatch、focused_shot/focused_fire、reattack/reactivate；
+ * 另有 3 处「一名两用」已按语义拆开：supply→补给_双槽（近战治疗）、moon_supply→补给（月面阵营）。
+ */
+const EXPECTED_OWNER = Object.freeze({
+  counter: '反击',
+  block: 'block',
+  reach: '长柄',
+  supply: '补给_双槽',
+  sweep: 'sweep',
+  throw: 'throw',
+  steady: '稳定',
+  snipe: '狙击',
+  damage_assist: '助攻',
+  guard: '守护',
+  impede: '阻碍',
+  recon: '侦察',
+  execute: 'execute',
+  duel: 'duel',
+  plunder: 'snatch',
+  focused_shot: 'focused_fire',
+  reattack: 'reactivate',
+  assist: '援助',
+  airdrop: '空投',
+  formation_defense: '联防',
+  fire_cover: '火力覆盖',
+  fog_system: '迷雾系统',
+  reinforce: '增援',
+  moon_supply: '补给',
+  conceal: '隐匿',
+  sneak_attack: '奇袭',
+  full_armor: '全覆式装甲',
+  coating: '抗性涂层',
+  transform: '变形',
+});
+
+/**
+ * 允许 canonical_key = null 的条目登记表（**每项必须写理由**，禁止无理由豁免）。
+ *
+ * 为什么是 14 条而不是 5 条：43 − 29 = 14。设计文档只有 29 个英文标识，
+ * 其余条目数学上不可能都有 canonical_key；除施工清单点名的 6 条（5 项）外，
+ * 还有 8 条是「同名词条中英双份」里中文侧的展示副本（canonical 归英文可执行条目）。
+ */
+const EXEMPT_NULL_CANONICAL = Object.freeze([
+  { key: 'demo_skill_x', reason: '编辑器示例占位条目，非设计词条' },
+  { key: 'sweep_precise', reason: 'sweep 骰点 1-3 分支派生子技能，由 trigger_entry 调度、不单独释放（绝不能删）' },
+  { key: 'sweep_area', reason: 'sweep 骰点 4-6 分支派生子技能，同上（绝不能删）' },
+  { key: 'lucky', reason: '设计文档「幸运并入空投」：无独立英文标识，语义归 airdrop' },
+  { key: '幸运', reason: 'lucky 的中文侧副本，同「并入空投」' },
+  { key: '抗性', reason: '设计文档「抗性并入核心」：无独立英文标识' },
+  { key: '格挡', reason: '同名词条中英双份的中文侧副本（tree 为空），canonical=block 归英文可执行条目' },
+  { key: '扫射', reason: '同名词条中英双份的中文侧副本，canonical=sweep 归英文可执行条目' },
+  { key: '投掷', reason: '同名词条中英双份的中文侧副本，canonical=throw 归英文可执行条目' },
+  { key: '斩杀', reason: '同名词条中英双份的中文侧副本，canonical=execute 归英文可执行条目' },
+  { key: '决斗', reason: '同名词条中英双份的中文侧副本，canonical=duel 归英文可执行条目' },
+  { key: '抢夺', reason: '同名词条中英双份的中文侧副本，canonical=plunder 归 snatch 条目' },
+  { key: '专注射击', reason: '同名词条中英双份的中文侧副本，canonical=focused_shot 归 focused_fire 条目' },
+  { key: '再动', reason: '同名词条中英双份的中文侧副本，canonical=reattack 归 reactivate 条目' },
+]);
+
+/** 已知跨层碰撞（同名字符串既是某条目的主键、又是另一条目的 name）—— 优先级已被固化 */
+const KNOWN_CROSS_TIER = Object.freeze(['格挡', '扫射', '投掷', '斩杀', '决斗', '抢夺', '专注射击', '再动', '幸运']);
+
+// ───────────────────────────── 公共工具 ─────────────────────────────
+function loadConfig() {
+  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
+}
+
+function clone(cfg) {
+  return JSON.parse(JSON.stringify(cfg));
+}
+
+function entries(cfg) {
+  return Object.entries(skillTable(cfg));
+}
+
+// ───────────────────────────── 检查函数（纯函数，可对造错副本复用） ─────────────────────────────
+
+/** (a) 文档 29 个英文标识全部能解析到一条真实条目，且归属与契约表一致（双向可逆） */
+function checkDocKeysResolve(cfg) {
+  const skills = skillTable(cfg);
+  assert.deepEqual(DOC_KEYS.slice().sort(), [...new Set(DOC_KEYS)].sort(), 'DOC_KEYS 自身不得有重复');
+  assert.equal(DOC_KEYS.length, 29, 'DOC_KEYS 必须正好 29 条');
+  for (const docKey of DOC_KEYS) {
+    const key = resolveSkillKey(docKey, cfg);
+    assert.ok(key, `[a] 设计标识「${docKey}」解析不到任何条目（配置里既无该 canonical_key，也无同名条目）`);
+    assert.ok(skills[key], `[a] 设计标识「${docKey}」解析到不存在的主键「${key}」`);
+    assert.equal(
+      key,
+      EXPECTED_OWNER[docKey],
+      `[a] 设计标识「${docKey}」应归属主键「${EXPECTED_OWNER[docKey]}」，实际解析到「${key}」`
+    );
+    assert.equal(
+      getCanonicalKey(key, cfg),
+      docKey,
+      `[a] 反向不可逆：主键「${key}」的 canonical_key 应为「${docKey}」，实际为「${getCanonicalKey(key, cfg)}」`
+    );
+  }
+}
+
+/** (b) 非 null 的 canonical_key 互不重复 */
+function checkCanonicalUnique(cfg) {
+  const seen = new Map();
+  for (const [key, entry] of entries(cfg)) {
+    const c = entry && entry.canonical_key;
+    if (c == null) continue;
+    assert.equal(typeof c, 'string', `[b] 「${key}」的 canonical_key 必须是字符串或 null，实际 ${typeof c}`);
+    if (seen.has(c)) {
+      throw new Error(`[b] canonical_key「${c}」被「${seen.get(c)}」与「${key}」同时占用（应唯一）`);
+    }
+    seen.set(c, key);
+  }
+  assert.equal(seen.size, DOC_KEYS.length, `[b] 非 null 的 canonical_key 必须正好 ${DOC_KEYS.length} 个，实际 ${seen.size}`);
+}
+
+/** (c) 除登记豁免外，每条条目都必须有 canonical_key（且豁免表不得过期/虚设） */
+function checkCanonicalCoverage(cfg) {
+  const skills = skillTable(cfg);
+  const exempt = new Map(EXEMPT_NULL_CANONICAL.map((e) => [e.key, e.reason]));
+  assert.equal(exempt.size, EXEMPT_NULL_CANONICAL.length, '[c] 豁免表自身有重复登记');
+
+  for (const { key, reason } of EXEMPT_NULL_CANONICAL) {
+    assert.ok(reason && reason.trim().length >= 6, `[c] 豁免条目「${key}」必须写明理由`);
+    assert.ok(skills[key], `[c] 豁免表登记了不存在的条目「${key}」（过期豁免）`);
+  }
+
+  for (const [key, entry] of entries(cfg)) {
+    const hasCanonical = entry && typeof entry.canonical_key === 'string' && entry.canonical_key.trim() !== '';
+    if (hasCanonical) {
+      assert.ok(!exempt.has(key), `[c] 「${key}」已被豁免却仍写了 canonical_key「${entry.canonical_key}」（豁免与数据矛盾）`);
+      continue;
+    }
+    assert.ok(
+      entry && entry.canonical_key === null,
+      `[c] 「${key}」缺 canonical_key 字段（必须显式写 null 或英文标识，禁止省略）`
+    );
+    assert.ok(
+      exempt.has(key),
+      `[c] 「${key}」canonical_key 为 null 却没有登记进 EXEMPT_NULL_CANONICAL（要么补映射，要么登记理由）`
+    );
+  }
+
+  // 29 + 14 = 43：条目总数封闭，防止「新增条目悄悄绕过映射层」
+  assert.equal(
+    entries(cfg).length,
+    DOC_KEYS.length + EXEMPT_NULL_CANONICAL.length,
+    `[c] 条目数必须 = 29（设计词条）+ ${EXEMPT_NULL_CANONICAL.length}（登记豁免），实际 ${entries(cfg).length}`
+  );
+}
+
+/** (d) aliases 的每个字符串都解析回该条目自身（防别名指向别人 / 防劫持他人主键） */
+function checkAliasesSelfResolve(cfg) {
+  let aliasStrings = 0;
+  for (const [key, entry] of entries(cfg)) {
+    assert.ok(Array.isArray(entry && entry.aliases), `[d] 「${key}」缺 aliases 数组字段`);
+    const canon = entry.canonical_key;
+    // 结构要求①：无 canonical 的条目必须保留自身旧键，便于反查（不许空 aliases 蒙混）
+    if (canon == null) {
+      assert.ok(
+        entry.aliases.length > 0,
+        `[d] 「${key}」canonical_key 为 null，aliases 必须保留自身旧键（当前为空数组）`
+      );
+    }
+    // 结构要求②：canonical 与主键不同名时，canonical 必须出现在 aliases 里（文档口径可正查）
+    if (typeof canon === 'string' && canon !== key) {
+      assert.ok(
+        entry.aliases.includes(canon),
+        `[d] 「${key}」的 canonical_key「${canon}」未出现在 aliases 中`
+      );
+    }
+    for (const alias of entry.aliases) {
+      assert.equal(typeof alias, 'string', `[d] 「${key}」的 aliases 含非字符串项`);
+      assert.ok(alias.trim() !== '', `[d] 「${key}」的 aliases 含空字符串`);
+      const resolved = resolveSkillKey(alias, cfg);
+      assert.equal(
+        resolved,
+        key,
+        `[d] 别名「${alias}」属于「${key}」，却解析到「${resolved}」（别名指向别人 / 被更高层劫持）`
+      );
+      aliasStrings += 1;
+    }
+  }
+  assert.ok(aliasStrings >= EXEMPT_NULL_CANONICAL.length, `[d] aliases 总字符串数异常（${aliasStrings}），疑似被清空`);
+}
+
+/** (e) 全库无歧义：任何被声明过的输入都必须唯一解析（或按显式优先级唯一） */
+function checkNoAmbiguity(cfg) {
+  assert.deepEqual(
+    KEY_RESOLUTION_PRIORITY,
+    ['primary_key', 'canonical_key', 'name', 'aliases'],
+    '[e] 解析优先级顺序被改动（必须 主键 > canonical_key > name > aliases）'
+  );
+
+  const declared = listDeclaredInputs(cfg);
+  assert.ok(declared.length >= entries(cfg).length, '[e] 声明输入枚举异常（少于条目数）');
+
+  const ambiguous = [];
+  for (const { input } of declared) {
+    let info;
+    try {
+      info = explainSkillKey(input, cfg);
+    } catch (e) {
+      ambiguous.push(`${input}: ${e.message}`);
+      continue;
+    }
+    if (!info.key) {
+      ambiguous.push(`${input}: 命中 ${info.candidates.length} 条（${info.candidates.join('、')}）无唯一解`);
+    }
+  }
+  assert.deepEqual(ambiguous, [], `[e] 存在无唯一解的输入：\n  ${ambiguous.join('\n  ')}`);
+
+  // 已知跨层碰撞：中文名同时是英文条目的 name —— 必须按「主键层优先」唯一化
+  for (const zh of KNOWN_CROSS_TIER) {
+    assert.equal(resolveSkillKey(zh, cfg), zh, `[e] 同名词条「${zh}」必须解析到中文主键自身（主键层优先）`);
+  }
+
+  // 「补给」一名两用：裸字符串「补给」只能归月面阵营条目，近战双槽条目必须写全称
+  assert.equal(resolveSkillKey('补给', cfg), '补给', '[e] 裸「补给」必须唯一归 faction_defense 的「补给」（moon_supply）');
+  assert.equal(resolveSkillKey('补给（双槽）', cfg), '补给_双槽', '[e] 「补给（双槽）」必须唯一归近战治疗条目');
+  assert.equal(getCanonicalKey('补给', cfg), 'moon_supply', '[e] 「补给」的 canonical 必须是 moon_supply');
+  assert.equal(getCanonicalKey('补给_双槽', cfg), 'supply', '[e] 「补给_双槽」的 canonical 必须是 supply');
+  for (const [key, entry] of entries(cfg)) {
+    if (key === '补给_双槽') continue;
+    assert.ok(
+      !(Array.isArray(entry.aliases) && entry.aliases.includes('补给')),
+      `[e] 「${key}」的 aliases 劫持了裸字符串「补给」（会把月面补给解析错）`
+    );
+  }
+}
+
+// ───────────────────────────── 断言 a ─────────────────────────────
+test('a · 设计文档 29 个英文标识全部可解析到真实条目，且与契约表逐条一致', () => {
+  const cfg = loadConfig();
+  checkDocKeysResolve(cfg);
+
+  // 自证：把「阻碍」的 canonical_key 改坏 → 必红
+  const broken = clone(cfg);
+  broken.skills['阻碍'].canonical_key = 'impeding';
+  assert.throws(() => checkDocKeysResolve(broken), /反向不可逆.*阻碍|设计标识「impede」/, '把 canonical_key 写错必须被拦');
+
+  // 自证：删掉「侦察」的 canonical_key 与其 aliases → 必红
+  const broken2 = clone(cfg);
+  broken2.skills['侦察'].canonical_key = null;
+  broken2.skills['侦察'].aliases = ['侦察'];
+  assert.throws(() => checkDocKeysResolve(broken2), /设计标识「recon」/, '删掉 canonical_key 必须被拦');
+});
+
+// ───────────────────────────── 断言 b ─────────────────────────────
+test('b · 非 null 的 canonical_key 互不重复', () => {
+  const cfg = loadConfig();
+  checkCanonicalUnique(cfg);
+
+  // 自证：把「阻碍」也指到 guard → 与「守护」撞车，必红
+  const broken = clone(cfg);
+  broken.skills['阻碍'].canonical_key = 'guard';
+  broken.skills['阻碍'].aliases = ['guard', 'blockade'];
+  assert.throws(() => checkCanonicalUnique(broken), /被「守护」与「阻碍」同时占用/, 'canonical_key 撞车必须被拦');
+});
+
+// ───────────────────────────── 断言 c ─────────────────────────────
+test('c · 除登记豁免外每条条目必须有 canonical_key，且豁免表不虚设', () => {
+  const cfg = loadConfig();
+  checkCanonicalCoverage(cfg);
+
+  // 自证 1：新增一条未登记的 null 条目 → 必红
+  const broken = clone(cfg);
+  broken.skills['新词条_未映射'] = { entryType: 'skill', name: '新词条', canonical_key: null, aliases: ['新词条_未映射'] };
+  assert.throws(() => checkCanonicalCoverage(broken), /新词条_未映射.*没有登记|条目数必须 = 29/, '新增条目绕过映射层必须被拦');
+
+  // 自证 2：省略 canonical_key 字段（不写 null）→ 必红
+  const broken2 = clone(cfg);
+  delete broken2.skills['抗性'].canonical_key;
+  assert.throws(() => checkCanonicalCoverage(broken2), /缺 canonical_key 字段/, '省略字段必须被拦');
+
+  // 自证 3：豁免表登记了不存在的条目（过期豁免）→ 必红
+  const broken3 = clone(cfg);
+  delete broken3.skills['demo_skill_x'];
+  assert.throws(() => checkCanonicalCoverage(broken3), /豁免表登记了不存在的条目/, '过期豁免必须被拦');
+});
+
+// ───────────────────────────── 断言 d ─────────────────────────────
+test('d · aliases 每个字符串都解析回该条目自身', () => {
+  const cfg = loadConfig();
+  checkAliasesSelfResolve(cfg);
+
+  // 自证 1：把「格挡」的 aliases 塞成 block（劫持英文条目的主键）→ 必红
+  const broken = clone(cfg);
+  broken.skills['格挡'].aliases = ['格挡', 'block'];
+  assert.throws(() => checkAliasesSelfResolve(broken), /别名「block」属于「格挡」，却解析到「block」/, '别名指向别人必须被拦');
+
+  // 自证 2：把「补给_双槽」的 aliases 塞成裸「补给」→ 必红（月面补给被劫持）
+  const broken2 = clone(cfg);
+  broken2.skills['补给_双槽'].aliases = ['补给（双槽）', 'supply', '补给'];
+  assert.throws(() => checkAliasesSelfResolve(broken2), /别名「补给」属于「补给_双槽」，却解析到「补给」/, '劫持裸「补给」必须被拦');
+
+  // 自证 3：canonical 与主键不同名却没写进 aliases → 必红
+  const broken3 = clone(cfg);
+  broken3.skills['snatch'].aliases = [];
+  assert.throws(() => checkAliasesSelfResolve(broken3), /canonical_key「plunder」未出现在 aliases/, '缺 canonical 别名必须被拦');
+});
+
+// ───────────────────────────── 断言 e ─────────────────────────────
+test('e · 全库无歧义（同层多条必抛错；跨层碰撞按显式优先级唯一化）', () => {
+  const cfg = loadConfig();
+  checkNoAmbiguity(cfg);
+
+  // 自证 1：同一个新别名挂到两条条目上（同层冲突）→ 解析器必须抛错、门禁必须红
+  const broken = clone(cfg);
+  broken.skills['稳定'].aliases = ['稳定', '测试撞名'];
+  broken.skills['狙击'].aliases = ['狙击', '测试撞名'];
+  assert.throws(() => resolveSkillKey('测试撞名', broken), /命中 2 条词条/, '同层别名撞车必须抛错');
+  assert.throws(() => checkNoAmbiguity(broken), /无唯一解/, '同层歧义必须被门禁拦下');
+
+  // 自证 2：两条条目写同一个 name（且该名字不是任何主键）→ 必红
+  const broken2 = clone(cfg);
+  broken2.skills['稳定'].name = '稳定测试撞名';
+  broken2.skills['狙击'].name = '稳定测试撞名';
+  assert.throws(() => checkNoAmbiguity(broken2), /无唯一解/, 'name 同层撞车必须被门禁拦下');
+
+  // 自证 3：把裸「补给」写进别人 aliases → 必红
+  const broken3 = clone(cfg);
+  broken3.skills['增援'].aliases = ['增援', '补给'];
+  assert.throws(() => checkNoAmbiguity(broken3), /劫持了裸字符串「补给」/, '劫持裸「补给」必须被拦');
+});
+
+// ───────────────────────────── 附：可读性快照（非断言，便于对账） ─────────────────────────────
+test('附 · 打印 43 条 key → canonical_key → aliases 对账表', () => {
+  const cfg = loadConfig();
+  const rows = entries(cfg).map(([key, e]) => `${key} → ${e.canonical_key === null ? '(null)' : e.canonical_key} → [${(e.aliases || []).join(', ')}]`);
+  console.log(`\n[对账表] 共 ${rows.length} 条\n${rows.join('\n')}\n`);
+  assert.equal(rows.length, 43, '条目数应为 43');
+});

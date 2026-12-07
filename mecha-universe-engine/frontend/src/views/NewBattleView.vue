@@ -1,13 +1,13 @@
 <template>
 <div class="dm-battle-layout flex flex-col w-full h-full absolute inset-0">
     <!-- 战场部署过场控制条（动画画在引擎 Canvas 上） -->
-    <div v-if="deployAnimOn" style="position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:9100;display:flex;gap:12px;">
+    <div v-if="deployAnimOn" style="position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:var(--z-hotbar);display:flex;gap:12px;">
       <button @click="replayDeployAnim(hexGrid)" style="font:14px/1 system-ui;color:#cfeaff;background:rgba(16,32,52,.85);border:1px solid rgba(54,197,240,.4);border-radius:8px;padding:10px 16px;cursor:pointer;">↺ 重新部署</button>
       <button @click="deployGhostOn = !deployGhostOn" :style="deployGhostOn ? 'font:14px/1 system-ui;color:#fff;background:rgba(16,32,52,.85);border:1px solid #36c5f0;border-radius:8px;padding:10px 16px;cursor:pointer;' : 'font:14px/1 system-ui;color:#cfeaff;background:rgba(16,32,52,.85);border:1px solid rgba(54,197,240,.4);border-radius:8px;padding:10px 16px;cursor:pointer;'">透视检查</button>
       <button @click="finishDeployAnim(hexGrid)" style="font:14px/1 system-ui;font-weight:600;color:#fff;background:linear-gradient(135deg,#1b6fb0,#36c5f0);border:none;border-radius:8px;padding:10px 16px;cursor:pointer;">开始战斗（揭开战场）</button>
     </div>
     <!-- 部署过场标题提示：canvas 小图下动画偏弱，DOM 提示保证一眼可见 -->
-    <div v-if="deployAnimOn" style="position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:9100;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:6px;">
+    <div v-if="deployAnimOn" style="position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:var(--z-hotbar);pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div style="font:600 15px/1.4 'Space Grotesk',system-ui;color:#cfeaff;letter-spacing:2px;text-shadow:0 0 12px rgba(54,197,240,.6);">⚙ 战场部署中 · 单位就位</div>
       <div style="width:180px;height:3px;border-radius:2px;background:rgba(54,197,240,.18);overflow:hidden;">
         <div style="height:100%;background:linear-gradient(90deg,#1b6fb0,#36c5f0);border-radius:2px;animation:deployProgressBar 2.1s linear forwards;"></div>
@@ -36,6 +36,8 @@
         <button class="toolbar-btn" @click="hexGrid?.zoomOut()">缩小 -</button>
         <button class="toolbar-btn" @click="hexGrid?.zoomReset()">1:1</button>
         <span class="toolbar-info">缩放: {{ Math.round((hexGrid?.scale || 1) * 100) }}% | 悬停: {{ hoverCoord || '-' }}</span>
+        <!-- M16：运行中页面的「帮助 / 关于（字体说明）」入口（新标签页打开，不打断战斗） -->
+        <router-link class="toolbar-btn toolbar-link" to="/help" target="_blank" rel="noopener" title="帮助 / 关于 · 字体使用说明">帮助 / 字体说明</router-link>
 
         <!-- Deploy mode controls -->
         <template v-if="isDeployPhase">
@@ -47,6 +49,7 @@
         <!-- Selection mode indicator -->
         <template v-if="selectedUnit && !isDeployPhase">
           <span class="dm-badge selected">已选中: {{ selectedUnit.name }}</span>
+          <span v-if="selectedUnitConcealed" class="conceal-chip" :title="CONCEAL_HINT">👻 隐匿中 · 敌方不可见</span>
           <button class="toolbar-btn" @click="clearSelection">取消选择</button>
         </template>
 
@@ -62,7 +65,7 @@
       </div>
 
       <!-- ===== CANVAS AREA (flex-1, 地图占满剩余空间) ===== -->
-      <div class="canvas-area">
+      <div class="canvas-area" ref="canvasArea" @mousemove="onCanvasMouseMove" @mouseleave="onCanvasMouseLeave">
       <!-- Canvas Area: HexGridCanvasEngine 无状态大一统画布内核 -->
       <!-- Phase 29-DOM_Purge: 违章建筑 .game-canvas-sandbox 已物理拆除，DOM 结构与编辑器对齐 -->
       <!-- ShapedCanvas: 异形战斗画布框（clip-path 裁切 + 描边 + 程序化阴影，交互严格限制异形内） -->
@@ -114,7 +117,9 @@
         <div class="uam-mask" @click="closeUnitActionMenu"></div>
         <div
           class="unit-action-menu"
-          :style="{ left: unitActionMenu.x + 'px', top: unitActionMenu.y + 'px' }"
+          ref="unitActionMenuEl"
+          :data-flip="menuPlacement.flipLabel"
+          :style="{ left: menuPlacement.x + 'px', top: menuPlacement.y + 'px' }"
         >
           <!-- 主菜单 -->
           <template v-if="unitActionMenu.mode === 'main'">
@@ -151,8 +156,71 @@
         </div>
       </template>
 
+      <!-- M14 S4-2：结算预览卡（锚定在悬停目标旁，边缘自动翻转/夹紧）
+           数据全部来自权威预览（shared-kernel 命中集合）；伤害值无权威来源 → 明确写「预览不可用」 -->
+      <div
+        v-if="previewCard.visible"
+        class="settle-preview-card"
+        ref="previewCardEl"
+        :style="{ left: previewCard.x + 'px', top: previewCard.y + 'px' }"
+      >
+        <div class="spc-head">
+          <span class="spc-title">{{ previewCard.title }}</span>
+          <span class="spc-badge">预览</span>
+        </div>
+        <div class="spc-row">
+          <span class="spc-key">覆盖格</span>
+          <b class="spc-val">{{ previewCard.cells }}</b>
+        </div>
+        <div class="spc-row">
+          <span class="spc-key">命中单位</span>
+          <b class="spc-val">{{ previewCard.units }}</b>
+        </div>
+        <div class="spc-names" v-if="previewCard.unitNames">{{ previewCard.unitNames }}</div>
+        <div class="spc-row spc-dmg-row">
+          <span class="spc-key">预计伤害</span>
+          <b class="spc-val spc-dmg-na" :title="previewCard.damageReason">{{ previewCard.damageText }}</b>
+        </div>
+        <div class="spc-note">{{ previewCard.note }}</div>
+        <!-- M14 S4-2c：伤害构成（团队放行的唯一结构增量）——只展示服务端 formula，不在此重算 -->
+        <div v-if="previewCard.formulaRows.length" class="spc-formula">
+          <button type="button" class="spc-formula-toggle" @click.stop="togglePreviewFormula">
+            <span class="spc-caret">{{ previewCard.formulaOpen ? '▾' : '▸' }}</span>伤害构成（{{ previewCard.formulaRows.length }} 项）
+          </button>
+          <div v-if="previewCard.formulaOpen" class="spc-formula-grid">
+            <template v-for="(row, ri) in previewCard.formulaRows" :key="row.label + '#' + ri">
+              <span class="spc-f-k" :class="'spc-f-' + (row.kind || 'normal')">{{ row.label }}</span>
+              <span class="spc-f-v" :class="'spc-f-' + (row.kind || 'normal')">{{ row.value }}</span>
+              <span v-if="row.desc" class="spc-f-d">{{ row.desc }}</span>
+            </template>
+          </div>
+        </div>
+        <div class="spc-src">{{ previewCard.source }}</div>
+      </div>
+
+      <!-- M14 S4-4：移动环双色图例 / 移动点耗尽提示（只在移动模式出现，不打扰常态） -->
+      <div v-if="actionMode === 'move'" class="move-ring-legend" :class="{ exhausted: unitMoveApLeft <= 0 }">
+        <template v-if="unitMoveApLeft > 0">
+          <span class="mrl-item"><i class="mrl-dot mrl-can"></i>可移动</span>
+          <span class="mrl-item"><i class="mrl-dot mrl-exhaust"></i>到此耗尽</span>
+        </template>
+        <template v-else>
+          <span class="mrl-item"><i class="mrl-dot mrl-blocked"></i>移动行动点已耗尽 · 该单位本回合无法再移动</span>
+        </template>
+      </div>
+
+      <!-- M14 S4-3 威胁范围图例：口径必须写在 UI 上，不能被误读成「AI 下回合计划」 -->
+      <div v-if="threatLegendVisible" class="threat-ring-legend" :title="THREAT_LAYER_NOTE">
+        <span class="trl-item"><i class="trl-swatch trl-one"></i>可被 1 个敌单位覆盖</span>
+        <span class="trl-item"><i class="trl-swatch trl-many"></i>被 {{ THREAT_BADGE_MIN }}+ 个覆盖（×N 计数）</span>
+        <span class="trl-note">⛨ 威胁范围 · {{ THREAT_LAYER_NOTE }}</span>
+        <span v-if="actionMode === 'move'" class="trl-dim">移动模式：威胁层压暗显示，移动环为主</span>
+        <span v-if="threatHoverText" class="trl-hover">{{ threatHoverText }}</span>
+      </div>
+
       <!-- Legend (浮动壳, 锚定于 .dm-main position:relative) -->
-      <div class="map-legend" style="position:absolute; bottom:12px; left:12px; z-index:10; pointer-events:none;">
+      <div class="map-legend" style="position:absolute; bottom:12px; left:12px; z-index:var(--z-legend); pointer-events:none;">
+
         <span v-for="(info, key) in usedTerrains" :key="key" class="legend-item">
           <i class="legend-swatch" :style="{ background: info.color }"></i>{{ info.name }}
         </span>
@@ -227,6 +295,7 @@
                 @click="isDeployPhase ? startDeployUnit(u) : (rsSelectedUnit = u)"
               >
                 <span class="rs-unit-name">{{ u.name }}</span>
+                <span v-if="myConcealedIds.has(String(u.id))" class="rs-stealth-chip" :title="CONCEAL_HINT">👻隐匿</span>
                 <span class="rs-unit-hpbar"><i :style="{ width: rsHpPercent(u) + '%' }"></i></span>
                 <span class="rs-unit-hp">{{ u.hp }}/{{ u.maxHp || u.hp }}</span>
               </button>
@@ -271,6 +340,11 @@
             <img v-if="unitLeftBottomView" :src="unitLeftBottomView" alt="机体左下视图" @error="onUnitSpriteError" />
             <div v-else class="uc-sprite-ph">无视图</div>
             <div class="uc-name-overlay">{{ selectedUnit.name || ('Unit-' + selectedUnit.id) }}</div>
+            <!-- P1-7：我方单位隐匿中的明确状态标识（文字 + 图标，悬停给解除条件） -->
+            <div v-if="selectedUnitConcealed" class="conceal-badge" :title="CONCEAL_HINT">
+              <span class="cb-icon" aria-hidden="true">👻</span>
+              <span class="cb-text">隐匿中</span>
+            </div>
             <div class="attr-overlay">
               <div class="attr-row"><span>HP</span><b>{{ selectedUnit.hp ?? '?' }}/{{ selectedUnit.maxHp || selectedUnit.hp || 100 }}</b></div>
               <div class="attr-row"><span>射击</span><b>{{ selectedUnit.main_射击 ?? '—' }}</b></div>
@@ -286,6 +360,21 @@
       <div class="lz-block lz-attr">
         <div class="lz-title">属性 & 装备</div>
         <template v-if="selectedUnit">
+          <!-- M14 S4-6：动作经济三色标记（形状 + 汉字 + 色相三重区分，色盲可辨） -->
+          <div class="ap-chips" role="group" aria-label="行动点">
+            <span
+              v-for="chip in actionPointChips"
+              :key="chip.key"
+              class="ap-chip"
+              :class="['ap-' + chip.key.toLowerCase(), { empty: chip.empty }]"
+              :title="chip.title"
+            >
+              <i class="ap-glyph" aria-hidden="true">{{ chip.glyph }}</i>
+              <span class="ap-short">{{ chip.short }}</span>
+              <b class="ap-num">{{ chip.value }}</b>
+            </span>
+            <span class="ap-legend">行动点</span>
+          </div>
           <!-- S1 第一波 / D8：装备耐久只读显示，紧邻装备栏（数据唯一来源 unit.equipState） -->
           <EquipDurabilityList :equip-state="selectedUnit.equipState" />
           <div class="attr-skills">
@@ -341,9 +430,25 @@
       <div class="lz-block lz-log">
         <div class="lz-title">行动记录</div>
         <div class="lz-log-body">
-          <div v-for="(entry, i) in sidebarActionLog" :key="i" :class="['log-entry', 'log-' + entry.type]">
+          <!-- M14 S4-5：每条可展开看详情（含破隐行的坐标/原因/事件时间） -->
+          <div
+            v-for="(entry, i) in sidebarActionLog"
+            :key="entry._id ?? i"
+            :class="['log-entry', logEntryClass(entry), { 'is-open': isLogExpanded(entry), 'is-expandable': true }]"
+            @click="toggleLogExpanded(entry)"
+            :title="isLogExpanded(entry) ? '点击收起' : '点击展开详情'"
+          >
             <span class="log-time">{{ entry.time }}</span>
-            <span class="log-msg">{{ entry.message }}</span>
+            <span class="log-caret" aria-hidden="true">{{ isLogExpanded(entry) ? '▾' : '▸' }}</span>
+            <span class="log-main">
+              <span class="log-msg">{{ entry.message }}</span>
+              <span v-if="isLogExpanded(entry)" class="log-detail" @click.stop>
+                <span class="log-detail-row" v-for="(row, ri) in logDetailRows(entry)" :key="ri">
+                  <i class="log-detail-key">{{ row.k }}</i>
+                  <b class="log-detail-val">{{ row.v }}</b>
+                </span>
+              </span>
+            </span>
           </div>
           <div v-if="!sidebarActionLog.length" class="lz-empty">等待行动...</div>
         </div>
@@ -380,9 +485,33 @@
       <div class="surprise-qte-sub">你的单位处于伏击之中，是否发动反应奇袭？</div>
       <div class="surprise-qte-timer">剩余 {{ surpriseSeconds }} 秒（超时自动放弃）</div>
       <div class="surprise-qte-actions">
-        <button class="surprise-btn replace" :disabled="surpriseUI.available_choices && !surpriseUI.available_choices.includes('replace')" @click="submitSurprise('replace')">发动（替换）</button>
-        <button class="surprise-btn counter" :disabled="surpriseUI.available_choices && !surpriseUI.available_choices.includes('counter')" @click="submitSurprise('counter')">反击</button>
-        <button class="surprise-btn giveup" @click="submitSurprise('giveup')">放弃</button>
+        <!-- P1-6：三选一支点 = 顶替 / 先攻 / 放弃（choice id 不变，仍为 replace / counter / giveup） -->
+        <button
+          class="surprise-btn replace"
+          :disabled="surpriseUI.available_choices && !surpriseUI.available_choices.includes('replace')"
+          title="剥夺原出手方，由你代打原目标"
+          @click="submitSurprise('replace')"
+        >
+          <span class="sb-label">顶替</span>
+          <span class="sb-desc">剥夺原出手方，由你代打原目标</span>
+        </button>
+        <button
+          class="surprise-btn counter"
+          :disabled="surpriseUI.available_choices && !surpriseUI.available_choices.includes('counter')"
+          title="抢在敌方出手前打原出手方，对方仍可出手（除非被打死）"
+          @click="submitSurprise('counter')"
+        >
+          <span class="sb-label">先攻</span>
+          <span class="sb-desc">抢在敌方出手前打原出手方，对方仍可出手（除非被打死）</span>
+        </button>
+        <button
+          class="surprise-btn giveup"
+          title="保持隐匿，本次不介入"
+          @click="submitSurprise('giveup')"
+        >
+          <span class="sb-label">放弃</span>
+          <span class="sb-desc">保持隐匿，本次不介入</span>
+        </button>
       </div>
     </div>
   </div>
@@ -391,6 +520,10 @@
   <div v-if="ambushAlert" class="ambush-alert-overlay">
     <div class="ambush-alert-text">⚠ 你已陷入伏击！</div>
   </div>
+
+  <!-- 奇袭挂起提示（视角裁切兼容）：他人/观众视角拿到的是空壳 surprise（reactors: []），
+       不能弹 QTE，但也不能毫无提示——这里给一条只读的「等待结算」条。 -->
+  <div v-if="surpriseWaitingNotice" class="surprise-wait-chip">⚡ 奇袭中断 · 等待结算</div>
 </template>
 
 <script setup>
@@ -418,6 +551,9 @@ import HexGridCanvasEngine from '../components/HexGridCanvasEngine.vue'
 import ShapedCanvas from '../components/ShapedCanvas.vue'
 import { HEX_FRAME_VIEWBOX, buildFramePoints, DEFAULT_FRAME_LENGTHS } from '../utils/shapeFrames.js'
 import { useBattleCanvasBg } from '../composables/useBattleCanvasBg.js'
+// M15: 表现层动效反馈（串行队列 / 可中断 / 可回放 / 五档画质 / 减少动效）。
+// 只订阅与播放，不含任何结算逻辑。
+import { useBattleFeedback } from '../composables/useBattleFeedback.js'
 
 const { bg, resetBg } = useBattleCanvasBg()
 import { applySizeMobility, sizeRenderScale, normSize, SIZE_LABELS, sizeSevenBox } from '../utils/unitSize.js'
@@ -738,6 +874,12 @@ const screenToneOn = computed(() => {
 const ambushAlert = ref(false)    // 移动伏击红屏警报
 const surpriseSeconds = ref(10)   // QTE 倒计时
 let surpriseTimer = null
+// 视角裁切兼容：挂起着奇袭、但当前视角拿不到 reactors（我不是反应者）→ 只提示等待，不弹 QTE
+const surpriseWaitingNotice = computed(() => {
+  const s = battleState.value?.surprise || battleState.value?.pendingSurprise
+  if (!s || s.settled || s.phase === 'done' || s.phase === 'settled') return false
+  return !surpriseUI.value
+})
 
 // Batch C-2: Pinia stores（行动点 / 移动 / 战报）
 const apStore = useApStore()
@@ -1033,6 +1175,26 @@ function setUnitVisual(unitId, direction, actionState) {
 // === 战场状态规范化 / 机动解析 / 阵亡判定 已抽至 src/battle/normalizeBattle.js（PC 与移动端共享） ===
 import { normalizeBattleState, resolveUnitMobility, isUnitDead, safeParseJson } from '../battle/normalizeBattle.js'
 
+// === P0-4.3 破隐事件（state.stealthReveals）与战报类型归一：纯函数模块，可脱离 Vue 单测 ===
+import { ingestReveals, revealAlpha, revealReasonText, paintRevealMarker } from '../battle/stealthReveals.js'
+import { formatCombatLogEntry, combatLogKey, logEntryClass, normalizeLogType, isRevealLog } from '../battle/combatLogFormat.js'
+// === M14 S4：浮层锚定夹紧 / 权威结算预览 / 动作经济三色 ===
+import { clampAnchoredLayer, boundsOfViewport } from '../utils/anchorClamp.js'
+import {
+  buildSettlementPreview, buildSingleTargetPreview, previewSummary,
+  DAMAGE_PREVIEW_UNAVAILABLE_TEXT, DAMAGE_PREVIEW_UNAVAILABLE_REASON, HIT_PREVIEW_SOURCE,
+  DAMAGE_PREVIEW_PENDING_TEXT, buildPreviewRequest, formatServerPreview, previewErrorText,
+  serverHitSummary, PREVIEW_TARGET_INVISIBLE_TEXT, normalizeFormulaRows, crossCheckHitCells,
+  coverageNoteSuffix, PREVIEW_SHAPE_ANOMALY_TEXT,
+} from '../battle/settlementPreview.js'
+import { apChips } from '../battle/actionEconomy.js'
+// === 技能分类唯一入口：被动/主动判定（替代各视图自写的英文键白名单）===
+import { isPassiveSkill, splitSkillsByPassive, isSkillDispatchSkill, skillDispatchNeedsTarget } from '../battle/skillTaxonomy.js'
+// === 奇袭结算专属战报（consumes combat_result / ambushRoll）===
+import { buildSurpriseOutcome, SURPRISE_TARGET_ROLE } from '../battle/surpriseOutcome.js'
+// === M14 S4-3：敌方威胁范围层（按敌方当前射程与站位推算，明确不是 AI 计划）===
+import { buildThreatMap, paintThreatCell, paintThreatBadge, coverageText, THREAT_LAYER_NOTE, THREAT_BADGE_MIN } from '../battle/threatRange.js'
+
 // === 机动拆解（行动面板专用，响应式）：主机体移动力 + 额外移动力（载具/背包）===
 // 来源：unit.parts / unit.attributes.parts（分部位中文「机动」）/ 兜底 unit.equipState。
 // 背包与载具互斥，故额外移动力只取一种；若部件被舍弃，依赖 selectedUnit 响应式重算。
@@ -1158,9 +1320,14 @@ function getUnitDrawFlat(unit) {
   return { flatX, flatY }
 }
 
-// ===== 模块4：动画队列基建（视觉特效队列 + 提交门控）=====
+// ===== 模块4 / M15：动画队列基建（视觉特效队列 + 提交门控）=====
 // 收到新状态变更时禁止粗暴覆写：先把机甲开火/受击/奇袭爆闪特效推入队列播放，
 // 播放完毕后再同步硬数值（HP/AP）到 battleState。
+// M15：原先「入队即同时播」的零散命中动效已收编进 useBattleFeedback 的 AnimationQueue：
+//   · 串行（多段命中依次播放，节奏稳定）· 可中断（模态/QTE 弹出时 interrupt）
+//   · 可回放（与实时节奏一致）· 五档画质 + prefers-reduced-motion 统一降级。
+// 该队列纯表现层：只决定「何时画、画多久」，不参与任何命中/伤害判定。
+const battleFx = useBattleFeedback({ quality: 'high' })
 const visualEffects = reactive([])     // [{ id, type, flatX, flatY, faction, bornAt, ttl }]
 let _effId = 0
 let _effTickId = null
@@ -1172,8 +1339,17 @@ let _pendingRaw = null
 function enqueueEffect(type, q, r, faction) {
   if (q === undefined || r === undefined) return
   const { flatX, flatY } = pointyTopCenter(q, r, HEX_RADIUS, spacingH.value, spacingV.value)
-  visualEffects.push({ id: ++_effId, type, flatX, flatY, faction, bornAt: performance.now(), ttl: type === 'burst' ? 720 : 520 })
-  if (!_effTickId) _effTickId = requestAnimationFrame(_tickEffects)
+  const ttl = type === 'burst' ? 720 : 520
+  // 表现层：由队列串行驱动这一段特效的生命周期（不再各自同时起播）
+  battleFx.play({
+    type,
+    duration: ttl,
+    meta: { q, r, faction },
+    onStart: () => {
+      visualEffects.push({ id: ++_effId, type, flatX, flatY, faction, bornAt: performance.now(), ttl })
+      if (!_effTickId) _effTickId = requestAnimationFrame(_tickEffects)
+    },
+  })
 }
 function _tickEffects() {
   const now = performance.now()
@@ -1311,8 +1487,8 @@ function openUnitActionMenu(unit, x, y) {
 const unitActionMenuSkills = computed(() => {
   const u = unitActionMenu.unit
   if (!u) return []
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
-  return (u.skills || []).filter(s => !passiveTypes.has(s.type))
+  // 被动判定唯一入口（action_type 优先，缺失回退中文主键）——口径见 battle/skillTaxonomy.js
+  return (u.skills || []).filter(s => !isPassiveSkill(s))
 })
 function onUnitActionMenuClick(item) {
   if (item.key === 'move') {
@@ -1864,7 +2040,7 @@ async function useFactionSkill(factionKey, skillKey) {
       })
       addLog('action', '🌫 迷雾系统发动！')
     } else if (skillKey === 'surprise') {
-      if (!confirm('使用奇袭？将跳过你的下个回合，选择奇袭方式（顶替/先制/放弃）。')) return
+      if (!confirm('使用奇袭？将跳过你的下个回合，选择奇袭方式（顶替/先攻/放弃）。')) return
       // 设置奇袭待命状态，在下一次攻击时触发
       surprisePending.value = true
       addLog('action', '🗡 奇袭待命！下一次敌方攻击时将提示选择奇袭方式')
@@ -2152,10 +2328,16 @@ function colToLetter(q) {
 function formatCoord(q, r) { return `${colToLetter(q)}${r + 1}` }
 
 // ===== Action Log =====
-function addLog(type, message) {
+/** 日志条目自增 id（展开态用它做键，避免新日志插入时展开到别的行）。
+ *  必须声明在 addLog 之前：addLog 是函数声明（会提升），若 _logSeq 仍在 TDZ 就会被踩。 */
+let _logSeq = 0
+function addLog(type, message, detail) {
   const now = new Date()
   const time = now.toTimeString().slice(0, 8)
-  sidebarActionLog.value.unshift({ type, message, time })
+  // M14 S4-5：每条带稳定 _id（展开态按 id 记，不会因新日志插入而错位）+ 可选详情
+  const entry = { _id: ++_logSeq, type, message, time }
+  if (detail && typeof detail === 'object') entry.detail = detail
+  sidebarActionLog.value.unshift(entry)
   if (sidebarActionLog.value.length > 200) sidebarActionLog.value.pop()
   // 自动滚到顶部（最新记录在上）：由下方 watch 监听 sidebarActionLog 处理
 }
@@ -2182,8 +2364,14 @@ function drawBattleScene(ctx, opts) {
   })
 
   // Movement range preview -- BFS with terrain cost on offset hex grid
+  // M14 S4-4 双色移动环：
+  //   青蓝 = 可移动（走到这里还有余力继续走）
+  //   琥珀虚线 = 已耗尽（走到这里正好用完整轮移动点，无法再前进 —— 与残留格区分开）
+  //   若该单位 MOVE 行动点已用完 → 不再画范围环（下方 drawMoveRange 直接跳过），
+  //   避免"环还在但点了必失败"的误导。
   const moveRangeHexes = new Set()
-  if (actionMode.value === 'move' && selectedUnit.value) {
+  const moveExhaustHexes = new Set()
+  if (actionMode.value === 'move' && selectedUnit.value && unitMoveApLeft.value > 0) {
     const su = selectedUnit.value
     // 移动力即移动值预算（移动点）：普通地形 1 点/格，特殊地形更多（与后端 tsFindPath 对齐）。
     // 优先取 moveRange（机体+载具+背包合计），回退 mobility（仅机体），最后兜底 3。不再 /10。
@@ -2209,6 +2397,7 @@ function drawBattleScene(ctx, opts) {
           queue.push({ q: n.q, r: n.r, cost: newCost })
           if (!unitMap[nKey]) {
             moveRangeHexes.add(nKey)
+            if (newCost >= movePoints) moveExhaustHexes.add(nKey)
           }
         }
       }
@@ -2342,15 +2531,26 @@ function drawBattleScene(ctx, opts) {
       const cy = flatY
       const hexKey = `${q},${r}`
 
-      // Move range highlight
+      // Move range highlight（M14 S4-4：双色 —— 可移动 vs 移动力耗尽）
       if (moveRangeHexes.has(hexKey)) {
-        ctx.fillStyle = 'rgba(0,180,220,0.15)'
+        const exhausted = moveExhaustHexes.has(hexKey)
+        // 青蓝 = 可继续移动；琥珀 = 走到这里正好耗尽本轮移动点
+        ctx.fillStyle = exhausted ? 'rgba(255,176,0,0.18)' : 'rgba(0,180,220,0.16)'
         drawHexPath(ctx, cx, cy)
         ctx.fill()
-        ctx.strokeStyle = 'rgba(0,180,220,0.4)'
-        ctx.lineWidth = 2
+        ctx.strokeStyle = exhausted ? 'rgba(255,176,0,0.75)' : 'rgba(0,180,220,0.45)'
+        ctx.lineWidth = exhausted ? 2.5 : 2
+        if (exhausted) ctx.setLineDash([5, 3])
         drawHexPath(ctx, cx, cy)
         ctx.stroke()
+        if (exhausted) ctx.setLineDash([])
+      }
+
+      // M14 S4-3：敌方威胁范围（绛红 + 斜线/点线 —— 与移动环的青蓝/琥珀在形状上也不同）
+      // 移动模式下按 threatLayerAlpha 压到 0.45，让移动环当主角；但绝不隐藏。
+      const threatEntry = threatMap.value?.cells?.get(hexKey)
+      if (threatEntry && threatEntry.count > 0) {
+        paintThreatCell(ctx, { cx, cy, count: threatEntry.count, radius: HEX_RADIUS, alpha: threatLayerAlpha.value })
       }
 
       // 技能射程 / 预览高亮（M10 对比度提升）
@@ -2726,6 +2926,32 @@ function drawBattleScene(ctx, opts) {
 
   // 模块4：绘制视觉特效叠层（开火/受击/奇袭爆闪），特效在屏幕像素空间绘制
   drawVisualEffects(ctx)
+  // P0-4.3：破隐位置标记（画在单位之后，保证「刚在这里被发现」不被机甲挡住）
+  drawStealthRevealMarks(ctx)
+  // M14 S4-3：威胁覆盖计数徽标（屏幕像素空间，与破隐标记同层）
+  drawThreatCounts(ctx)
+}
+
+// ===== M14 S4-3：威胁覆盖计数徽标 =====
+// 只有 ≥THREAT_BADGE_MIN 个敌单位同时覆盖该格才标数字，避免满图「×1」噪声；
+// 数字来源是 threatRange.buildThreatMap 的 count（敌单位个数，非概率、非技能次数）。
+function drawThreatCounts(ctx) {
+  if (!threatLayerActive.value) return
+  const cells = threatMap.value?.cells
+  if (!cells || cells.size === 0) return
+  const iso = hexGrid.value?.ISO || ISO_DEFAULTS
+  const s = hexGrid.value?.scale || 1
+  const ox = hexGrid.value?.offsetX || 0
+  const oy = hexGrid.value?.offsetY || 0
+  for (const [key, entry] of cells) {
+    if (!entry || entry.count < THREAT_BADGE_MIN) continue
+    const [qs, rs] = key.split(',')
+    const q = Number(qs)
+    const r = Number(rs)
+    if (!Number.isFinite(q) || !Number.isFinite(r)) continue
+    const { flatX, flatY } = pointyTopCenter(q, r, HEX_RADIUS, spacingH.value, spacingV.value)
+    paintThreatBadge(ctx, { flatX, flatY, count: entry.count, iso, s, ox, oy, radius: HEX_RADIUS, alpha: threatLayerAlpha.value })
+  }
 }
 
 // 模块4：视觉特效渲染（逃逸 ISO 矩阵，屏幕像素空间绘制）
@@ -2763,7 +2989,39 @@ function drawVisualEffects(ctx) {
   }
 }
 
-// ===== HexGridCanvas 事件处理器 =====
+// ===== P0-4.3：破隐位置标记渲染 =====
+// 全部在「屏幕像素空间」绘制（setTransform 单位矩阵），因此：
+//   ① 文字不随 ISO 剪切变形，小字号也可读；
+//   ② 线宽/虚线段按视口 scale 等比缩放，缩放地图时标记不会糊成一条线。
+// 寿命：battle/stealthReveals.js 的 REVEAL_TTL_MS(20s) + 末 6s 线性淡出；
+// 淡出靠引擎自身的 10fps 动画时钟（HexGridCanvasEngine startClock → draw）持续重绘，
+// 不额外起定时器，也不需要在过期瞬间做一次「删除标记」的重绘。
+function drawStealthRevealMarks(ctx) {
+  const marks = stealthRevealMarks.value
+  if (!marks || !marks.length) return
+  const now = Date.now()
+  const iso = hexGrid.value?.ISO || ISO_DEFAULTS
+  const s = hexGrid.value?.scale || 1
+  const ox = hexGrid.value?.offsetX || 0
+  const oy = hexGrid.value?.offsetY || 0
+
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  // 标签占位表：多个破隐同时上屏时互相错开，避免文字叠字糊成一片
+  const occupied = []
+  for (const m of marks) {
+    if (!Number.isFinite(Number(m.q)) || !Number.isFinite(Number(m.r))) continue
+    if (revealAlpha(m.at, now) <= 0.01) continue // 过期 → 不画（数组由 ingestReveals 届时剔除）
+    const { flatX, flatY } = pointyTopCenter(m.q, m.r, HEX_RADIUS, spacingH.value, spacingV.value)
+    // 绘制实现放在纯模块里（单一实现，可脱离 Vue 单测/目视自证）
+    paintRevealMarker(ctx, {
+      flatX, flatY, radius: HEX_RADIUS,
+      at: m.at, reason: m.reason, unitName: m.unitName, now, iso, s, ox, oy, occupied,
+    })
+  }
+  ctx.restore()
+}
+
 
 // ===== HexGridCanvas 事件处理器 (替代原 setupEvents + 原始 Canvas 事件) =====
 
@@ -3056,8 +3314,7 @@ const skillGroups = computed(() => {
 
   if (!allSkills.length) return []
 
-  // 过滤掉被动/防御技能（这些不会显示在战术行动列表中）
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
+  // 过滤掉被动/防御技能（这些不会显示在战术行动列表中）——判定口径见 battle/skillTaxonomy.js
 
   const groups = {}
   const slotLabels = {
@@ -3076,7 +3333,7 @@ const skillGroups = computed(() => {
 
   for (const skill of allSkills) {
     // 跳过被动技能
-    if (passiveTypes.has(skill.type)) continue
+    if (isPassiveSkill(skill)) continue
     const slot = skill.slot || 'main'
     if (!groups[slot]) {
       groups[slot] = {
@@ -3111,18 +3368,28 @@ const activeSkillList = computed(() => {
 })
 
 // 技能类型中文标签（属性&装备栏详情用）
+// ★ 已清理：原先这张表以**英文技能键**为键（counter/block/…/lucky），而 `skills[].type`
+//   落库是中文主键 → 查不到只能回落裸值。现在只保留两类真实英文主键：
+//   ① 装备/攻击属性（melee/ranged/auto/beam/kinetic/…，`damage_kinds` 与装备类型）；
+//   ② 动作类型（attack/heal/buff/debuff/passive，`action_types`）。
+//   技能条目自身的名字一律从 `skills[]` 的 name/key 或词条库取，不再维护「英文类型→中文」旧映射。
 const SKILL_TYPE_LABELS = {
   melee: '近战', ranged: '远程', auto: '自动', automation: '自动化',
   beam: '光束', kinetic: '动能', explosive: '爆炸', corrosive: '腐蚀', thermal: '热熔',
-  counter: '反击', block: '格挡', assist: '援助', guard: '守护', blockade: '封锁',
-  scout: '侦察', execute: '斩杀', duel: '决斗', snatch: '抢夺',
-  full_armor: '全装甲', coating: '涂层', reactivate: '再动', lucky: '幸运',
   heal: '治疗', buff: '增益', debuff: '减益', passive: '被动', attack: '攻击',
 }
 function skillTypeLabel(skill) {
   if (!skill) return '—'
   if (skill.category && SKILL_TYPE_LABELS[skill.category]) return SKILL_TYPE_LABELS[skill.category]
-  return SKILL_TYPE_LABELS[skill.type] || skill.type || '—'
+  const t = skill.type === null || skill.type === undefined ? '' : String(skill.type)
+  // 中文主键直接显示，不查表（查不到反而会回落成空）
+  if (/[\u4e00-\u9fa5]/.test(t)) return t
+  if (SKILL_TYPE_LABELS[t]) return SKILL_TYPE_LABELS[t]
+  // 旧英文键（block/execute/…）：先查词条库主键，再退 name，最后才是裸 type
+  const gc = glossaryConfig?.value
+  const entry = gc && gc.skills ? (gc.skills[t] || gc.skills[skill.key]) : null
+  if (entry && entry.name) return entry.name
+  return skill.name || t || '—'
 }
 
 // 技能属性（伤害属性）中文标签
@@ -3151,8 +3418,7 @@ const passiveSkills = computed(() => {
   const unit = selectedUnit.value
   const skills = unit?.skills || []
   if (!skills.length) return []
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
-  return skills.filter(s => passiveTypes.has(s.type))
+  return splitSkillsByPassive(skills).passive
 })
 
 // 主动技能数量（用于按钮计数）
@@ -3169,8 +3435,7 @@ const activeSkillCount = computed(() => {
     }
     return count
   }
-  const passiveTypes = new Set(['counter', 'block', 'assist', 'guard', 'blockade', 'scout', 'execute', 'duel', 'snatch', 'full_armor', 'coating', 'reactivate', 'lucky'])
-  return skills.filter(s => !passiveTypes.has(s.type)).length
+  return splitSkillsByPassive(skills).active.length
 })
 
 // 武器属性中文映射（用于普通攻击显示）
@@ -3208,13 +3473,18 @@ function selectTacticalSkill(skill) {
   hexGrid.value?.redraw()
 }
 
-// 自动化技能（助攻/守护/阻碍/侦察）：自身增益/减益，统一走 /skill 路由直接施放
-const AUTOMATION_SELF_KEYS = new Set(['assist', 'guard', 'blockade', 'scout'])
+// 自动化技能（助攻 buff / 守护 buff / 阻碍 debuff）：自身增益减益，统一走 /skill 路由直接施放。
+// ★ 集合与判定统一在 battle/skillTaxonomy.js（原处是本视图自写的英文键字面量，中文主键恒不命中）。
+//   侦察(passive) 故意不在其中：/skill 的 passive 分支只回「XX 触发」，是假成功。
+// ★ 2026-12-07：「施放路由」唯一判定入口 = isSkillDispatchSkill（debuff 范围词条如「投掷」
+//   也走 /skill，否则会被 /attack 的 buildSkillDef 重建成通用攻击 def，范围与减益双双丢失）。
+//   本处只决定「立刻施放」还是「先进选目标流程」：
+//     · 不需要目标的（助攻/守护/阻碍）→ 立即 castAutomationSkill(skill, null)
+//     · 需要选落点的（投掷）→ selectTacticalSkill 进入选目标，命中后由 executeSkillAttack 改走 /skill
 
-// 战术技能点击分发：自动化自身技能直接施放，其余走原有攻击流程
+// 战术技能点击分发：需要 /skill 且无目标 → 直接施放；其余走原有选目标/攻击流程
 function onTacticalSkillClick(skill) {
-  const key = skill && (skill.key || skill.id)
-  if (AUTOMATION_SELF_KEYS.has(key)) {
+  if (isSkillDispatchSkill(skill) && !skillDispatchNeedsTarget(skill)) {
     castAutomationSkill(skill, null)
     return
   }
@@ -3236,6 +3506,40 @@ async function castAutomationSkill(skill, target) {
     await refreshState()
   } catch (e) {
     addLog('error', `技能发动失败: ${e.response?.data?.error || e.message}`)
+  }
+}
+
+// 施放「需要选落点、但应走 /skill」的技能（投掷等范围减益 / 非自身 buff·heal）。
+// 契约取自 /api/combat/:id/skill：skillType + casterUnitId + targetUnitId（与 targetCoord 互斥，
+// 这里用单位目标，落点即该单位所在格，减益执行器按 aoe_origin='target' 取该格展开形状）。
+async function castTargetedSkill(skill, target) {
+  if (!selectedUnit.value || !target) return
+  const unit = selectedUnit.value
+  const payload = {
+    skillType: skill.key || skill.skill_key || skill.id || skill.name,
+    casterUnitId: String(unit.id),
+    targetUnitId: String(target.id),
+  }
+  try {
+    const res = await combatAPI.skill(route.params.id, payload)
+    const r = res.data?.result || {}
+    // 命中单位与状态如实回显（不造数字：非攻击类无 final_damage）
+    const hits = Array.isArray(r.targets) ? r.targets : []
+    const hitText = hits.map((t) => {
+      const name = unitNameById(t.unitId) || `单位(${t.q},${t.r})`
+      const st = Array.isArray(t.statusEffects) && t.statusEffects.length
+        ? '（' + t.statusEffects.map((s) => `${s.status}${s.value != null ? (s.value > 0 ? '+' : '') + s.value : ''}`).join('、') + '）'
+        : ''
+      return `${name}${st}`
+    }).join('、')
+    addLog('action', `${unit.name} 发动 [${skill.name}] → ${target.name}${hitText ? `｜命中：${hitText}` : ''}`)
+    actionMode.value = null
+    selectedAttackSkill.value = null
+    selectedAoeDir.value = null
+    await refreshState()
+  } catch (e) {
+    addLog('error', `技能发动失败: ${e.response?.data?.error || e.message}`)
+    cancelAction()
   }
 }
 
@@ -3310,6 +3614,586 @@ const currentFactionLabel = computed(() => {
   if (!af) return '准备中'
   return getRoleLabel(af)
 })
+
+// ===== P1-7：我方单位「隐匿中」状态标识 =====
+// 背景：隐匿只靠地图滤镜表现，玩家看不出「我自己正在隐匿」。
+// 这里只读 unit.stealth（后端字段）+ 归属判定，不做任何状态写入。
+const CONCEAL_HINT = '敌方不可见；攻击 / 敌方进入距离 1 / 被侦查命中即解除'
+function isOwnUnit(u) {
+  if (!u) return false
+  const myId = userStore.user?.id || user.value?.id
+  if (myId && u.ownerId != null && String(u.ownerId) === String(myId)) return true
+  // 与 Canvas 迷雾同一套归属口径：按「战术角色」比对
+  const myRole = getFactionRole(myFaction.value)
+  const unitRole = u.role || getFactionRole(u.faction)
+  return !!(myRole && unitRole === myRole)
+}
+/** 当前选中单位是否「我方 + 处于隐匿」 */
+const selectedUnitConcealed = computed(() => {
+  const u = selectedUnit.value
+  return !!(u && u.stealth === true && isOwnUnit(u))
+})
+/** 我方处于隐匿的单位 id 集合（供列表批量打标） */
+const myConcealedIds = computed(() => {
+  const set = new Set()
+  ;(allUnits.value || []).forEach((u) => {
+    if (u && u.stealth === true && isOwnUnit(u) && u.id != null) set.add(String(u.id))
+  })
+  return set
+})
+
+// ===== P0-4.3：破隐位置标记（服务端已广播、前端此前零消费的补口）=====
+// 字段真实路径（勿猜）：GET /api/combat/:id/state → data.battle.stealthReveals[]
+//   backend-gateway/src/utils/combatStateView.ts:216  stealthReveals: reveals
+//   元素 { unitId, q, r, reason:'attack'|'proximity'|'scout', at }
+// 该数组是环形缓冲（后端保留最近 40 条随 state 下发、战局内上限 100），
+// 因此「同一事件会随每次刷新重复抵达」——去重/不续期逻辑全在 battle/stealthReveals.js。
+const stealthRevealMarks = ref([])
+/** 破隐战报已写过的坐标（`q,r` → 本地毫秒时间戳）：标记链路与 combatLog 链路二选一，不双写 */
+const _revealLoggedByCoord = new Map()
+const REVEAL_LOG_DEDUP_MS = 5000
+
+/** 按坐标去重写入破隐战报；5s 内同坐标只留一行（两条链路来自同一次破隐，必然紧邻抵达） */
+function logRevealOnce(q, r, message, detail) {
+  const nq = Number(q)
+  const nr = Number(r)
+  if (!Number.isFinite(nq) || !Number.isFinite(nr)) return false
+  const key = `${nq},${nr}`
+  const now = Date.now()
+  const last = _revealLoggedByCoord.get(key)
+  if (typeof last === 'number' && Math.abs(now - last) < REVEAL_LOG_DEDUP_MS) return false
+  _revealLoggedByCoord.set(key, now)
+  if (_revealLoggedByCoord.size > 200) {
+    // 防无界增长：按插入顺序丢掉最早的一半
+    const keys = [..._revealLoggedByCoord.keys()].slice(0, 100)
+    keys.forEach((k) => _revealLoggedByCoord.delete(k))
+  }
+  addLog('stealth', message, detail)
+  return true
+}
+
+function applyStealthReveals(list) {
+  const { marks, added } = ingestReveals(stealthRevealMarks.value, list)
+  stealthRevealMarks.value = marks.map((m) => ({
+    ...m,
+    reasonText: revealReasonText(m.reason),
+    unitName: unitNameById(m.unitId) || '',
+  }))
+  if (added > 0) hexGrid.value?.redraw()
+  // 标记 → 战报：同一事件随每次刷新重复抵达时按坐标+时间窗去重，不会刷屏
+  stealthRevealMarks.value.forEach((m) => {
+    logRevealOnce(
+      m.q, m.r,
+      `👻 ${m.unitName ? m.unitName + ' ' : ''}破隐 (${m.q},${m.r}) · ${m.reasonText}`,
+      // 展开详情：坐标 / 原因 / 事件时刻 / 单位（破隐行必须可展开）
+      { q: m.q, r: m.r, reason: m.reason, unitId: m.unitId || '', unitName: m.unitName || '', at: m.at },
+    )
+  })
+}
+watch(() => battleState.value?.stealthReveals, (list) => applyStealthReveals(list), { immediate: true })
+
+// ===== 战报可读：combatLog[] → 行动记录面板（P8 缓冲此前只进 logStore，无人渲染）=====
+// 服务端条目并不都带 message（如 { type:'combat', caster, target, dmg, … }），
+// 直接显示会成 undefined / 未知类型被吞。统一走 battle/combatLogFormat.js 的类型分支。
+const _seenCombatLogKeys = new Set()
+let _combatLogSeeded = false
+function syncCombatLogToPanel(list) {
+  const entries = Array.isArray(list) ? list : []
+  if (!entries.length) return
+  // 首次拿到历史缓冲只建立基线，不回灌 200 条旧战报把面板刷满
+  if (!_combatLogSeeded) {
+    entries.forEach((e) => { const k = combatLogKey(e); if (k) _seenCombatLogKeys.add(k) })
+    _combatLogSeeded = true
+    return
+  }
+  const fresh = []
+  for (const e of entries) {
+    const k = combatLogKey(e)
+    if (!k || _seenCombatLogKeys.has(k)) continue
+    _seenCombatLogKeys.add(k)
+    fresh.push(e)
+  }
+  if (_seenCombatLogKeys.size > 600) {
+    _seenCombatLogKeys.clear()
+    entries.forEach((e) => { const k = combatLogKey(e); if (k) _seenCombatLogKeys.add(k) })
+  }
+  fresh.forEach((e) => {
+    const enriched = {
+      ...e,
+      // unit_name 是网关 stealth_break 条目实际字段名（snake_case）
+      unitName: e?.unitName || e?.unit_name || unitNameById(e?.unitId),
+      name: e?.name || unitNameById(e?.targetId ?? e?.unitId),
+    }
+    const msg = formatCombatLogEntry(enriched)
+    if (!msg) return // 空串 = 前端本地已记录同内容（如 combat 攻击行），不重复入面板
+    // 破隐记录可能与标记链路写的是同一件事 → 按坐标+时间窗二选一
+    if (isRevealLog(enriched)) {
+      logRevealOnce(e?.q, e?.r, msg, {
+        q: e?.q, r: e?.r, reason: e?.reason, unitId: e?.unitId ?? '', unitName: enriched.unitName || '',
+        at: e?.at ?? e?.t, type: e?.type,
+      })
+      return
+    }
+    // 其它条目：把服务端原始字段作为可展开详情（M14 S4-5）
+    addLog(normalizeLogType(e?.type), msg, { ...e, type: e?.type })
+  })
+}
+watch(() => battleState.value?.combatLog, (list) => syncCombatLogToPanel(list), { immediate: true })
+
+// ================================================================
+// M14 S4：浮层与预览（纯表现层，不碰结算）
+// ================================================================
+
+// ---------- S4-1 浮层锚定：边缘自动翻转 + 视口夹紧 ----------
+// 坐标系：.canvas-area 是 position:relative，浮层用 absolute + 画布局部坐标（引擎 cell-clicked 给的 screen 就是这套）。
+// 因此 bounds 取 .canvas-area 的 clientWidth/Height（0 起点），换算逻辑全在 utils/anchorClamp.js（纯函数可单测）。
+const canvasArea = ref(null)
+const unitActionMenuEl = ref(null)
+const previewCardEl = ref(null)
+/** 行动菜单的最终落位（含翻转标记，供 data-flip 调试/样式钩子） */
+const menuPlacement = ref({ x: 0, y: 0, flipLabel: '' })
+
+function layerBounds() {
+  const el = canvasArea.value
+  if (el && el.clientWidth > 0) {
+    return { left: 0, top: 0, right: el.clientWidth, bottom: el.clientHeight }
+  }
+  return boundsOfViewport()
+}
+
+function recalcMenuPlacement() {
+  const el = unitActionMenuEl.value
+  if (!el) return
+  const res = clampAnchoredLayer({
+    anchorX: unitActionMenu.x,
+    anchorY: unitActionMenu.y,
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+    bounds: layerBounds(),
+    offset: 6,
+    pad: 8,
+  })
+  menuPlacement.value = {
+    x: res.x,
+    y: res.y,
+    flipLabel: `${res.flippedX ? 'x' : ''}${res.flippedY ? 'y' : ''}${res.clampedX || res.clampedY ? 'c' : ''}`,
+  }
+}
+// 菜单内容会变（main ↔ skills，高度不同）→ 每次打开/切页都重新量一次
+watch(() => [unitActionMenu.visible, unitActionMenu.mode, unitActionMenu.x, unitActionMenu.y], () => {
+  if (!unitActionMenu.visible) return
+  nextTick(recalcMenuPlacement)
+}, { immediate: true })
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => { recalcMenuPlacement(); recalcPreviewCard() })
+}
+
+// ---------- S4-2 结算预览卡（权威命中集合 + 诚实的「伤害预览不可用」）----------
+// 权威数据源：shared-kernel.enumerateSkillHitCells（见 battle/settlementPreview.js 顶部注释）。
+// 绝不在本组件内写任何伤害公式。
+const hoveredHex = ref(null)          // { q, r } | null
+const hoveredUnit = computed(() => {
+  const h = hoveredHex.value
+  if (!h) return null
+  return (allUnits.value || []).find((u) => Number(u.q) === h.q && Number(u.r) === h.r) || null
+})
+/** 当前该不该给「这个目标」出预览卡：必须有选中单位 + 已进入战术/攻击意图 + 目标不是自己 */
+const previewTargetUnit = computed(() => {
+  const hu = hoveredUnit.value
+  const su = selectedUnit.value
+  if (!hu || !su) return null
+  if (String(hu.id ?? hu.unitId) === String(su.id ?? su.unitId)) return null
+  if (!(actionMode.value === 'tactical' || selectedAttackSkill.value)) return null
+  // 行动菜单打开时不显示（遮罩层仍会把 mousemove 冒泡到 .canvas-area，避免两张浮层叠在同一角）
+  if (unitActionMenu.visible) return null
+  return hu
+})
+/** 命中集合预览（命中格/命中单位来自内核；伤害值改由 /preview-attack 权威估算，见下） */
+const settlementPreview = computed(() => {
+  const target = previewTargetUnit.value
+  const su = selectedUnit.value
+  if (!target || !su) return null
+  const skill = selectedAttackSkill.value || null
+  if (!skill) {
+    return buildSingleTargetPreview({ target, units: allUnits.value })
+  }
+  return buildSettlementPreview({
+    skill,
+    caster: { q: su.q, r: su.r },
+    target: { q: target.q, r: target.r },
+    direction: Number.isInteger(selectedAoeDir.value) ? selectedAoeDir.value : null,
+    board: { width: gridWidth.value, height: gridHeight.value },
+    units: allUnits.value,
+  })
+})
+const previewCard = ref({
+  visible: false, x: 0, y: 0, title: '', cells: '—', units: '—', unitNames: '',
+  damageText: DAMAGE_PREVIEW_UNAVAILABLE_TEXT,
+  damageReason: DAMAGE_PREVIEW_UNAVAILABLE_REASON,
+  note: '', source: HIT_PREVIEW_SOURCE,
+  // M14 S4-2c：伤害构成（团队放行的唯一结构增量，可收起）
+  formulaRows: [], formulaOpen: false,
+})
+
+// ---------- S4-2b 权威伤害估算：POST /preview-attack（只读干跑）----------
+// 契约见 battle/settlementPreview.js 顶部注释。本组件只做两件事：
+//   ① 悬停目标 / 技能 / 方向变化 → 防抖 200ms 发一次只读请求；
+//   ② 把响应塞进卡片**既有**的三个槽（damageText / damageReason / note），不改卡片结构。
+// 硬纪律：**这里没有任何伤害公式**。取不到权威值（未选技能 / 请求中 / 被拒 / 失败）
+// 就显示「预览不可用：<原因>」—— 宁可没有数字，也不给假数字。
+const PREVIEW_DEBOUNCE_MS = 200
+const serverPreview = ref({
+  key: '', status: 'idle',
+  damageText: DAMAGE_PREVIEW_UNAVAILABLE_TEXT,
+  damageReason: DAMAGE_PREVIEW_UNAVAILABLE_REASON,
+  note: '', source: '',
+})
+let _previewSeq = 0
+let _previewTimer = 0
+let _previewParityWarnedKey = '' // 同一请求只警告一次，避免悬停刷屏
+
+/** 请求键：同一「攻方|目标|技能|方向」只发一次；变化即重发 */
+const previewRequestKey = computed(() => {
+  const su = selectedUnit.value
+  const t = previewTargetUnit.value
+  const sk = selectedAttackSkill.value
+  if (!su || !t || !sk) return '' // 未选技能 → 端点会 400 SKILL_REQUIRED，不发请求
+  return [
+    String(su.id ?? su.unitId ?? ''),
+    String(t.id ?? t.unitId ?? ''),
+    String(sk.skill_key ?? sk.key ?? sk.id ?? sk.name ?? ''),
+    Number.isInteger(selectedAoeDir.value) ? selectedAoeDir.value : '',
+  ].join('|')
+})
+
+function clearServerPreview() {
+  serverPreview.value = {
+    key: '', status: 'idle',
+    damageText: DAMAGE_PREVIEW_UNAVAILABLE_TEXT,
+    damageReason: DAMAGE_PREVIEW_UNAVAILABLE_REASON,
+    note: '', source: '',
+  }
+}
+
+async function fetchServerPreview() {
+  const key = previewRequestKey.value
+  const su = selectedUnit.value
+  const t = previewTargetUnit.value
+  if (!key || !su || !t) return
+  const body = buildPreviewRequest({
+    attackerId: su.id ?? su.unitId,
+    targetId: t.id ?? t.unitId,
+    skill: selectedAttackSkill.value,
+    aoeDir: selectedAoeDir.value,
+  })
+  if (!body) return
+  const seq = ++_previewSeq
+  serverPreview.value = {
+    key, status: 'loading',
+    damageText: DAMAGE_PREVIEW_PENDING_TEXT,
+    damageReason: '正在向服务端请求权威估算（只读干跑，不扣 AP/HP）',
+    note: '', source: '',
+  }
+  if (previewCard.value.visible) nextTick(recalcPreviewCard)
+  try {
+    const resp = await combatAPI.previewAttack(route.params.id, body)
+    if (seq !== _previewSeq) return // 已切目标/取消 → 丢弃过期响应，不覆盖新卡
+    const f = formatServerPreview(resp?.data)
+    serverPreview.value = f.ok
+      ? { key, status: 'ok', ...f }
+      : { key, status: 'err', damageText: DAMAGE_PREVIEW_UNAVAILABLE_TEXT, damageReason: f.reason || '预览响应不可用', note: '', source: '' }
+  } catch (e) {
+    if (seq !== _previewSeq) return
+    serverPreview.value = {
+      key, status: 'err',
+      damageText: DAMAGE_PREVIEW_UNAVAILABLE_TEXT,
+      damageReason: previewErrorText(e),
+      note: '', source: '',
+    }
+  }
+  if (previewCard.value.visible) nextTick(recalcPreviewCard)
+}
+
+watch(previewRequestKey, (k) => {
+  if (_previewTimer) { clearTimeout(_previewTimer); _previewTimer = 0 }
+  if (!k) {
+    _previewSeq++ // 作废在途请求
+    clearServerPreview()
+    if (previewCard.value.visible) nextTick(recalcPreviewCard)
+    return
+  }
+  _previewTimer = setTimeout(() => { _previewTimer = 0; fetchServerPreview() }, PREVIEW_DEBOUNCE_MS)
+})
+
+/** 画布局部坐标：与单位/特效同一条 ISO+相机公式 */
+function unitCanvasPos(u) {
+  const iso = hexGrid.value?.ISO || ISO_DEFAULTS
+  const s = hexGrid.value?.scale || 1
+  const ox = hexGrid.value?.offsetX || 0
+  const oy = hexGrid.value?.offsetY || 0
+  const { flatX, flatY } = pointyTopCenter(u.q, u.r, HEX_RADIUS, spacingH.value, spacingV.value)
+  return {
+    x: ox + s * (iso.scaleX * flatX + iso.shearX * flatY),
+    y: oy + s * (iso.shearY * flatX + iso.scaleY * flatY),
+  }
+}
+
+function recalcPreviewCard() {
+  const target = previewTargetUnit.value
+  const pv = settlementPreview.value
+  if (!target || !pv) {
+    if (previewCard.value.visible) previewCard.value = { ...previewCard.value, visible: false }
+    return
+  }
+  const summary = previewSummary(pv)
+  const skill = selectedAttackSkill.value
+  // 伤害槽：只有「服务端权威估算」能填数字；其余一律退回「预览不可用」，绝不前端重算。
+  const sp = serverPreview.value
+  const spFresh = !!sp && sp.key !== '' && sp.key === previewRequestKey.value
+  let damageText = pv.damageText
+  let damageReason = pv.damageReason
+  let note = pv.ok
+    ? (skill ? '命中格由规则内核枚举，与实际结算同一函数' : '普通攻击为单目标，命中格 = 目标所在格')
+    : `预览不可用：${pv.reason || '缺少必要参数'}`
+  let damageSource = pv.source
+  // 命中格/命中单位（团队定稿口径）：**覆盖形状只看 shape_cells**，hit_cells 只用来确证「谁挨打」。
+  // 两者不再是同一个概念：AOE 覆盖 7 格、只有 1 格有单位是正常的，必须写成信息而不是警告。
+  let cellsText = summary.cells
+  let unitsText = summary.units
+  let unitNamesText = summary.unitNames
+  if (!skill) {
+    damageReason = '普通攻击没有独立的伤害估算（服务端预览需要技能）；本卡不重算伤害'
+  } else if (spFresh && sp.status === 'ok') {
+    damageText = sp.damageText
+    damageReason = sp.damageReason
+    const kernelCellCount = Array.isArray(pv.cells) ? pv.cells.length : 0
+    const hs = serverHitSummary({
+      hitCells: sp.hitCells,
+      shapeCells: sp.shapeCells,
+      targets: sp.targets,
+      units: allUnits.value,
+      kernelCellCount,
+    })
+    if (hs.cells) cellsText = hs.cells
+    if (hs.units) unitsText = hs.units
+    if (hs.unitNames) unitNamesText = hs.unitNames
+    // 判据 4：hit_cells 比 shape_cells 还多 = 网关语义被改坏；显式报异常，两个字段都不采用
+    if (hs.anomaly) {
+      cellsText = PREVIEW_SHAPE_ANOMALY_TEXT
+      unitsText = ''
+      unitNamesText = ''
+    }
+    // 真保护：shape_cells 应等于内核枚举格数；hit_cells 必须是 shape 的子集。不等才 warn，且每次请求只叫一次。
+    const needsWarn = hs.mismatch || hs.anomaly
+      || (sp.hitCells.length > 0 && sp.shapeCells.length > 0
+        && !crossCheckHitCells({ hitCells: sp.hitCells, shapeCells: sp.shapeCells }).ok)
+    if (needsWarn && _previewParityWarnedKey !== sp.key) {
+      _previewParityWarnedKey = sp.key
+      const cc = crossCheckHitCells({ hitCells: sp.hitCells, shapeCells: sp.shapeCells })
+      console.warn('[preview-parity] 预览覆盖率异常：', {
+        anomaly: hs.anomaly,
+        shape_cells: sp.shapeCells.length, 内核覆盖: kernelCellCount,
+        hit_cells: sp.hitCells.length, 脱离覆盖的受击格: cc.stray, key: sp.key,
+      })
+    }
+    // 信息行（不是警告）：覆盖 M 格，其中 N 格有单位
+    const baseNote = sp.note || note
+    note = hs.anomaly
+      ? `${PREVIEW_SHAPE_ANOMALY_TEXT}：hit_cells 格数多于 shape_cells，本卡不采用任一字段；以实际结算为准`
+      : `${baseNote}${coverageNoteSuffix(hs)}`
+    damageSource = sp.source
+  } else if (spFresh && sp.status === 'loading') {
+    damageText = DAMAGE_PREVIEW_PENDING_TEXT
+    damageReason = sp.damageReason
+    note = '等待服务端只读干跑（不扣 AP/HP、不写战报、不吃骰子序列）'
+  } else if (spFresh && sp.status === 'err') {
+    // 404 是「正确的拒绝」（目标隐匿/不可见），不能做成故障语气
+    damageText = sp.damageReason === PREVIEW_TARGET_INVISIBLE_TEXT ? sp.damageReason : DAMAGE_PREVIEW_UNAVAILABLE_TEXT
+    damageReason = sp.damageReason
+    note = sp.damageReason === PREVIEW_TARGET_INVISIBLE_TEXT
+      ? '目标当前不可见 → 不给估算（这是正确拒绝，不是故障）'
+      : `预览不可用 → ${sp.damageReason}；以实际结算为准`
+  }
+  // 卡片锚点 = 目标单位脚底（画布局部坐标），实测尺寸后再翻转/夹紧
+  const anchor = unitCanvasPos(target)
+  const el = previewCardEl.value
+  const width = el?.offsetWidth || 208
+  const height = el?.offsetHeight || 148
+  const res = clampAnchoredLayer({
+    anchorX: anchor.x,
+    anchorY: anchor.y,
+    width,
+    height,
+    bounds: layerBounds(),
+    offset: 18,
+    pad: 10,
+  })
+  // 伤害构成：只在拿到服务端权威 formula 时出现；同一请求 key 内保留展开状态，换目标自动收起
+  const nextRows = (spFresh && sp.status === 'ok' && Array.isArray(sp.formulaRows)) ? sp.formulaRows : []
+  const nextFormulaKey = spFresh && sp.status === 'ok' ? sp.key : ''
+  const formulaOpen = !!nextFormulaKey && nextFormulaKey === previewCard.value.formulaKey
+    ? previewCard.value.formulaOpen
+    : false
+  previewCard.value = {
+    visible: true,
+    x: res.x,
+    y: res.y,
+    title: `${skill ? (skill.name || '技能') : '普通攻击'} → ${target.name || '目标'}`,
+    cells: cellsText,
+    units: unitsText,
+    unitNames: unitNamesText,
+    damageText,
+    damageReason,
+    note,
+    source: damageSource,
+    formulaRows: nextRows,
+    formulaOpen,
+    formulaKey: nextFormulaKey,
+  }
+}
+
+/** 「伤害构成」展开/收起：卡片是 pointer-events:none，只有这个按钮单独放开点击 */
+function togglePreviewFormula() {
+  previewCard.value = { ...previewCard.value, formulaOpen: !previewCard.value.formulaOpen }
+  nextTick(recalcPreviewCard) // 高度变了要重新夹紧，否则展开后会溢出画布
+}
+// 目标 / 技能 / 方向 / 相机变化都重算（尺寸变化要等 DOM 渲染完再量 → nextTick）
+watch(
+  () => [previewTargetUnit.value?.q, previewTargetUnit.value?.r, selectedAttackSkill.value?.id, selectedAoeDir.value, actionMode.value],
+  () => { if (!previewTargetUnit.value) { previewCard.value = { ...previewCard.value, visible: false }; return } nextTick(recalcPreviewCard) },
+)
+watch(
+  () => [hexGrid.value?.scale, hexGrid.value?.offsetX, hexGrid.value?.offsetY],
+  () => { if (previewCard.value.visible) nextTick(recalcPreviewCard) },
+)
+
+/** 悬停：本地记录 (q,r)，用于预览卡；引擎本身不发 hover 事件，故在此用它的拾取器换算 */
+let _hoverRaf = 0
+function onCanvasMouseMove(e) {
+  // 指针落在预览卡上（例如去点「伤害构成」）→ 冻结悬停换算：
+  // 否则卡片一出现就跟着指针换目标，展开的区块根本点不到。
+  const et = e?.target
+  if (previewCardEl.value && et && typeof previewCardEl.value.contains === 'function' && previewCardEl.value.contains(et)) return
+  if (_hoverRaf) return // 每帧最多换算一次（mousemove 频率远高于 60fps）
+  const cx = e?.clientX
+  const cy = e?.clientY
+  if (cx === undefined || cy === undefined) return
+  _hoverRaf = requestAnimationFrame(() => {
+    _hoverRaf = 0
+    try {
+      const hex = hexGrid.value?.getHexAtEvent?.({ clientX: cx, clientY: cy })
+      hoveredHex.value = (hex && Number.isFinite(hex.q) && Number.isFinite(hex.r)) ? { q: hex.q, r: hex.r } : null
+    } catch (_) { hoveredHex.value = null }
+  })
+}
+function onCanvasMouseLeave() {
+  hoveredHex.value = null
+  if (previewCard.value.visible) previewCard.value = { ...previewCard.value, visible: false }
+}
+
+// ---------- S4-4 双色移动环：MOVE 行动点是否还剩 ----------
+// 行动点耗尽 → 不再画范围环（旧行为是照画，点下去必被后端拒）
+const unitMoveApLeft = computed(() => {
+  const ap = selectedUnit.value?.action_points
+  if (!ap || typeof ap !== 'object') return 1
+  const v = Number(ap.MOVE)
+  return Number.isFinite(v) ? v : 1
+})
+
+// ---------- S4-3 敌方威胁范围层（几何事实，不是 AI 计划）----------
+// 证据链：battle.aiActions 只在网关内部写（backend-gateway/src/routes/combat.ts:497/537/569/592），
+// serializeStateForViewer 白名单从不下发 → 前端没有「AI 下回合计划」的权威数据。
+// 故本层只画「敌方以当前站位与当前射程直接覆盖到的格」（数据层见 battle/threatRange.js）。
+// 不推算移动后攻击、不估算冷却/资源、未命中格一律不画。
+// 视觉权重（团队裁定）：移动模式下降透明度到 0.45（移动环是主信息），**不隐藏** ——
+// 移动时恰恰最需要知道「走到这格会被几个敌人覆盖」；战术模式无移动环抢视觉，保持全亮。
+const THREAT_ALPHA_MOVE_MODE = 0.45
+const threatLayerAlpha = computed(() => (actionMode.value === 'move' ? THREAT_ALPHA_MOVE_MODE : 1))
+const isGodView = computed(() => {
+  const myId = userStore.user?.id || user.value?.id
+  const hostId = battleState.value?.hostId
+  const role = (user.value?.role || '').toString().toLowerCase()
+  return !!((hostId && myId && String(hostId) === String(myId)) || ['dominator', 'referee'].includes(role))
+})
+function isOwnSideUnit(u) {
+  if (!u) return false
+  const myId = userStore.user?.id || user.value?.id
+  if (u.ownerId && myId && String(u.ownerId) === String(myId)) return true
+  const myRole = getFactionRole(myFaction.value)
+  const unitRole = u.role || getFactionRole(u.faction)
+  return !!(myRole && unitRole && unitRole === myRole)
+}
+/** 只在「我方单位被选中」时出现（团队裁定：地图不常年挂花） */
+const threatLayerActive = computed(() => {
+  const su = selectedUnit.value
+  if (!su) return false
+  if (isDeployPhase.value) return false
+  return isOwnSideUnit(su)
+})
+/** 威胁来源：非我方、未阵亡、非隐匿未破者（隐匿中的敌人不可见，纳入即等于泄漏其站位） */
+const threatEnemies = computed(() => {
+  if (!threatLayerActive.value) return []
+  const su = selectedUnit.value
+  return (allUnits.value || []).filter((u) => {
+    if (!u || u.q === undefined || u.r === undefined) return false
+    if (isUnitDead(u)) return false
+    if (su && String(u.id ?? u.unitId) === String(su.id ?? su.unitId)) return false
+    if (isOwnSideUnit(u)) return false
+    if (u.stealth === true && !isGodView.value) return false
+    return true
+  })
+})
+const threatMap = computed(() => buildThreatMap({
+  enemies: threatEnemies.value,
+  width: gridWidth.value,
+  height: gridHeight.value,
+}))
+const threatLegendVisible = computed(() => threatLayerActive.value && threatMap.value.cellCount > 0)
+/** 悬停格被几个敌单位覆盖：直接列出单位名，不做任何「可能被覆盖」的推断 */
+const threatHoverText = computed(() => {
+  if (!threatLayerActive.value) return ''
+  const h = hoveredHex.value
+  if (!h) return ''
+  const entry = threatMap.value?.cells?.get(`${h.q},${h.r}`)
+  return entry ? coverageText(entry) : ''
+})
+
+// ---------- S4-6 动作经济三色标记 ----------
+const actionPointChips = computed(() => apChips(selectedUnit.value))
+
+// ---------- S4-5 日志展开 ----------
+const expandedLogIds = ref(new Set())
+function isLogExpanded(entry) {
+  return !!entry && expandedLogIds.value.has(entry._id)
+}
+function toggleLogExpanded(entry) {
+  if (!entry || entry._id === undefined) return
+  const next = new Set(expandedLogIds.value)
+  if (next.has(entry._id)) next.delete(entry._id)
+  else next.add(entry._id)
+  expandedLogIds.value = next
+}
+/** 详情行：把 entry.detail 里的扁平字段翻译成中文行；破隐行额外给坐标/原因/事件时刻 */
+function logDetailRows(entry) {
+  const rows = []
+  const d = entry?.detail && typeof entry.detail === 'object' ? entry.detail : null
+  if (entry?.type) rows.push({ k: '类型', v: entry.type })
+  if (entry?.time) rows.push({ k: '时间', v: entry.time })
+  if (d) {
+    const labelMap = { q: '坐标 Q', r: '坐标 R', reason: '原因', unitId: '单位', unitName: '单位名', at: '事件时刻', skill: '技能', dmg: '伤害', type: '服务端类型' }
+    for (const [k, v] of Object.entries(d)) {
+      if (v === null || v === undefined || v === '') continue
+      if (typeof v === 'object') continue
+      let val = String(v)
+      if (k === 'at' && Number.isFinite(Number(v))) val = new Date(Number(v)).toLocaleTimeString()
+      if (k === 'reason') val = `${v}（${revealReasonText(v)}）`
+      rows.push({ k: labelMap[k] || k, v: val })
+    }
+  }
+  if (!d || Object.keys(d).length === 0) rows.push({ k: '详情', v: '本条无附加字段' })
+  return rows
+}
+
 
 // 阵营轮转门控：unit 是否为当前行动角色（不再以势力键比较）
 function isMyTurn(unit) {
@@ -3764,6 +4648,14 @@ async function loadGlossaryConfigForDice() {
 async function executeSkillAttack(target, skill) {
   if (!selectedUnit.value) return
   const attacker = selectedUnit.value
+  // ★ 2026-12-07 施放路由分流（唯一判定入口 battle/skillTaxonomy.isSkillDispatchSkill）：
+  //   需要 /skill 的词条（投掷等范围减益、非自身 buff/heal）必须**先于**掷骰拦截处理，
+  //   否则会落到下面的 /attack —— 后者用 buildSkillDef 重建通用攻击 def，丢掉
+  //   aoe / aoe_origin / target_filter / roll，打出假伤害且一个状态都挂不上。
+  if (isSkillDispatchSkill(skill)) {
+    await castTargetedSkill(skill, target)
+    return
+  }
   // Phase8: 手动掷骰拦截
   if (maybeInterceptManualRoll(target, skill)) return
   try {
@@ -3862,9 +4754,22 @@ function commitState(rawState) {
 }
 
 // ===== Batch D-4.3: 反应奇袭 QTE 控制 =====
+// ★ 视角裁切兼容（网关 2026-12 起）：/state、/attack 的 interrupted 响应都走
+//   serializeStateForViewer —— 观众 / 敌方视角拿到的 surprise 是「空壳」
+//   （reactors: []、lockedReactorId: null、available_choices: []），只有反应者本人
+//   （阵营视角，看得见自家隐匿单位）与 GM 才拿得到完整 reactors。故此处：
+//     · reactors 为空 → 绝不弹 QTE（弹了就是三个全 disable 的死按钮）；
+//     · 「我是不是反应者」不靠 /attack 响应，而靠 state 里 reactor 单位的 ownerId 判定。
+function surpriseReactors(s) {
+  if (!s) return []
+  return Array.isArray(s.reactors) ? s.reactors : []
+}
 function openSurprise(s) {
+  if (!s || !surpriseReactors(s).length) return // 空壳响应：不弹死按钮
   if (surpriseUI.value && surpriseUI.value.lockedReactorId === s.lockedReactorId && !surpriseUI.value.settled) return
   surpriseUI.value = s
+  // M15：模态弹出时先打断仍在排队的表现层演出，保证 QTE 立即上屏（可中断）
+  battleFx.interrupt('surprise-qte')
   // 模块4：奇袭爆闪特效（QTE 开启时推入队列）
   const reactorUnit = allUnits.value.find(u => String(u.id) === String(s.lockedReactorId))
   if (reactorUnit) enqueueEffect('burst', reactorUnit.q, reactorUnit.r, reactorUnit.faction)
@@ -3889,11 +4794,43 @@ async function submitSurprise(choice, skillId) {
   if (!s) return
   closeSurprise()
   try {
-    await combatAPI.surpriseChoice(route.params.id, { unitId: s.lockedReactorId, choice, skill_id: skillId || null })
+    const resp = await combatAPI.surpriseChoice(route.params.id, { unitId: s.lockedReactorId, choice, skill_id: skillId || null })
+    logSurpriseOutcome(choice, resp?.data, s)
   } catch (e) {
     console.warn('[surprise] 提交失败', e?.message || e)
   }
   refreshState()
+}
+
+/**
+ * 奇袭结算 → 专属战报（M14 顺手补，team-lead 批准）。
+ *
+ * 口径（来自 gateway-fix2 实测响应，见 battle/surpriseOutcome.js 顶部）：
+ *   · 伤害只认 combat_result.final_damage（落血值，含黑骰加成）；
+ *     引擎 message 里的数字是未加成 base，绝不拿来展示；
+ *   · 骰面只认 ambushRoll，缺省就只报伤害；
+ *   · reactorStealthBroke **不在这里写破隐行** —— 后端已写 combatLog `stealth_break`，
+ *     走 combatLog 通道（坐标+5s 时间窗去重）即可，避免同一破隐撞成两行。
+ */
+function logSurpriseOutcome(choice, data, surpriseSnapshot) {
+  if (!data) return
+  const cr = data.combat_result
+  if (!cr) return // giveup / 无结算：不编造战报
+  const kind = String(cr.kind || choice || '').toLowerCase()
+  // 目标解析：counter 打「原攻击方」(attackerId)，replace 代打「原目标」(defenderId)
+  // 视角裁切下这两个 id 可能为 null（隐匿方被剔除）→ 显示（未知单位）而不是瞎猜
+  const targetField = SURPRISE_TARGET_ROLE[kind]?.field || 'attackerId'
+  const targetId = surpriseSnapshot?.[targetField] ?? null
+  const targetUnit = targetId != null ? allUnits.value.find((u) => String(u.id ?? u.unitId) === String(targetId)) : null
+  const outcome = buildSurpriseOutcome({
+    choice,
+    combatResult: cr,
+    ambushRoll: data.ambushRoll,
+    target: targetUnit ? { name: targetUnit.name, id: targetUnit.id ?? targetUnit.unitId } : { id: targetId },
+    targetRoleLabel: SURPRISE_TARGET_ROLE[kind]?.label,
+  })
+  if (!outcome.ok) return
+  addLog(outcome.type, outcome.message, outcome.detail)
 }
 // 监听推送刷新后的 surprise 字段，自动弹出/关闭 QTE（仅当当前用户为锁定反应者）
 watch(() => battleState.value?.surprise || battleState.value?.pendingSurprise, (s) => {
@@ -4047,6 +4984,25 @@ function handleSpriteLoaded() {
   }
 }
 
+// M13: 调试角标降级为 dev-only。
+// import.meta.env.DEV 在 vite 生产构建中被静态替换为 false，整段分支会被摇树剔除，
+// 因此生产环境下该层既不入 DOM，也不占用任何层级；层级统一走 --z-debug 令牌。
+const DEBUG_UI = import.meta.env.DEV
+function debugBanner(tag, text) {
+  if (!DEBUG_UI) return
+  try {
+    let dbg = document.getElementById('__nbv_debug__')
+    if (!dbg) {
+      dbg = document.createElement('div')
+      dbg.id = '__nbv_debug__'
+      dbg.className = 'debug-layer' // --z-debug 在此声明（见 acid-theme.css）
+      dbg.style.cssText = 'position:fixed;top:0;left:0;background:red;color:white;padding:8px;font-size:12px;max-width:90vw;word-break:break-all'
+      document.body.appendChild(dbg)
+    }
+    dbg.textContent += text
+  } catch (_) { /* 调试层失败绝不影响业务 */ }
+}
+
 onMounted(async () => {
   // Phase 14: 全局 Canvas 渲染错误边界 - 防止静默黑屏
   window.addEventListener('error', (event) => {
@@ -4054,24 +5010,17 @@ onMounted(async () => {
       console.error('[BattlefieldCRASH] 未捕获错误:', event.message)
       console.error('[BattlefieldCRASH] 文件:', event.filename, '行:', event.lineno, '列:', event.colno)
       console.error('[BattlefieldCRASH] 错误对象:', event.error)
-      // 写入 DOM 供调试读取
-      try {
-        let dbg = document.getElementById('__nbv_debug__')
-        if (!dbg) { dbg = document.createElement('div'); dbg.id = '__nbv_debug__'; dbg.style.cssText = 'position:fixed;top:0;left:0;z-index:999999;background:red;color:white;padding:8px;font-size:12px;max-width:90vw;word-break:break-all'; document.body.appendChild(dbg) }
-        dbg.textContent += '\n[E] ' + event.message + ' @ ' + event.filename + ':' + event.lineno + ':' + event.colno
-        if (event.error && event.error.stack) dbg.textContent += '\nSTACK: ' + event.error.stack.substring(0, 500)
-      } catch(_) {}
+      // 写入 DOM 供调试读取（dev-only）
+      let text = '\n[E] ' + event.message + ' @ ' + event.filename + ':' + event.lineno + ':' + event.colno
+      if (event.error && event.error.stack) text += '\nSTACK: ' + event.error.stack.substring(0, 500)
+      debugBanner('E', text)
       event.preventDefault()
     }
   })
   // 捕获 Promise rejection
   window.addEventListener('unhandledrejection', (event) => {
     console.error('[BattlefieldCRASH] 未处理的 Promise 拒绝:', event.reason)
-    try {
-      let dbg = document.getElementById('__nbv_debug__')
-      if (!dbg) { dbg = document.createElement('div'); dbg.id = '__nbv_debug__'; dbg.style.cssText = 'position:fixed;top:0;left:0;z-index:999999;background:red;color:white;padding:8px;font-size:12px;max-width:90vw;word-break:break-all'; document.body.appendChild(dbg) }
-      dbg.textContent += '\n[REJ] ' + String(event.reason).substring(0, 300)
-    } catch(_) {}
+    debugBanner('REJ', '\n[REJ] ' + String(event.reason).substring(0, 300))
     event.preventDefault()
   })
 
@@ -4282,6 +5231,8 @@ watch(() => battleState.value?.units, () => {
 
 onUnmounted(() => {
   disconnectBattleSocket()
+  // M15：卸载时释放表现层队列与事件订阅，避免定时器/回调泄漏
+  battleFx.dispose()
   if (surpriseTimer) { clearInterval(surpriseTimer); surpriseTimer = null }
   document.removeEventListener('keydown', onDiceKeyDown)
   document.removeEventListener('mousemove', onDragMove)
@@ -4430,7 +5381,9 @@ function onDiceKeyDown(e) {
   color: #e6f0ff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
   pointer-events: none;
-  z-index: 2;
+  z-index: var(--z-content);
+  /* P1-7：右上角「隐匿中」徽标占位，避免长名字与徽标重叠 */
+  padding-right: 66px;
 }
 /* 属性值浮于视图底部 */
 .attr-overlay {
@@ -4444,7 +5397,7 @@ function onDiceKeyDown(e) {
   padding: 5px 8px;
   font-size: 11.5px;
   background: linear-gradient(to top, rgba(4, 12, 26, 0.82), rgba(4, 12, 26, 0));
-  z-index: 2;
+  z-index: var(--z-content);
 }
 .attr-overlay .attr-row { display: flex; justify-content: space-between; color: rgba(180, 215, 255, 0.78); }
 .attr-overlay .attr-row b { color: #e6f0ff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
@@ -4646,6 +5599,166 @@ function onDiceKeyDown(e) {
 .lz-log-body .log-time { color: rgba(180, 215, 255, 0.4); flex: 0 0 auto; }
 .lz-log-body .log-msg { color: rgba(200, 225, 255, 0.8); }
 
+/* P0-4.3：破隐战报专用样式（log-stealth）
+   与 move/attack/action 等既有类型同属 `log-<type>` 命名契约，
+   配色取破隐标记的琥珀主色（--acid-stealth-* 缺省时回退字面量），
+   左侧竖条 + 微光底，让「谁在哪破隐」在滚动战报里一眼可辨。 */
+.lz-log-body .log-entry.log-stealth {
+  border-left: 2px solid rgba(255, 197, 61, 0.85);
+  padding-left: 5px;
+  margin-left: -2px;
+  background: linear-gradient(90deg, rgba(255, 197, 61, 0.12), rgba(255, 197, 61, 0) 70%);
+}
+.lz-log-body .log-entry.log-stealth .log-msg {
+  color: #ffd98a;
+  font-weight: 600;
+}
+/* 兜底类型样式：白名单外的战报落 log-info，避免出现无样式的 log-undefined 行 */
+.lz-log-body .log-entry.log-info .log-msg { color: rgba(200, 225, 255, 0.8); }
+.lz-log-body .log-entry.log-warn .log-msg { color: #ffb066; }
+.lz-log-body .log-entry.log-error .log-msg { color: #ff6b6b; }
+
+/* 奇袭结算战报（log-ambush）：与破隐（琥珀）同级的独立色相 —— 品红，避免两类事件混淆 */
+.lz-log-body .log-entry.log-ambush {
+  border-left: 2px solid rgba(255, 110, 168, 0.9);
+  padding-left: 5px;
+  margin-left: -2px;
+  background: linear-gradient(90deg, rgba(255, 110, 168, 0.14), rgba(255, 110, 168, 0) 70%);
+}
+.lz-log-body .log-entry.log-ambush .log-msg { color: #ff9ecb; font-weight: 700; }
+
+/* ===== M14 S4-5：日志可展开 ===== */
+.lz-log-body .log-entry.is-expandable { cursor: pointer; align-items: flex-start; }
+.lz-log-body .log-entry.is-expandable:hover { background: rgba(120, 170, 225, 0.08); }
+.lz-log-body .log-caret {
+  flex: 0 0 auto; width: 8px; color: rgba(180, 215, 255, 0.45);
+  font-size: 9px; line-height: 1.6; user-select: none;
+}
+.lz-log-body .log-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lz-log-body .log-detail {
+  display: grid; grid-template-columns: auto 1fr; gap: 1px 8px;
+  margin: 2px 0 4px; padding: 4px 6px; border-radius: 3px;
+  background: rgba(8, 16, 30, 0.72); border: 1px solid rgba(120, 170, 225, 0.18);
+  cursor: default;
+}
+.lz-log-body .log-detail-row { display: contents; }
+.lz-log-body .log-detail-key { color: rgba(150, 190, 235, 0.62); font-style: normal; font-size: 10px; }
+.lz-log-body .log-detail-val { color: rgba(225, 238, 255, 0.92); font-weight: 600; font-size: 10px; word-break: break-all; }
+
+/* ===== M14 S4-6：动作经济三色（形状 + 汉字 + 色相三重区分） ===== */
+.ap-chips { display: flex; gap: 6px; padding: 4px 2px 0; align-items: center; flex-wrap: wrap; }
+.ap-legend { font-size: 10px; color: rgba(150, 190, 235, 0.55); margin-left: 2px; }
+.ap-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 7px; border-radius: 999px;
+  font-size: 11px; line-height: 1.5; border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.04);
+}
+.ap-chip .ap-glyph { font-style: normal; font-size: 10px; }
+.ap-chip .ap-short { font-weight: 600; }
+.ap-chip .ap-num { font-weight: 800; }
+/* 色相三色（青蓝 / 琥珀 / 紫）+ 形状（● / ▲ / ■）+ 汉字（移 / 攻 / 防） */
+.ap-chip.ap-move { color: #3fc8ff; }
+.ap-chip.ap-attack { color: #ffb84d; }
+.ap-chip.ap-defend { color: #b98bff; }
+.ap-chip.empty { opacity: 0.42; text-decoration: line-through; }
+.ap-chip.empty .ap-num { color: #8fa3b8; }
+
+/* ===== M14 S4-4：移动环双色图例 ===== */
+.move-ring-legend {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  z-index: var(--z-legend, 5); pointer-events: none;
+  display: flex; gap: 12px; align-items: center;
+  padding: 4px 10px; border-radius: 999px;
+  background: rgba(6, 12, 22, 0.82); border: 1px solid rgba(120, 170, 225, 0.22);
+  font-size: 11px; color: rgba(210, 230, 255, 0.9);
+}
+.move-ring-legend.exhausted { border-color: rgba(255, 122, 69, 0.6); color: #ffc2a8; }
+.mrl-item { display: inline-flex; align-items: center; gap: 5px; }
+.mrl-dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.mrl-can { background: rgba(0, 180, 220, 0.55); border: 1px solid rgba(0, 180, 220, 0.95); }
+.mrl-exhaust {
+  background: rgba(255, 176, 0, 0.35); border: 1px dashed rgba(255, 176, 0, 0.95);
+}
+.mrl-blocked { background: rgba(255, 90, 70, 0.35); border: 1px solid rgba(255, 90, 70, 0.95); }
+
+/* ===== M14 S4-3：威胁范围图例（绛红 + 斜线，与移动环青蓝/琥珀在形状上也不同） ===== */
+.threat-ring-legend {
+  position: absolute; left: 12px; top: 10px;
+  z-index: var(--z-legend, 5); pointer-events: none;
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 6px 10px; border-radius: 8px;
+  background: rgba(14, 6, 10, 0.84); border: 1px solid rgba(255, 110, 128, 0.42);
+  font-size: 11px; color: rgba(255, 208, 216, 0.92);
+  max-width: 300px;
+}
+.trl-item { display: inline-flex; align-items: center; gap: 5px; }
+.trl-swatch { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
+.trl-one {
+  background: rgba(226, 45, 70, 0.10); border: 1px dotted rgba(255, 110, 128, 0.75);
+}
+.trl-many {
+  background: repeating-linear-gradient(45deg, rgba(226, 45, 70, 0.32) 0 2px, rgba(226, 45, 70, 0.10) 2px 4px);
+  border: 1px dotted rgba(255, 110, 128, 0.95);
+}
+.trl-note { color: rgba(255, 170, 182, 0.95); font-weight: 600; }
+.trl-hover { color: rgba(255, 232, 236, 0.95); }
+.trl-dim { color: rgba(200, 160, 168, 0.9); font-style: italic; }
+
+/* ===== M14 S4-2：结算预览卡 ===== */
+.settle-preview-card {
+  position: absolute; z-index: var(--z-panel, 60);
+  min-width: 168px; max-width: 240px;
+  padding: 8px 10px; border-radius: 6px;
+  background: rgba(6, 12, 22, 0.94);
+  border: 1px solid rgba(120, 200, 255, 0.42);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+  font-size: 11px; color: rgba(214, 232, 255, 0.92);
+  pointer-events: none; /* 卡片绝不抢鼠标，否则悬停会抖 */
+}
+.spc-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.spc-title { font-weight: 700; color: #bfe3ff; flex: 1 1 auto; }
+.spc-badge {
+  flex: 0 0 auto; font-size: 9px; padding: 0 5px; border-radius: 3px;
+  color: #8fe3ff; border: 1px solid rgba(120, 220, 255, 0.5);
+}
+.spc-row { display: flex; justify-content: space-between; gap: 10px; padding: 1px 0; }
+.spc-key { color: rgba(150, 190, 235, 0.7); }
+.spc-val { color: #eaf4ff; font-weight: 700; }
+.spc-names { color: rgba(190, 220, 255, 0.8); font-size: 10px; margin: 1px 0 3px; }
+.spc-dmg-row { border-top: 1px dashed rgba(120, 170, 225, 0.22); margin-top: 3px; padding-top: 4px; }
+.spc-dmg-na {
+  color: #ffb066; font-size: 10.5px;
+  /* 估算口径必须和数字同框（「14（按骰面 4 估算，不含暴击）」），
+     一行放不下时允许换行并右对齐 —— 不加这行会撑出 max-width:240px 溢出。 */
+  white-space: normal; word-break: break-word; text-align: right; max-width: 168px;
+}
+.spc-note { margin-top: 4px; color: rgba(150, 190, 235, 0.66); font-size: 9.5px; line-height: 1.4; }
+
+/* M14 S4-2c：伤害构成（可收起）。卡片整体 pointer-events:none，只有这个按钮单独放开。
+   网格复用⑤日志展开的 key/value 观感：左标签右数值，desc 独占一行灰色小字。 */
+.spc-formula { margin-top: 4px; border-top: 1px dashed rgba(120, 170, 225, 0.18); padding-top: 3px; }
+.spc-formula-toggle {
+  all: unset; pointer-events: auto; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 9.5px; color: rgba(143, 227, 255, 0.9);
+  border: 1px solid rgba(120, 220, 255, 0.28); border-radius: 4px; padding: 0 4px;
+}
+.spc-formula-toggle:hover { border-color: rgba(120, 220, 255, 0.6); color: #bfe3ff; }
+.spc-caret { font-size: 9px; color: rgba(143, 227, 255, 0.75); }
+.spc-formula-grid {
+  margin-top: 3px; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px; row-gap: 1px; font-size: 9px; line-height: 1.35;
+}
+.spc-f-k { color: rgba(150, 190, 235, 0.68); }
+.spc-f-v { color: #eaf4ff; font-weight: 700; text-align: right; }
+.spc-f-d { grid-column: 1 / -1; color: rgba(130, 170, 205, 0.55); word-break: break-word; }
+.spc-f-final .spc-f-k, .spc-f-final .spc-f-v { color: #ffb066; }
+.spc-f-subtotal .spc-f-v { color: #bfe3ff; }
+.spc-f-counter .spc-f-v { color: #ff9ecb; }
+.spc-f-size .spc-f-v { color: #b6a4ff; }
+.spc-src { margin-top: 1px; color: rgba(120, 160, 200, 0.5); font-size: 9px; }
+
 /* Header */
 .battle-header {
   display: flex;
@@ -4723,6 +5836,13 @@ function onDiceKeyDown(e) {
   transition: all 0.15s;
   white-space: nowrap;
 }
+/* M16：工具栏里的「帮助 / 关于」链接——复用按钮外观，去掉下划线 */
+.toolbar-btn.toolbar-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  line-height: 1.4;
+}
 
 .toolbar-btn:hover {
   background: rgba(255,176,0,0.08);
@@ -4787,7 +5907,7 @@ function onDiceKeyDown(e) {
   font-size: 9px;
   color: rgba(255,255,255,0.5);
   font-family: 'Fira Code', monospace;
-  z-index: 6;
+  z-index: var(--z-legend);
   max-width: calc(100% - 12px);
   pointer-events: none;
   user-select: none;
@@ -5018,7 +6138,7 @@ function onDiceKeyDown(e) {
 /* ===== Phase 13: Floating Card System ===== */
 .floating-card {
   position: fixed;
-  z-index: 100;
+  z-index: var(--z-hud);
   background: rgba(8,51,68,0.96);
   border: 1px solid rgba(255,176,0,0.25);
   border-radius: 6px;
@@ -5135,7 +6255,7 @@ function onDiceKeyDown(e) {
   border-right: none;
   border-radius: 6px 0 0 6px;
   cursor: pointer;
-  z-index: 60;
+  z-index: var(--z-panel);
   transition: right 0.28s ease;
 }
 /* 侧栏收起后，把手移到视口最右边缘 */
@@ -5163,7 +6283,7 @@ function onDiceKeyDown(e) {
   border-bottom: none;
   border-radius: 6px 6px 0 0;
   cursor: pointer;
-  z-index: 60;
+  z-index: var(--z-panel);
   transition: bottom 0.28s ease;
 }
 /* 下栏收起后，把手移到视口最底边缘 */
@@ -5321,12 +6441,12 @@ function onDiceKeyDown(e) {
 .uam-mask {
   position: absolute;
   inset: 0;
-  z-index: 40;
+  z-index: var(--z-menu-mask);
   background: transparent;
 }
 .unit-action-menu {
   position: absolute;
-  z-index: 41;
+  z-index: var(--z-menu);
   min-width: 140px;
   padding: 6px;
   background: rgba(13,34,64,0.97);
@@ -6140,7 +7260,7 @@ function onDiceKeyDown(e) {
 
 /* 实时胜利结算遮罩 */
 .victory-overlay {
-  position: fixed; inset: 0; z-index: 9999;
+  position: fixed; inset: 0; z-index: var(--z-modal-top);
   display: flex; align-items: center; justify-content: center;
   background: rgba(6, 10, 20, 0.72);
   backdrop-filter: blur(3px);
@@ -6169,10 +7289,76 @@ function onDiceKeyDown(e) {
   color: rgba(0,180,220,0.6);
 }
 
+/* ===== P1-7：我方「隐匿中」状态标识（面板 / 工具栏 / 阵营列表）=====
+   目标：不依赖地图滤镜，玩家也能一眼看到「我自己正在隐匿」；
+   悬停（title）给出解除条件：攻击 / 敌方进入距离 1 / 被侦查命中即解除。 */
+.conceal-badge {
+  position: absolute;
+  top: 4px; right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--acid-stealth-dim, rgba(126, 87, 194, 0.22));
+  border: 1px solid rgba(179, 157, 219, 0.55);
+  color: #d1c4e9;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: auto;         /* 保证 title 悬停说明可触发 */
+  cursor: help;
+  z-index: var(--z-content);
+  box-shadow: 0 0 10px rgba(126, 87, 194, 0.35);
+  animation: concealPulse 1.8s ease-in-out infinite;
+}
+.conceal-badge .cb-icon { font-size: 12px; }
+.conceal-badge .cb-tip {
+  font-weight: 400;
+  font-size: 10px;
+  opacity: 0.78;
+  letter-spacing: 0;
+}
+.conceal-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #d1c4e9;
+  background: var(--acid-stealth-dim, rgba(126, 87, 194, 0.22));
+  border: 1px solid rgba(179, 157, 219, 0.5);
+  cursor: help;
+  white-space: nowrap;
+}
+.rs-stealth-chip {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #d1c4e9;
+  background: var(--acid-stealth-dim, rgba(126, 87, 194, 0.22));
+  border: 1px solid rgba(179, 157, 219, 0.45);
+  cursor: help;
+  white-space: nowrap;
+}
+@keyframes concealPulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(126, 87, 194, 0.30); }
+  50%      { box-shadow: 0 0 14px rgba(179, 157, 219, 0.60); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conceal-badge { animation: none; }
+}
+
 /* Phase8: Dice Roll Overlay */
 .dice-overlay {
   position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-  background: rgba(0,0,0,0.75); z-index: 9999;
+  background: rgba(0,0,0,0.75); z-index: var(--z-modal-top);
   display: flex; align-items: center; justify-content: center;
   backdrop-filter: blur(4px);
 }
@@ -6221,7 +7407,7 @@ function onDiceKeyDown(e) {
 /* ===== Batch D-4.3 反应奇袭 QTE + Screen Tone ===== */
 /* 模块3：全端暗绿赛博朋克滤镜 + 高对比度荧光线条网格闪烁，掩盖 10 秒挂起等待 */
 .surprise-screen-tone {
-  position: fixed; inset: 0; pointer-events: none; z-index: 900;
+  position: fixed; inset: 0; pointer-events: none; z-index: var(--z-perform);
   background:
     repeating-linear-gradient(0deg, rgba(105,240,174,0.10) 0 1px, transparent 1px 38px),
     repeating-linear-gradient(90deg, rgba(105,240,174,0.10) 0 1px, transparent 1px 38px),
@@ -6230,20 +7416,39 @@ function onDiceKeyDown(e) {
 }
 @keyframes surpriseTone { from { background-color: rgba(0,60,20,0.16);} to { background-color: rgba(0,110,36,0.40);} }
 @keyframes surpriseGridFlicker { 0% { opacity: 0.78; } 50% { opacity: 1; } 100% { opacity: 0.86; } }
-.surprise-qte-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 1000; }
-.surprise-qte-card { background: rgba(10,20,15,0.96); border: 1px solid #2e7d32; border-radius: 12px; padding: 24px 28px; width: 360px; text-align: center; box-shadow: 0 8px 40px rgba(0,0,0,0.6); }
+.surprise-qte-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: var(--z-modal); }
+/* 奇袭挂起提示条：不是反应者时只读展示，绝不遮挡操作（pointer-events:none） */
+.surprise-wait-chip {
+  position: fixed; left: 50%; top: 12px; transform: translateX(-50%);
+  z-index: var(--z-panel, 60); pointer-events: none;
+  padding: 6px 14px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; letter-spacing: 1px;
+  color: #69f0ae; background: rgba(6, 24, 14, 0.88);
+  border: 1px solid rgba(105, 240, 174, 0.55);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+  animation: surpriseWaitPulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes surpriseWaitPulse { from { opacity: 0.72; } to { opacity: 1; } }
+.surprise-qte-card { background: rgba(10,20,15,0.96); border: 1px solid #2e7d32; border-radius: 12px; padding: 24px 28px; width: min(520px, 94vw); text-align: center; box-shadow: 0 8px 40px rgba(0,0,0,0.6); }
 .surprise-qte-title { font-size: 20px; font-weight: 700; color: #69f0ae; margin-bottom: 8px; }
 .surprise-qte-sub { color: #cfd8dc; font-size: 14px; margin-bottom: 12px; }
 .surprise-qte-timer { color: #ffb74d; font-size: 16px; margin-bottom: 16px; font-weight: 600; }
-.surprise-qte-actions { display: flex; gap: 10px; justify-content: center; }
-.surprise-btn { padding: 10px 16px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
+.surprise-qte-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.surprise-btn {
+  padding: 10px 14px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer;
+  /* P1-6：按钮内两行——主选项名 + 一句后果说明 */
+  display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center;
+  min-width: 108px; max-width: 148px;
+}
+.surprise-btn .sb-label { font-size: 15px; font-weight: 700; letter-spacing: 2px; }
+.surprise-btn .sb-desc { font-size: 10.5px; font-weight: 400; line-height: 1.45; opacity: 0.86; }
 .surprise-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .surprise-btn.replace { background: #2e7d32; color: #fff; }
 .surprise-btn.counter { background: #1565c0; color: #fff; }
 .surprise-btn.giveup { background: #455a64; color: #fff; }
 
 /* ===== Batch D-4.2 移动伏击红屏警报 ===== */
-.ambush-alert-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 950; pointer-events: none; background: rgba(180,0,0,0.22); animation: ambushFlash 0.6s ease-in-out infinite alternate; }
+.ambush-alert-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: var(--z-alert); pointer-events: none; background: rgba(180,0,0,0.22); animation: ambushFlash 0.6s ease-in-out infinite alternate; }
 @keyframes ambushFlash { from { background: rgba(180,0,0,0.12);} to { background: rgba(220,0,0,0.34);} }
 .ambush-alert-text { font-size: 28px; font-weight: 800; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,0.8); letter-spacing: 2px; }
 </style>

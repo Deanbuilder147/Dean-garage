@@ -57,6 +57,10 @@
     "block": {
       "entryType": "skill",
       "name": "格挡",
+      "canonical_key": "block",
+      "aliases": [
+        "block"
+      ],
       "description": "受攻击时伤害-2",
       "ap_cost": 1,
       "category": "melee",
@@ -191,6 +195,10 @@
     "sweep": {
       "entryType": "skill",
       "name": "扫射",
+      "canonical_key": "sweep",
+      "aliases": [
+        "sweep"
+      ],
       "name_en": "Sweep",
       "description": "掷 1d6 分支调度：1-3 →「扫射·精准单体」；4-6 →「扫射·范围均摊」。分支的结算目标/效果/伤害分别在基础词条侧承载，增强或减弱只需改基础词条数值，不动核心与分支结构。",
       "ap_cost": 1,
@@ -299,11 +307,16 @@
     "throw": {
       "entryType": "skill",
       "name": "投掷",
-      "description": "1~3格，目标周围2格所有目标下次伤害+5",
+      "canonical_key": "throw",
+      "aliases": [
+        "throw"
+      ],
+      "description": "1~3格，目标周围1格所有目标下次伤害+5",
       "ap_cost": 1,
       "category": "ranged",
       "bonus_range": 0,
       "min_range": 1,
+      "aoe_origin": "target",
       "prerequisite": {
         "skill_type": "",
         "note": ""
@@ -329,7 +342,7 @@
           "q": 8,
           "r": 8
         },
-        "spread": 2
+        "spread": 1
       },
       "map_cannon": {
         "directions": []
@@ -349,16 +362,17 @@
         "type": "active",
         "label": "投掷",
         "category": "ranged",
-        "description": "1~3格，目标周围2格所有目标下次伤害+5",
+        "description": "1~3格，目标周围1格所有目标下次伤害+5",
         "deterministic": true,
         "min_range": 1,
         "max_range": 3,
         "effect": "damage_amp",
         "value": 5,
-        "aoe_range": 2,
+        "aoe_range": 1,
         "target_filter": "enemy",
         "bonus_range": 0,
-        "aoe_radius": 2,
+        "aoe_radius": 1,
+        "aoe_origin": "target",
         "base_damage": 5,
         "status_effects": [],
         "damage_kind": "kinetic",
@@ -382,9 +396,10 @@
       "max_range": 3,
       "effect": "damage_amp",
       "value": 5,
-      "aoe_range": 2,
+      "aoe_range": 1,
       "target_filter": "enemy",
-      "aoe_radius": 2,
+      "aoe_radius": 1,
+      "aoe_origin": "target",
       "base_damage": 5,
       "status_effects": [],
       "damage_kind": "kinetic",
@@ -455,6 +470,10 @@
     "execute": {
       "entryType": "skill",
       "name": "斩杀",
+      "canonical_key": "execute",
+      "aliases": [
+        "execute"
+      ],
       "description": "近战伤害结算后，目标HP<10%最大HP时直接斩杀",
       "ap_cost": 1,
       "category": "melee",
@@ -589,6 +608,10 @@
     "duel": {
       "entryType": "skill",
       "name": "决斗",
+      "canonical_key": "duel",
+      "aliases": [
+        "duel"
+      ],
       "description": "双方在攻击范围内且HP<对方max(格斗,射击)时触发，攻击力高者胜",
       "ap_cost": 1,
       "category": "melee",
@@ -723,6 +746,10 @@
     "snatch": {
       "entryType": "skill",
       "name": "抢夺",
+      "canonical_key": "plunder",
+      "aliases": [
+        "plunder"
+      ],
       "description": "伤害值>被攻击者武器攻击值时触发，伤害减半并获得武器",
       "ap_cost": 1,
       "category": "melee",
@@ -861,6 +888,11 @@
     "focused_fire": {
       "entryType": "skill",
       "name": "专注射击",
+      "canonical_key": "focused_shot",
+      "aliases": [
+        "focused_shot",
+        "专注"
+      ],
       "description": "放弃移动，直接获得固定伤害加成+4",
       "ap_cost": 1,
       "category": "ranged",
@@ -1009,11 +1041,14 @@
     "lucky": {
       "entryType": "skill",
       "name": "幸运",
+      "canonical_key": null,
+      "aliases": [
+        "lucky"
+      ],
       "description": "获得空投时可再次移动并攻击",
       "ap_cost": 1,
       "category": "auto",
       "bonus_range": 0,
-      "min_range": 1,
       "prerequisite": {
         "skill_type": "",
         "note": ""
@@ -1143,11 +1178,14 @@
     "reactivate": {
       "entryType": "skill",
       "name": "再动",
+      "canonical_key": "reattack",
+      "aliases": [
+        "reattack"
+      ],
       "description": "击杀敌军时触发，额外一回合（不连续触发）",
       "ap_cost": 1,
       "category": "auto",
       "bonus_range": 0,
-      "min_range": 1,
       "prerequisite": {
         "skill_type": "",
         "note": ""
@@ -1276,6 +1314,10 @@
     },
     "demo_skill_x": {
       "key": "demo_skill_x",
+      "canonical_key": null,
+      "aliases": [
+        "demo_skill_x"
+      ],
       "timing": {
         "trigger": null
       },
@@ -1303,6 +1345,10 @@
     "sweep_precise": {
       "key": "sweep_precise",
       "name": "扫射·精准单体",
+      "canonical_key": null,
+      "aliases": [
+        "sweep_precise"
+      ],
       "label": "扫射·精准单体",
       "entryType": "skill",
       "description": "扫射骰点 1-3 分支：精准命中单体，造成 2 点伤害。由 sweep 经 trigger_entry 调度，不单独释放。★伤害由技能链 base_damage 承载（经 DamagePipe 减伤/暴击），不再用 effect 直写 hp（引擎内直写对网关副本无效）。",
@@ -1314,7 +1360,7 @@
       "damage_kind": "kinetic",
       "no_roll_mult": true,
       "use_main_pipe": true,
-      "ap_cost": 0,
+      "ap_cost": 1,
       "target": {
         "type": "SINGLE_ENEMY",
         "filter": {
@@ -1329,7 +1375,7 @@
         "mode": "none"
       },
       "cost": {
-        "ap": 0
+        "ap": 1
       },
       "effects": [],
       "tree": [],
@@ -1348,6 +1394,10 @@
     "sweep_area": {
       "key": "sweep_area",
       "name": "扫射·范围均摊",
+      "canonical_key": null,
+      "aliases": [
+        "sweep_area"
+      ],
       "label": "扫射·范围均摊",
       "entryType": "skill",
       "description": "扫射骰点 4-6 分支：沿一个方向直线扫射 3 格，对每个命中目标各造成 2 点伤害（各目标独立经 DamagePipe 结算）。由 sweep 经 trigger_entry 调度。★走技能链 _executeAreaSkill（map_cannon 形状→逐目标结算→targets[]→网关逐目标写回）；AOE 形状为静态配置，友军不参与命中（2026-12-01 设计决策：Dean 确认，此项已定稿，不再待确认）。",
@@ -1359,7 +1409,7 @@
       "damage_kind": "kinetic",
       "no_roll_mult": true,
       "use_main_pipe": true,
-      "ap_cost": 0,
+      "ap_cost": 1,
       "aoe_split": {
         "mode": "equally",
         "total": 6,
@@ -1379,7 +1429,7 @@
         "mode": "none"
       },
       "cost": {
-        "ap": 0
+        "ap": 1
       },
       "effects": [],
       "tree": [],
@@ -1413,6 +1463,10 @@
     "反击": {
       "key": "反击",
       "name": "反击",
+      "canonical_key": "counter",
+      "aliases": [
+        "counter"
+      ],
       "label": "反击",
       "entryType": "skill",
       "description": "被动：受到敌人攻击且对方处于该技能攻击范围内时触发，对其发动一次反击，并且伤害+2。",
@@ -1455,6 +1509,10 @@
     "格挡": {
       "key": "格挡",
       "name": "格挡",
+      "canonical_key": null,
+      "aliases": [
+        "格挡"
+      ],
       "label": "格挡",
       "entryType": "skill",
       "description": "被动：受到敌人攻击时掷骰，1-3格挡失败，4-6本次受到的伤害-2。",
@@ -1518,6 +1576,10 @@
     "长柄": {
       "key": "长柄",
       "name": "长柄",
+      "canonical_key": "reach",
+      "aliases": [
+        "reach"
+      ],
       "label": "长柄",
       "entryType": "skill",
       "description": "攻击范围额外朝纵横四个方向延伸1格。",
@@ -1560,13 +1622,18 @@
     "补给_双槽": {
       "key": "补给_双槽",
       "name": "补给（双槽）",
+      "canonical_key": "supply",
+      "aliases": [
+        "supply",
+        "补给（双槽）"
+      ],
       "label": "补给（双槽）",
       "entryType": "skill",
       "description": "（此技能占用两个技能槽）只能对友军单位使用，跳过移动环节，对范围1内的友军回复格斗值*1的hp",
       "category": "melee",
       "type": "melee",
       "action_type": "heal",
-      "ap_cost": 0,
+      "ap_cost": 1,
       "range_text": "周围一圈",
       "schema_version": 2,
       "tree": [],
@@ -1583,9 +1650,10 @@
         "trigger": "manual"
       },
       "cost": {
-        "ap": 0,
+        "ap": 1,
         "charges": null,
-        "limit_scope": "MATCH"
+        "limit_scope": "MATCH",
+        "slots": 2
       },
       "engine_meta": {},
       "mechanic_notes": "跳过移动，对范围1内友军回「格斗值×1」HP。heal 谓语已支持，base_damage 取 unit.melee。",
@@ -1604,6 +1672,10 @@
     "扫射": {
       "key": "扫射",
       "name": "扫射",
+      "canonical_key": null,
+      "aliases": [
+        "扫射"
+      ],
       "label": "扫射",
       "entryType": "skill",
       "description": "不进行机动值判定，掷骰决定效果: 1~3：精准命中，单体攻击，但造成伤害-2。\n4~6：对范围内的所有目标进行攻击，伤害由所有目标均摊。（目标数量可为1；友军不参与命中——2026-12-01 设计决策：Dean 确认，原始词条卡「友军同样作为目标」已废止）",
@@ -1637,7 +1709,10 @@
       "bonus_range": 0,
       "max_range": 2,
       "min_range": 1,
+      "__segment_model__": true,
       "roll": {
+        "mode": "dice",
+        "dice_type": "1d6",
         "segments": [
           {
             "lower": 1,
@@ -1646,7 +1721,10 @@
             "effects": [
               {
                 "type": "trigger_entry",
-                "entry_key": "sweep_precise"
+                "atom_key": "trigger_entry",
+                "entry_key": "sweep_precise",
+                "entry_type": "skill",
+                "semantic": "B_ENTRY"
               }
             ]
           },
@@ -1657,19 +1735,27 @@
             "effects": [
               {
                 "type": "trigger_entry",
-                "entry_key": "sweep_area"
+                "atom_key": "trigger_entry",
+                "entry_key": "sweep_area",
+                "entry_type": "skill",
+                "semantic": "B_ENTRY"
               }
             ]
           }
-        ]
+        ],
+        "sides": 6
       }
     },
     "投掷": {
       "key": "投掷",
       "name": "投掷",
+      "canonical_key": null,
+      "aliases": [
+        "投掷"
+      ],
       "label": "投掷",
       "entryType": "skill",
-      "description": "掷骰决定效果: 1~3：在以目标为中心的2格距离内，所有目标下次收到的伤害+5；\n4-6:目标下回移动值-5。",
+      "description": "掷骰决定效果: 1~3：在以目标为中心的1格距离内，所有目标下次收到的伤害+5；\n4-6:目标下回移动值-5。",
       "category": "ranged",
       "type": "ranged",
       "action_type": "debuff",
@@ -1680,9 +1766,12 @@
       "effects": [],
       "aoe": {
         "center": null,
-        "spread": 0,
+        "spread": 1,
         "radius": 0
       },
+      "aoe_radius": 1,
+      "target_filter": "enemy",
+      "aoe_origin": "target",
       "map_cannon": {
         "directions": {}
       },
@@ -1695,7 +1784,7 @@
         "limit_scope": "MATCH"
       },
       "engine_meta": {},
-      "mechanic_notes": "骰子分支两段：目标2格内易伤+5 / 目标移动-5。status 原子需引擎支持对应 applies_on/modifier。",
+      "mechanic_notes": "骰子分支两段：目标1格内（目标本体+6邻格，敌对过滤）易伤+5 / 目标移动-5。status 原子需引擎支持对应 applies_on/modifier。",
       "needs_engine_feature": [
         "status.applies_on=damage_taken/vulnerability",
         "status.applies_on=mobility 持续结算"
@@ -1716,7 +1805,7 @@
                 "modifier": "vulnerability",
                 "value": 5,
                 "duration": 1,
-                "target": "area_2"
+                "target": "target"
               }
             ]
           },
@@ -1741,6 +1830,10 @@
     "稳定": {
       "key": "稳定",
       "name": "稳定",
+      "canonical_key": "steady",
+      "aliases": [
+        "steady"
+      ],
       "label": "稳定",
       "entryType": "skill",
       "description": "每局游戏一次，可以在移动后使用“专注射击”。",
@@ -1785,6 +1878,10 @@
     "狙击": {
       "key": "狙击",
       "name": "狙击",
+      "canonical_key": "snipe",
+      "aliases": [
+        "snipe"
+      ],
       "label": "狙击",
       "entryType": "skill",
       "description": "（拥有该特性的技能需要舍弃本回合的移动后才能使用）机动值差计算中，目标的机动值-2。",
@@ -1827,6 +1924,10 @@
     "助攻": {
       "key": "助攻",
       "name": "助攻",
+      "canonical_key": "damage_assist",
+      "aliases": [
+        "damage_assist"
+      ],
       "label": "助攻",
       "entryType": "skill",
       "description": "后续五次造成的伤害+3（适用于反击）",
@@ -1870,6 +1971,10 @@
     "守护": {
       "key": "守护",
       "name": "守护",
+      "canonical_key": "guard",
+      "aliases": [
+        "guard"
+      ],
       "label": "守护",
       "entryType": "skill",
       "description": "后续三次受到的伤害-5，与其他百分比减伤效果不叠加。",
@@ -1914,6 +2019,11 @@
     "阻碍": {
       "key": "阻碍",
       "name": "阻碍",
+      "canonical_key": "impede",
+      "aliases": [
+        "impede",
+        "blockade"
+      ],
       "label": "阻碍",
       "entryType": "skill",
       "description": "在后续三次伤害计算中，对方的机动值-5。",
@@ -1957,6 +2067,10 @@
     "侦察": {
       "key": "侦察",
       "name": "侦察",
+      "canonical_key": "recon",
+      "aliases": [
+        "recon"
+      ],
       "label": "侦察",
       "entryType": "skill",
       "description": "（此技能占用两个技能槽）跳过移动环节，对射击值*1范围内的区域进行侦察，\n暴露敌方单位3*3的范围（敌军必在该3*3范围内）",
@@ -1982,7 +2096,8 @@
       "cost": {
         "ap": 1,
         "charges": null,
-        "limit_scope": "MATCH"
+        "limit_scope": "MATCH",
+        "slots": 2
       },
       "engine_meta": {
         "requires_skip_move": true,
@@ -1998,6 +2113,10 @@
     "全覆式装甲": {
       "key": "全覆式装甲",
       "name": "全覆式装甲",
+      "canonical_key": "full_armor",
+      "aliases": [
+        "full_armor"
+      ],
       "label": "全覆式装甲",
       "entryType": "skill",
       "description": "",
@@ -2037,6 +2156,10 @@
     "抗性涂层": {
       "key": "抗性涂层",
       "name": "抗性涂层",
+      "canonical_key": "coating",
+      "aliases": [
+        "coating"
+      ],
       "label": "抗性涂层",
       "entryType": "skill",
       "description": "",
@@ -2079,6 +2202,10 @@
     "变形": {
       "key": "变形",
       "name": "变形",
+      "canonical_key": "transform",
+      "aliases": [
+        "transform"
+      ],
       "label": "变形",
       "entryType": "skill",
       "description": "",
@@ -2117,6 +2244,10 @@
     "斩杀": {
       "key": "斩杀",
       "name": "斩杀",
+      "canonical_key": null,
+      "aliases": [
+        "斩杀"
+      ],
       "label": "斩杀",
       "entryType": "skill",
       "description": "",
@@ -2157,6 +2288,10 @@
     "决斗": {
       "key": "决斗",
       "name": "决斗",
+      "canonical_key": null,
+      "aliases": [
+        "决斗"
+      ],
       "label": "决斗",
       "entryType": "skill",
       "description": "",
@@ -2197,6 +2332,10 @@
     "抢夺": {
       "key": "抢夺",
       "name": "抢夺",
+      "canonical_key": null,
+      "aliases": [
+        "抢夺"
+      ],
       "label": "抢夺",
       "entryType": "skill",
       "description": "",
@@ -2238,6 +2377,10 @@
     "专注射击": {
       "key": "专注射击",
       "name": "专注射击",
+      "canonical_key": null,
+      "aliases": [
+        "专注射击"
+      ],
       "label": "专注射击",
       "entryType": "skill",
       "description": "",
@@ -2314,6 +2457,10 @@
     "幸运": {
       "key": "幸运",
       "name": "幸运",
+      "canonical_key": null,
+      "aliases": [
+        "幸运"
+      ],
       "label": "幸运",
       "entryType": "skill",
       "description": "",
@@ -2358,6 +2505,10 @@
     "再动": {
       "key": "再动",
       "name": "再动",
+      "canonical_key": null,
+      "aliases": [
+        "再动"
+      ],
       "label": "再动",
       "entryType": "skill",
       "description": "",
@@ -2397,6 +2548,10 @@
     "援助": {
       "key": "援助",
       "name": "援助",
+      "canonical_key": "assist",
+      "aliases": [
+        "assist"
+      ],
       "label": "援助",
       "entryType": "skill",
       "description": "",
@@ -2439,6 +2594,10 @@
     "空投": {
       "key": "空投",
       "name": "空投",
+      "canonical_key": "airdrop",
+      "aliases": [
+        "airdrop"
+      ],
       "label": "空投",
       "entryType": "skill",
       "description": "",
@@ -2480,6 +2639,10 @@
     "联防": {
       "key": "联防",
       "name": "联防",
+      "canonical_key": "formation_defense",
+      "aliases": [
+        "formation_defense"
+      ],
       "label": "联防",
       "entryType": "skill",
       "description": "",
@@ -2519,6 +2682,10 @@
     "抗性": {
       "key": "抗性",
       "name": "抗性",
+      "canonical_key": null,
+      "aliases": [
+        "抗性"
+      ],
       "label": "抗性",
       "entryType": "skill",
       "description": "",
@@ -2561,6 +2728,10 @@
     "火力覆盖": {
       "key": "火力覆盖",
       "name": "火力覆盖",
+      "canonical_key": "fire_cover",
+      "aliases": [
+        "fire_cover"
+      ],
       "label": "火力覆盖",
       "entryType": "skill",
       "description": "",
@@ -2619,6 +2790,10 @@
     "迷雾系统": {
       "key": "迷雾系统",
       "name": "迷雾系统",
+      "canonical_key": "fog_system",
+      "aliases": [
+        "fog_system"
+      ],
       "label": "迷雾系统",
       "entryType": "skill",
       "description": "",
@@ -2660,6 +2835,10 @@
     "增援": {
       "key": "增援",
       "name": "增援",
+      "canonical_key": "reinforce",
+      "aliases": [
+        "reinforce"
+      ],
       "label": "增援",
       "entryType": "skill",
       "description": "",
@@ -2703,6 +2882,11 @@
     "补给": {
       "key": "补给",
       "name": "补给",
+      "canonical_key": "moon_supply",
+      "aliases": [
+        "moon_supply",
+        "月面补给"
+      ],
       "label": "补给",
       "entryType": "skill",
       "description": "",
@@ -2743,6 +2927,10 @@
     "奇袭": {
       "key": "奇袭",
       "name": "奇袭",
+      "canonical_key": "sneak_attack",
+      "aliases": [
+        "sneak_attack"
+      ],
       "label": "奇袭",
       "entryType": "skill",
       "description": "",
@@ -2785,6 +2973,10 @@
     "隐匿": {
       "key": "隐匿",
       "name": "隐匿",
+      "canonical_key": "conceal",
+      "aliases": [
+        "conceal"
+      ],
       "label": "隐匿",
       "entryType": "skill",
       "description": "",

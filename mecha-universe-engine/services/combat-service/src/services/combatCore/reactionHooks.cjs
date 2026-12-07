@@ -51,13 +51,19 @@ hookChain.registerHandler('on_kill', (ctx) => {
   const round = ctx.round != null ? ctx.round : (battleState && battleState.round);
   if (caster._lastReactivationRound === round) return null; // no_consecutive
   caster._lastReactivationRound = round;
-  const st = caster.currentStats || caster;
-  if (st.maxMovePoints != null) st.movePoints = st.maxMovePoints;
-  if (st.maxActionPoints != null) st.actionPoints = st.maxActionPoints;
-  else st.actionPoints = 1;
+  // ★ M47（用户裁决 2026-12-07）：「除了『再动』技能或者裁判调整，应该没有第四种方式增加 ap」。
+  //   —— 这条的前提是「再动」真的能加，而它此前**从来没加过**：旧实现写的是
+  //   `currentStats.actionPoints / movePoints`，那是单位属性快照上的字段，全仓没有任何消费方；
+  //   真正的行动点池是 `caster.action_points`（三桶：MOVE / ATTACK / DEFEND）。
+  //   现在改为「整池恢复 + 解除待机」，恢复到的上限取该单位的登场值（没有则回退默认池）。
+  //   注意：默认池数字必须与 Gateway 的 DEFAULT_ACTION_POINTS 一致，
+  //   门禁 scripts/ap-economy.test.mjs 会比对这两处，改一处不改另一处会直接报红。
+  const apPool = caster.action_points_initial || { MOVE: 1, ATTACK: 2, DEFEND: 1 };
+  caster.action_points = { ...apPool }; // AP-WRITE:reactivate
+  caster.standby = false;
   caster.extraTurn = true;
   caster.reactivatedRound = round;
-  if (ctx.log) ctx.log('[reactivate] 再动！AP 已重置，本回合可再次行动');
+  if (ctx.log) ctx.log('[reactivate] 再动！行动点已恢复为登场值，本回合可再次行动');
   if (ctx.broadcast) ctx.broadcast('reactivate', { unitId: caster.id || caster.unitId });
   return { reactivated: true };
 }, { id: 'r:extra_turn' });
