@@ -31,6 +31,14 @@ export const MC_NUM_TO_DIR = Object.fromEntries(
   Object.entries(MC_DIR_TO_NUM).map(([k, v]) => [v, k])
 )
 
+/**
+ * AOE 形状词表（六种）——**仅供 `views/_archive/` 的归档编辑器使用**。
+ * 现役编辑器（`GlossaryForgeTableView` / `GlossaryForgeCrystalView`）不走这张表，
+ * 它的形状入口是 `aoe_mode` 三态：`''` → 内核 radius / handDrawn；`'rect'` → rect；`'sector'` → sector。
+ * 落库字段是 `aoe_mode` + `aoe_rect{width,height}` / `aoe_sector{length}`，**没有 `aoe.shape`**。
+ * 改这里不会影响任何现役页面；要加新形状请改内核 `AoeShape` 枚举与三态入口（M58 已加 sector）。
+ * 保留本表只为归档视图仍可编译。
+ */
 export const AOE_SHAPES = ['circle', 'ring', 'line', 'sector', 'cone', 'custom']
 /** AOE 形状中文名（英文原值见 AOE_SHAPES；UI 双语：中文为主 + 英文 .en-sub 副标） */
 export const AOE_SHAPES_ZH = { circle:'圆形', ring:'环形', line:'线形', sector:'扇形', cone:'锥形', custom:'自定义' }
